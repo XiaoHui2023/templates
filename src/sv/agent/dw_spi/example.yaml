@@ -23,6 +23,7 @@ default_tx_fifo_threshold: 0
 default_rx_fifo_threshold: 0
 default_rx_sample_delay_ns: 0
 support_rx_sample_delay: true
+# Generates the optional kit selector for master 1x transfers.
 software_cs: true
 byte_reorder: true
 internal_dma: true

@@ -14,11 +14,12 @@ flash 相关快捷入口可以输入单次传输配置。默认值由 Python mod
 | `spi_mode` | SPI mode 0-3。 |
 | `data_frame_bits` | 数据帧位宽。 |
 | `cs_id` | 片选编号。 |
+| `software_chip_select` | 仅在 Python 启用 `software_cs` 时出现。对 `flash_read`、`flash_write` 和 `rw_test`，传 1 为本次传输选择软件片选，传 0 沿用配置默认值。对 `speed_test`，传 1 只切换 1x 子项，传 0 使用硬件片选测试全部速度。 |
 | `addr_bytes` | flash 地址阶段字节数。 |
 | `use_dma` | 仅在 Python 开启内部或外部 DMA 时生成，默认 0。 |
 | `axi_addr` | 仅内部 DMA 生成，DMA 访问系统内存的 4-byte 对齐 AXI buffer 地址，默认 `0x10000000`。 |
 
-每个 flow/test 快捷入口在 sequence 字段中创建 `host_configuration`，把这些入参作为 inline constraint 参与 randomize。operation 快捷入口仍按 operation req/rsp 三件套传参。用户不输入 frame mode 或 data lane；两者由倍速和具体指令包派生。
+`flash_write`、`flash_read`、`rw_test` 和 `dma_test` 用传入参数约束 `host_configuration`。`speed_test` 按倍速创建同类配置包。frame mode 和 data lane 由倍速和指令包确定。
 
 DMA 入口由 Python 配置裁剪：`internal_dma` 和 `external_dma` 不能同时开启；两者都关闭时 kit API 不出现 DMA 参数。
 
@@ -66,7 +67,7 @@ DMA 入口由 Python 配置裁剪：`internal_dma` 和 `external_dma` 不能同�
 
 ### `check_clocks`
 
-启动可选时钟检查 operation。kit 内部检查 rsp，失败时 fatal，不输出 result。
+启动可选时钟检查 operation。kit 检查 rsp 并在失败时报告 `uvm_error`。
 
 默认检查 `hclk` 和 `ssi_clk` 是否高于各自最低频率 24MHz，容差 1%。`ssi_clk` 是控制器输入时钟；check_clock 不检查 `sclk_out`，也不会检查 `hclk` 与 `ssi_clk` 的频率关系。
 
@@ -96,7 +97,7 @@ DMA 入口由 Python 配置裁剪：`internal_dma` 和 `external_dma` 不能同�
 
 ## Flash Defaults
 
-flash 便捷入口不要求用户声明挂载的 flash 类型。普通读写按默认 NOR-like 显式 transaction 执行，`address` 默认 0，`addr_bytes` 默认 3，可传入 4 支持 4-byte address。只有当某个操作确实依赖 NAND page/cache、XIP、厂商 feature 等专有语义时，才增加对应的专用快捷函数和指令包。
+普通读写使用 NOR 风格的指令，地址由 `flash_read` 和 `flash_write` 的使用者传入。默认配置采用 3 字节地址，可用 `addr_bytes=4` 选择 4 字节地址。
 
 ### `speed_test`
 

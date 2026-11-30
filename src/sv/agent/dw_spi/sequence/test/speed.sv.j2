@@ -9,6 +9,9 @@ class {{ class_prefix }}speed_test_seq extends {{ class_prefix }}base_seq;
         `uvm_field_int(data_frame_bits, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(cs_id, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(addr_bytes, UVM_ALL_ON | UVM_DEC)
+{%- if software_cs %}
+        `uvm_field_int(software_chip_select, UVM_ALL_ON)
+{%- endif %}
         `uvm_field_int(ok, UVM_ALL_ON)
     `uvm_object_utils_end
     `uvm_declare_p_sequencer({{ class_prefix }}sequencer)
@@ -19,6 +22,9 @@ class {{ class_prefix }}speed_test_seq extends {{ class_prefix }}base_seq;
     int data_frame_bits;
     int cs_id;
     int addr_bytes;
+{%- if software_cs %}
+    bit software_chip_select;
+{%- endif %}
     bit ok;
 
     // Creates an all-speed flash read/write test scenario.
@@ -37,7 +43,7 @@ class {{ class_prefix }}speed_test_seq extends {{ class_prefix }}base_seq;
 
     // Runs every generated speed until the first failure.
     extern virtual task body();
-    // Runs one hardware-CS read/write mode at its isolated flash address.
+    // Runs one read/write mode at its isolated flash address.
     extern protected task run_mode(
         input string mode_name,
         input int speed_value,
@@ -56,7 +62,7 @@ task {{ class_prefix }}speed_test_seq::run_mode(
 
     cfg = {{ class_prefix }}host_configuration::type_id::create({"configuration_", mode_name});
     cfg.settings = p_sequencer.settings;
-    if (!$cast(cfg.cs_control_mode, HARDWARE_CS))
+    if (!$cast(cfg.cs_control_mode, {% if software_cs %}speed_value == 1 && software_chip_select ? SOFTWARE_CS : {% endif %}HARDWARE_CS))
         `uvm_fatal("DW_SPI_TEST", $sformatf("speed_test failed to cast CS mode for %s", mode_name))
     cfg.cs_control_mode.rand_mode(0);
     if (!cfg.randomize() with {
