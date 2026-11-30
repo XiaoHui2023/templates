@@ -1,0 +1,182 @@
+{%- if is_emmc %}
+`ifndef {{ class_prefix | upper }}LINK_CLOCK_INTERFACE
+`define {{ class_prefix | upper }}LINK_CLOCK_INTERFACE
+
+interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire card_clk);
+    timeunit 1fs;
+    timeprecision 1fs;
+
+    localparam int sample_count = 4;
+
+    // Capture rising-edge timestamps. A low-speed capture requires a change of cadence.
+    task automatic collect(
+        input longint nominal_period_fs,
+        input event ready,
+        output longint samples[2][sample_count],
+        output longint marker_interval_fs[2],
+        output string problem
+    );
+        logic [1:0] previous, current;
+        longint now_fs, interval_fs;
+        longint last_rise_fs[2];
+        int count[2];
+        bit have_interval[2], armed;
+
+        problem = "";
+        previous = {card_clk, chip_clk};
+        if ($isunknown(previous)) begin
+            problem = "link CLK is unknown or unconnected";
+            return;
+        end
+        foreach (last_rise_fs[i]) begin
+            last_rise_fs[i] = -1;
+            count[i] = 0;
+            marker_interval_fs[i] = 0;
+        end
+
+        while (count[0] < sample_count || count[1] < sample_count) begin
+            @(chip_clk or card_clk);
+            current = {card_clk, chip_clk};
+            if ($isunknown(current)) begin
+                problem = "link CLK became X or Z";
+                return;
+            end
+            now_fs = longint'($time);
+            foreach (count[i]) begin
+                if (current[i] && !previous[i] && count[i] < sample_count) begin
+                    interval_fs = now_fs - last_rise_fs[i];
+                    if (nominal_period_fs == 0) begin
+                        samples[i][count[i]] = now_fs;
+                        count[i]++;
+                    end else if (last_rise_fs[i] >= 0) begin
+                        have_interval[i] = 1;
+                        if (interval_fs < nominal_period_fs * 4 / 5 ||
+                            interval_fs > nominal_period_fs * 5 / 4) begin
+                            marker_interval_fs[i] = interval_fs;
+                            count[i] = 0;
+                        end else if (armed && marker_interval_fs[i] != 0) begin
+                            samples[i][count[i]] = now_fs;
+                            count[i]++;
+                        end
+                    end
+                    last_rise_fs[i] = now_fs;
+                end
+            end
+            previous = current;
+            if (!armed && have_interval[0] && have_interval[1]) begin
+                armed = 1;
+                -> ready;
+            end
+        end
+    endtask
+
+    // Limit observation time without imposing a physical propagation bound.
+    task automatic capture(
+        input longint nominal_period_fs,
+        input event ready,
+        output longint samples[2][sample_count],
+        output longint period_fs,
+        output string problem
+    );
+        bit finished;
+        longint interval_fs, deviation_fs, tolerance_fs, marker_interval_fs[2];
+
+        period_fs = 0;
+        fork begin
+            fork
+                #10us;
+                begin
+                    collect(nominal_period_fs, ready, samples, marker_interval_fs, problem);
+                    finished = 1;
+                end
+            join_any
+            disable fork;
+        end join
+        if (!finished) begin
+            if (nominal_period_fs != 0)
+                problem = "no identifiable low-speed link CLK transition";
+            else
+                problem = "target-speed link CLK did not provide enough edges";
+        end
+        if (problem != "")
+            return;
+
+        period_fs = (samples[0][sample_count-1] - samples[0][0]) / (sample_count-1);
+        if (period_fs <= 0) begin
+            problem = "invalid link CLK period";
+            return;
+        end
+        tolerance_fs = period_fs / 100 + 1;
+        deviation_fs = marker_interval_fs[1] - marker_interval_fs[0];
+        if (nominal_period_fs != 0 && (deviation_fs < -tolerance_fs || deviation_fs > tolerance_fs)) begin
+            problem = "low-speed link CLK transition signatures differ";
+            return;
+        end
+        foreach (samples[i, j]) begin
+            if (j == 0)
+                continue;
+            interval_fs = samples[i][j] - samples[i][j-1];
+            deviation_fs = interval_fs - period_fs;
+            if (deviation_fs < -tolerance_fs || deviation_fs > tolerance_fs) begin
+                problem = "link CLK periods differ or are unstable";
+                return;
+            end
+        end
+    endtask
+
+    // Match the same low-speed transition at both taps, then measure its one-way flight time.
+    task automatic measure_low_speed(
+        input int frequency_hz,
+        input event ready,
+        output longint propagation_fs,
+        output string problem
+    );
+        longint samples[2][sample_count];
+        longint period_fs, delay_fs, deviation_fs, tolerance_fs, sum_fs;
+
+        propagation_fs = 0;
+        capture(64'sd1_000_000_000_000_000 / longint'(frequency_hz), ready, samples, period_fs, problem);
+        if (problem != "")
+            return;
+        tolerance_fs = period_fs / 100 + 1;
+        sum_fs = 0;
+        for (int i = 0; i < sample_count; i++) begin
+            delay_fs = samples[1][i] - samples[0][i];
+            deviation_fs = delay_fs - (samples[1][0] - samples[0][0]);
+            if (delay_fs < 0 || deviation_fs < -tolerance_fs || deviation_fs > tolerance_fs) begin
+                problem = "low-speed link CLK transitions do not match in the chip-to-card direction";
+                return;
+            end
+            sum_fs += delay_fs;
+        end
+        propagation_fs = sum_fs / sample_count;
+    endtask
+
+    // Verify the low-speed measurement modulo the actual target-speed period.
+    task automatic verify_target_speed(
+        input longint propagation_fs,
+        output longint period_fs,
+        output string problem
+    );
+        longint samples[2][sample_count];
+        event unused_ready;
+        longint residual_fs, tolerance_fs;
+
+        capture(0, unused_ready, samples, period_fs, problem);
+        if (problem != "")
+            return;
+        tolerance_fs = period_fs / 100 + 1;
+        for (int i = 0; i < sample_count; i++) begin
+            residual_fs = (samples[1][i] - samples[0][i] - propagation_fs) % period_fs;
+            if (residual_fs < 0)
+                residual_fs += period_fs;
+            if (residual_fs > tolerance_fs && period_fs - residual_fs > tolerance_fs) begin
+                problem = "target-speed link CLK phase disagrees with the low-speed measurement";
+                return;
+            end
+        end
+    endtask
+endinterface
+
+`endif
+{%- endif %}

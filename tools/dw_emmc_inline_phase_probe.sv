@@ -1,45 +1,72 @@
-`include "phase_monitor.svh"
+`include "top/link_clock_interface.sv"
 
 module dw_emmc_inline_phase_probe;
     timeunit 1fs;
     timeprecision 1fs;
 
-    bit chip_clk, stopped;
-    wire card_clk, late_clk;
-    assign #350ps card_clk = chip_clk;
-    assign #1100ps late_clk = chip_clk;
+    bit chip_clk, stopped, steady_low_clk;
+    logic card_clk = 0;
+    time half_period = 20ns;
 
-    phase_monitor normal(.link_chip_clk(chip_clk), .link_card_clk(card_clk));
-    phase_monitor late(.link_chip_clk(chip_clk), .link_card_clk(late_clk));
-    phase_monitor reversed(.link_chip_clk(card_clk), .link_card_clk(chip_clk));
-    phase_monitor direct(.link_chip_clk(chip_clk), .link_card_clk(chip_clk));
-    phase_monitor no_edges(.link_chip_clk(stopped), .link_card_clk(stopped));
+    `PHASE_LINK_INTERFACE normal(chip_clk, card_clk);
+    `PHASE_LINK_INTERFACE reversed(card_clk, chip_clk);
+    `PHASE_LINK_INTERFACE direct(chip_clk, chip_clk);
+    `PHASE_LINK_INTERFACE no_edges(stopped, stopped);
+    `PHASE_LINK_INTERFACE no_transition(steady_low_clk, steady_low_clk);
 
-    always #2500ps chip_clk = ~chip_clk;
+    always #(half_period) chip_clk = ~chip_clk;
+    always #83333333fs steady_low_clk = ~steady_low_clk;
+    always @(chip_clk) begin
+        fork
+            automatic logic value = chip_clk;
+            #15ns card_clk = value;
+        join_none
+    end
 
     initial begin
-        string problem;
-        longint period_fs, delay_fs;
+        string problem, reversed_problem, direct_problem;
+        longint period_fs, delay_fs, reversed_fs, direct_fs, ignored_fs;
+        event ready, reverse_ready, direct_ready;
         time started;
 
-        #100ps;
-        normal.measure_link_clock(1000, period_fs, delay_fs, problem);
-        if (problem != "" || period_fs != 5_000_000 || delay_fs != 350_000)
-            $fatal(1, "incorrect link period/propagation: %0d %0d %s", period_fs, delay_fs, problem);
-        late.measure_link_clock(1000, period_fs, delay_fs, problem);
-        if (problem == "")
-            $fatal(1, "over-limit propagation was accepted");
-        reversed.measure_link_clock(1000, period_fs, delay_fs, problem);
-        if (problem == "")
+        #100ns;
+        fork
+            begin
+                normal.measure_low_speed(6000000, ready, delay_fs, problem);
+            end
+            begin
+                reversed.measure_low_speed(6000000, reverse_ready, reversed_fs, reversed_problem);
+            end
+            begin
+                direct.measure_low_speed(6000000, direct_ready, direct_fs, direct_problem);
+            end
+            begin
+                wait (ready.triggered);
+                half_period = 83333333fs;
+            end
+        join
+        if (problem != "" || delay_fs != 15_000_000)
+            $fatal(1, "incorrect propagation: %0d %s", delay_fs, problem);
+        if (reversed_problem == "" || reversed_fs != 0)
             $fatal(1, "reversed observation points were accepted");
-        direct.measure_link_clock(1000, period_fs, delay_fs, problem);
-        if (problem != "" || delay_fs != 0)
-            $fatal(1, "direct connection did not measure zero: %s", problem);
-        normal.measure_link_clock(0, period_fs, delay_fs, problem);
+        if (direct_problem != "" || direct_fs != 0)
+            $fatal(1, "direct connection did not measure zero: %0d %s", direct_fs, direct_problem);
+
+        half_period = 2500ps;
+        #250ns;
+        normal.verify_target_speed(delay_fs, period_fs, problem);
+        if (problem != "" || period_fs != 5_000_000)
+            $fatal(1, "15 ns at 200 MHz was rejected: %0d %s", period_fs, problem);
+        normal.verify_target_speed(delay_fs - 1_000_000, period_fs, problem);
         if (problem == "")
-            $fatal(1, "missing propagation bound was accepted");
+            $fatal(1, "wrong target phase was accepted");
+
         started = $time;
-        no_edges.measure_link_clock(1000, period_fs, delay_fs, problem);
+        no_transition.measure_low_speed(6000000, ready, ignored_fs, problem);
+        if (problem == "" || $time - started != 10us)
+            $fatal(1, "a periodic clock without a marker produced an absolute delay");
+        started = $time;
+        no_edges.verify_target_speed(delay_fs, period_fs, problem);
         if (problem == "" || $time - started != 10us)
             $fatal(1, "stopped clock did not return an observation error");
         $display("INLINE_PHASE_PROBE_PASS");

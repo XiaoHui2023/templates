@@ -198,6 +198,9 @@ task {{ class_prefix }}rw_test_seq::body();
     `uvm_do_with(switch_bus_seq,{
         bus_speed_mode == local::bus_speed_mode;
         data_width == local::data_width;
+{%- if is_emmc %}
+        measure_link_delay == local::auto_clock_phase;
+{%- endif %}
     })
 
 {%- if is_emmc %}
@@ -342,8 +345,8 @@ task {{ class_prefix }}rw_test_seq::apply_measured_link_phase();
     string problem;
     bit applied;
 
-    if (p_sequencer.vif == null) begin
-        `uvm_error("CLOCK_PHASE", "link observation interface is not configured")
+    if (switch_bus_seq.link_measurement_problem != "") begin
+        `uvm_error("CLOCK_PHASE", switch_bus_seq.link_measurement_problem)
         return;
     end
     callbacks = new(p_sequencer);
@@ -352,8 +355,8 @@ task {{ class_prefix }}rw_test_seq::apply_measured_link_phase();
         `uvm_error("CLOCK_PHASE", "no callback registered for joint phase adjustment")
         return;
     end
-    p_sequencer.vif.monitor_if.measure_link_clock(settings.max_link_delay_ps,
-        period_fs, propagation_fs, problem);
+    propagation_fs = switch_bus_seq.link_delay_fs;
+    p_sequencer.vif.monitor_if.link_clock_if.verify_target_speed(propagation_fs, period_fs, problem);
     if (problem != "") begin
         `uvm_error("CLOCK_PHASE", problem)
         return;

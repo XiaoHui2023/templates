@@ -2,6 +2,9 @@ import.sv
 core/yield.sv
 
 top/sample_interface.sv
+{%- if is_emmc %}
+top/link_clock_interface.sv
+{%- endif %}
 top/monitor_interface.sv
 top/interface.sv
 

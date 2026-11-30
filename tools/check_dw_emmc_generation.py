@@ -60,13 +60,21 @@ def verify(files, controller, card, dma, clock):
         raise ValueError("link measurement must run once before the existing I/O branches")
     if phase_flow.count("cb.apply_link_phase(") != int(card == "emmc"):
         raise ValueError("link phase must be passed through exactly one callback")
+    service_path = "top/link_clock_interface.sv"
+    if (service_path in sources) != (card == "emmc"):
+        raise ValueError("link clock measurement service must only exist for eMMC")
+    if any("max_link_delay_ps" in files[path] for path in sources):
+        raise ValueError("link phase must not require a manually configured propagation bound")
     if card == "emmc" and (
         not re.search(r"one_way_deg = 360\.0 \* real'\(propagation_fs\) / real'\(period_fs\);\s*"
                       r"cb\.apply_link_phase\([^;]*one_way_deg, 2\.0 \* one_way_deg, applied\);", phase_flow)
-        or re.search(r"\bforce\b", files["top/monitor_interface.sv"])
+        or "measure_link_delay == local::auto_clock_phase;" not in phase_flow
+        or "verify_target_speed(propagation_fs, period_fs, problem);" not in phase_flow
+        or "link_clock_if.measure_low_speed(" not in files["sequence/flow/switch_bus.sv"]
+        or re.search(r"\bforce\b", files[service_path])
     ):
         raise ValueError("link phase must use the measured period and only estimate the round trip")
-    if card != "emmc" and any(re.search(r"\b(?:auto_clock_phase|apply_link_phase|measure_link_clock)\b",
+    if card != "emmc" and any(re.search(r"\b(?:auto_clock_phase|apply_link_phase|measure_link_delay|link_clock_if)\b",
                                        files[path]) for path in sources):
         raise ValueError("phase code leaked outside eMMC")
 
