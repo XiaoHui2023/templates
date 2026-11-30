@@ -23,7 +23,7 @@ function automatic void {{ class_prefix }}load_memory_file(input string filename
     if(!mem.load_memh(filename))
         `uvm_fatal("", $psprintf("load memory file failed: %s", filename))
 
-    extent = mem.get_extent();
+    extent = mem.size();
     if(longint'(start_addr) > extent)
         `uvm_fatal("", $psprintf("start_addr 0x%0h exceeds memory size %0d", start_addr, extent))
 

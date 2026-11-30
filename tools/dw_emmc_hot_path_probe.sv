@@ -58,8 +58,12 @@ module dw_emmc_hot_path_probe;
         int mem_file;
         localparam longint BOOT_BASE = 64'h1_0000_0000;
 
+        if (model.size() != 0)
+            $fatal(1, "new memory has a nonzero size");
         if (!$test$plusargs("dense_only")) begin
             model.write(BOOT_BASE, payload);
+            if (model.size() != BOOT_BASE + 3)
+                $fatal(1, "size truncated a high sparse address");
             if (!model.read(BOOT_BASE - 1, 4, actual, message) ||
                 actual != with_gap)
                 $fatal(1, "high byte address or zero gap changed");
@@ -69,9 +73,13 @@ module dw_emmc_hot_path_probe;
 
         model.clear();
         model.write(7, payload);
+        if (model.size() != 10)
+            $fatal(1, "size omitted the unwritten gap");
         if (!model.read(6, 4, actual, message) || actual != with_gap)
             $fatal(1, "dense write or zero gap changed");
         model.clear();
+        if (model.size() != 0)
+            $fatal(1, "clear did not reset size");
         if (model.read(7, 1, actual, message))
             $fatal(1, "clear left stale data");
 
