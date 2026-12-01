@@ -13,10 +13,57 @@ from check_template_pruning import ROOT, renderer
 FAMILY = ROOT / "src/sv/agent/dw_spi"
 KIT = "component/kit_sequencer.sv"
 OP = "sequence/operation/transfer/op.sv"
+ACCESS = "core/register_access.sv"
+ADAPTER = "sequence/flow/flash_command_adapter.sv"
 DMA_TEST = "sequence/test/dma.sv"
 SOFTWARE_CS = re.compile(r"\b(?:SOFTWARE_CS|software_chip_select|set_chip_select)\b")
 SELECT = "p_sequencer.set_chip_select(rq.cs_id, 1'b1);"
 RELEASE = "p_sequencer.set_chip_select(rq.cs_id, 1'b0);"
+
+
+def subprogram(source: str, name: str, keyword: str = "task") -> str:
+    """Return the generated subprogram body including its declaration."""
+    match = re.search(rf"^\s*{keyword} [^;\n]*\b{name}\(.*?\bend{keyword}\b", source, re.M | re.S)
+    if match is None:
+        raise ValueError(f"missing {keyword}: {name}")
+    return match.group()
+
+
+def verify_configuration_only(files: dict[str, str], dma: str) -> None:
+    """Require one shared request path and a register-only side-effect boundary."""
+    kit = files[KIT]
+    prepare = subprogram(kit, "configure_flash")
+    factory = subprogram(kit, "create_host_configuration", "function")
+    if not re.search(r"extern protected function [^;\n]*create_host_configuration\(", kit):
+        raise ValueError("host configuration factory must stay internal")
+    if not re.search(r"configure_flash\(bit is_read = 1'b1,\s+int length = [1-9]\d*,"
+                     r"\s+bit \[31:0\] address = '0,", prepare):
+        raise ValueError("configure_flash requires explicit scalar defaults")
+    entries = ("flash_read", "flash_write", "rw_test") + (("dma_test",) if dma != "off" else ())
+    for name in (*entries, "configure_flash"):
+        if subprogram(kit, name).count("create_host_configuration(") != 1:
+            raise ValueError(f"{name} must use the shared host configuration factory")
+    if kit.count(".randomize() with") != 1 or ".randomize() with" not in factory:
+        raise ValueError("duplicated kit host configuration policy")
+    for path in ("flash_read", "flash_write"):
+        flow = files[f"sequence/flow/{path}.sv"]
+        if flow.count("adapter.create_memory_command(") != 1 or "case (cfg.speed_multiplier)" in flow:
+            raise ValueError(f"{path} must use the shared memory command adapter")
+    if files[ADAPTER].count("function dw_spi_flash_command create_memory_command(") != 1:
+        raise ValueError("missing shared memory command owner")
+    if any(prepare.count(call) != 1 for call in (
+        "adapter.create_memory_command(cfg, is_read)", "adapter.create_transfer_req(",
+        "init_registers(transfer_req);",
+    )):
+        raise ValueError("configure_flash must build and apply exactly one request")
+    init = files["sequence/operation/init_registers/op.sv"]
+    apply = subprogram(files[ACCESS], "apply_configuration")
+    for block in (prepare, subprogram(kit, "init_registers"), init, apply):
+        if re.search(r"\b(?:transfer_seq|dw_spi_transfer_seq|flash_enable_qe_seq|"
+                     r"scoreboard|DR0|set_chip_select|select_hardware_chip|start_external_dma)\b", block):
+            raise ValueError("configuration-only path has a transfer side effect")
+    if "register_access.apply_configuration(rsp.cfg);" not in init or "rm.SER.SER.set(0);" not in apply:
+        raise ValueError("configuration-only path must apply registers with SER clear")
 
 
 def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: str) -> None:
@@ -36,7 +83,7 @@ def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: st
         raise ValueError("byte ordering disabled-path isolation failed")
 
     kit = files[KIT]
-    for name in ("flash_write", "flash_read", "rw_test", "speed_test", "dma_test"):
+    for name in ("flash_write", "flash_read", "rw_test", "speed_test", "dma_test", "configure_flash"):
         signatures = re.findall(r"\btask (?:dw_spi_kit_sequencer::)?" + name + r"\((.*?)\);", kit, re.S)
         if name == "dma_test" and dma == "off":
             if signatures:
@@ -47,11 +94,12 @@ def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: st
             raise ValueError(f"kit declaration and definition disagree: {name}")
         if ("bit software_chip_select = 1'b0" in signatures[0]) != (software_cs and name != "dma_test"):
             raise ValueError(f"incorrect software CS argument: {name}")
+    verify_configuration_only(files, dma)
     if not software_cs:
         return
 
-    if kit.count("cs_control_mode == dw_spi_base_item::SOFTWARE_CS;") != 3:
-        raise ValueError("kit selector must reach all three per-transfer configuration packets")
+    if kit.count("cs_control_mode == dw_spi_base_item::SOFTWARE_CS;") != 1:
+        raise ValueError("kit chip-select constraint must have one owner")
     speed = files["sequence/test/speed.sv"]
     if "speed_value == 1 && software_chip_select ? SOFTWARE_CS : HARDWARE_CS" not in speed:
         raise ValueError("speed test must use software CS only at 1x")
@@ -93,17 +141,29 @@ def main() -> None:
             verify(files, software_cs, byte_reorder, dma)
             reports[name] = len(files)
             if dma == "off" and not byte_reorder:
-                mutant = (files | {OP: files[OP].replace(SELECT, RELEASE)} if software_cs else
-                          files | {KIT: files[KIT] + "\nextern task set_chip_select();\n"})
-                try:
-                    verify(mutant, software_cs, byte_reorder, dma)
-                except ValueError as error:
-                    expected = "bracket native SER" if software_cs else "disabled-path isolation"
-                    if expected not in str(error):
-                        raise
-                    rejected += 1
-                else:
-                    raise ValueError(f"software CS negative control survived: {name}")
+                controls = [
+                    (files | {OP: files[OP].replace(SELECT, RELEASE)}, "bracket native SER") if software_cs else
+                    (files | {KIT: files[KIT] + "\nextern task set_chip_select();\n"}, "disabled-path isolation"),
+                ]
+                if software_cs:
+                    prepare = subprogram(files[KIT], "configure_flash")
+                    controls.extend((
+                        (files | {KIT: files[KIT].replace(prepare, prepare.replace(
+                            "init_registers(transfer_req);", "init_registers(transfer_req);\n    scoreboard.clear();",
+                        ))}, "configuration-only path has a transfer side effect"),
+                        (files | {KIT: files[KIT].replace("seq.configuration = create_host_configuration(",
+                                                         "seq.configuration = another_factory(", 1)},
+                         "must use the shared host configuration factory"),
+                    ))
+                for mutant, expected in controls:
+                    try:
+                        verify(mutant, software_cs, byte_reorder, dma)
+                    except ValueError as error:
+                        if expected not in str(error):
+                            raise
+                        rejected += 1
+                    else:
+                        raise ValueError(f"negative control survived: {expected}")
     print(json.dumps(dict(passed=True, family=FAMILY.relative_to(ROOT).as_posix(),
                           profiles=reports, rejected_controls=rejected)))
 

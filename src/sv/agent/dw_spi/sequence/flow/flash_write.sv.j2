@@ -14,12 +14,14 @@ class {{ class_prefix }}flash_write_seq extends {{ class_prefix }}base_seq;
     rand bit [31:0] address;
     rand bit [7:0] data[$];
     {{ class_prefix }}transfer_configuration configuration;
+    protected {{ class_prefix }}flash_command_adapter adapter;
     bit ok;
     int bytes_written;
 
     // Creates a flash write flow with a host configuration packet.
     function new(string name="{{ class_prefix }}flash_write_seq");
         super.new(name);
+        adapter = {{ class_prefix }}flash_command_adapter::type_id::create("flash_command_adapter");
         configuration = {{ class_prefix }}host_configuration::type_id::create("configuration");
     endfunction
 
@@ -33,39 +35,10 @@ class {{ class_prefix }}flash_write_seq extends {{ class_prefix }}base_seq;
         input bit [31:0] addr,
         input bit [7:0] program_data[$],
         output bit ok);
-    // Selects and configures the program command packet for the requested speed.
-    extern function {{ class_prefix }}flash_command create_program_command(
-        {{ class_prefix }}transfer_configuration cfg);
 endclass
-
-function {{ class_prefix }}flash_command {{ class_prefix }}flash_write_seq::create_program_command(
-        {{ class_prefix }}transfer_configuration cfg);
-    {{ class_prefix }}flash_command command;
-
-    if (cfg == null)
-        `uvm_fatal("DW_SPI", "flash_write: configuration is null")
-    case (cfg.speed_multiplier)
-        1: command = {{ class_prefix }}page_program_flash_command::type_id::create("page_program_command");
-        2: command = {{ class_prefix }}dual_page_program_flash_command::type_id::create("dual_page_program_command");
-        4: command = {{ class_prefix }}quad_page_program_flash_command::type_id::create("quad_page_program_command");
-        default: begin
-            `uvm_fatal("DW_SPI", $sformatf(
-                "unsupported flash write speed_multiplier=%0d",
-                cfg.speed_multiplier))
-        end
-    endcase
-    if (!command.randomize() with {
-            addr_bytes == local::cfg.addr_bytes;
-            dummy_cycles == 0;
-            data_frame_bits == local::cfg.data_frame_bits;
-        })
-        `uvm_fatal("DW_SPI", "flash_write: failed to randomize program flash command")
-    return command;
-endfunction
 
 task {{ class_prefix }}flash_write_seq::run_write_enable(output bit ok);
     {{ class_prefix }}write_enable_flash_command command;
-    {{ class_prefix }}flash_command_adapter adapter;
     {{ class_prefix }}transfer_req op_req;
     {{ class_prefix }}transfer_rsp op_rsp;
     {{ class_prefix }}transfer_seq op_seq;
@@ -76,7 +49,6 @@ task {{ class_prefix }}flash_write_seq::run_write_enable(output bit ok);
     command = {{ class_prefix }}write_enable_flash_command::type_id::create("write_enable_command");
     if (!command.randomize())
         `uvm_fatal("DW_SPI", "flash_write: failed to randomize write-enable flash command")
-    adapter = {{ class_prefix }}flash_command_adapter::type_id::create("flash_command_adapter");
     payload_data = new[0];
     op_req = adapter.create_transfer_req(
         command, cfg, "write_enable_req", 32'h0, UVM_TLM_WRITE_COMMAND, payload_data, 0{% if internal_dma or external_dma %}, 1'b0{% endif %});
@@ -98,7 +70,6 @@ task {{ class_prefix }}flash_write_seq::run_program(
         input bit [31:0] addr,
         input bit [7:0] program_data[$],
         output bit ok);
-    {{ class_prefix }}flash_command_adapter adapter;
     {{ class_prefix }}transfer_req op_req;
     {{ class_prefix }}transfer_rsp op_rsp;
     {{ class_prefix }}transfer_seq op_seq;
@@ -108,7 +79,6 @@ task {{ class_prefix }}flash_write_seq::run_program(
     cfg = configuration;
     if (command == null)
         `uvm_fatal("DW_SPI", "flash_write: program command is null")
-    adapter = {{ class_prefix }}flash_command_adapter::type_id::create("flash_command_adapter");
     payload_data = new[program_data.size()];
     foreach (program_data[i])
         payload_data[i] = program_data[i];
@@ -143,7 +113,7 @@ task {{ class_prefix }}flash_write_seq::body();
             `uvm_fatal("DW_SPI", "flash_write: failed to randomize configuration")
     end
     configuration.settings = p_sequencer.settings;
-    program_command = create_program_command(configuration);
+    program_command = adapter.create_memory_command(configuration, 1'b0);
     ok = 1'b1;
     bytes_written = 0;
     `uvm_info("DW_SPI_FLASH", $sformatf(

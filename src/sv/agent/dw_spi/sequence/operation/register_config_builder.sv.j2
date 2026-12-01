@@ -99,6 +99,8 @@ class {{ class_prefix }}register_config_builder extends {{ class_prefix }}base_o
             `uvm_fatal("DW_SPI_CFG", "data_frame_bits must be non-zero to derive frame count for CTRLR1.NDF")
         bits = longint'(byte_count) * 8;
         frame_count = ceil_div(bits, data_frame_bits);
+        if (byte_count < 0 || frame_count > 32'sh7fff_ffff)
+            `uvm_fatal("DW_SPI_CFG", "payload frame count is out of range")
         return int'(frame_count);
     endfunction
 

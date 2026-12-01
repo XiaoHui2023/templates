@@ -25,34 +25,7 @@ class {{ class_prefix }}flash_read_seq extends {{ class_prefix }}base_seq;
 
     // Executes one opcode-specific flash read and checks the returned data.
     extern virtual task body();
-    // Selects and configures the read command packet for the requested speed.
-    extern function {{ class_prefix }}flash_command create_read_command(
-        {{ class_prefix }}transfer_configuration cfg);
 endclass
-
-function {{ class_prefix }}flash_command {{ class_prefix }}flash_read_seq::create_read_command(
-        {{ class_prefix }}transfer_configuration cfg);
-    {{ class_prefix }}flash_command command;
-
-    if (cfg == null)
-        `uvm_fatal("DW_SPI", "flash_read: configuration is null")
-    case (cfg.speed_multiplier)
-        1: command = {{ class_prefix }}read1x_flash_command::type_id::create("read1x_command");
-        2: command = {{ class_prefix }}read2x_flash_command::type_id::create("read2x_command");
-        4: command = {{ class_prefix }}read4x_flash_command::type_id::create("read4x_command");
-        default: begin
-            `uvm_fatal("DW_SPI", $sformatf(
-                "unsupported flash read speed_multiplier=%0d",
-                cfg.speed_multiplier))
-        end
-    endcase
-    if (!command.randomize() with {
-            addr_bytes == local::cfg.addr_bytes;
-            data_frame_bits == local::cfg.data_frame_bits;
-        })
-        `uvm_fatal("DW_SPI", "flash_read: failed to randomize read flash command")
-    return command;
-endfunction
 
 task {{ class_prefix }}flash_read_seq::body();
     {{ class_prefix }}flash_command command;
@@ -72,8 +45,8 @@ task {{ class_prefix }}flash_read_seq::body();
     end
     configuration.settings = p_sequencer.settings;
     cfg = configuration;
-    command = create_read_command(cfg);
     adapter = {{ class_prefix }}flash_command_adapter::type_id::create("flash_command_adapter");
+    command = adapter.create_memory_command(cfg, 1'b1);
     begin
         byte unsigned empty_payload[];
         empty_payload = new[0];

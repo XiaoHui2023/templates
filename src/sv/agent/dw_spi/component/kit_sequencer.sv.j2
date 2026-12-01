@@ -1,3 +1,17 @@
+{% macro host_args(speed_default=default_speed_multiplier, dma_arg=true, cs_arg=true) -%}
+int speed_multiplier = {{ speed_default }},
+        int spi_mode = {{ default_spi_mode }},
+        int data_frame_bits = {{ default_data_frame_bits }},
+        int cs_id = {{ default_cs }},
+        int addr_bytes = {{ default_addr_bytes }}{% if dma_arg and (internal_dma or external_dma) %},
+        bit use_dma = 1'b0{% endif %}{% if internal_dma %},
+        bit [31:0] axi_addr = 32'h1000_0000{% endif %}{% if cs_arg and software_cs %},
+        bit software_chip_select = 1'b0{% endif %}
+{%- endmacro %}
+{%- macro host_values(dma_value="use_dma", cs_value="software_chip_select") -%}
+speed_multiplier, spi_mode, data_frame_bits, cs_id, addr_bytes{% if internal_dma or external_dma %},
+        {{ dma_value }}{% endif %}{% if internal_dma %}, axi_addr{% endif %}{% if software_cs %}, {{ cs_value }}{% endif %}
+{%- endmacro %}
 `ifndef {{ (class_prefix ~ "kit_sequencer") | upper }}
 `define {{ (class_prefix ~ "kit_sequencer") | upper }}
 
@@ -11,42 +25,27 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
 
     // Initializes controller registers for one primitive transfer request.
     extern task init_registers({{ class_prefix }}transfer_req transfer_req);
+    // Applies controller registers for one manual flash read or program transaction.
+    // length — Number of payload bytes, excluding instruction, address, and receive prefix.
+    extern task configure_flash(bit is_read = 1'b1,
+        int length = {{ default_rw_data_bytes }},
+        bit [31:0] address = '0,
+        {{ host_args() }});
     // Runs one flash write flow.
     extern task flash_write(bit [31:0] address,
         bit [7:0] data[$],
-        int speed_multiplier = {{ default_speed_multiplier }},
-        int spi_mode = {{ default_spi_mode }},
-        int data_frame_bits = {{ default_data_frame_bits }},
-        int cs_id = {{ default_cs }},
-        int addr_bytes = {{ default_addr_bytes }}{% if internal_dma or external_dma %},
-        bit use_dma = 1'b0{% endif %}{% if internal_dma %},
-        bit [31:0] axi_addr = 32'h1000_0000{% endif %}{% if software_cs %},
-        bit software_chip_select = 1'b0{% endif %});
+        {{ host_args() }});
     // Runs one flash read flow.
     extern task flash_read(bit [31:0] address,
         int length,
-        int speed_multiplier = {{ default_speed_multiplier }},
-        int spi_mode = {{ default_spi_mode }},
-        int data_frame_bits = {{ default_data_frame_bits }},
-        int cs_id = {{ default_cs }},
-        int addr_bytes = {{ default_addr_bytes }}{% if internal_dma or external_dma %},
-        bit use_dma = 1'b0{% endif %}{% if internal_dma %},
-        bit [31:0] axi_addr = 32'h1000_0000{% endif %}{% if software_cs %},
-        bit software_chip_select = 1'b0{% endif %});
+        {{ host_args() }});
     // Checks all connected controller clocks.
     extern task check_clocks();
     // Runs one flash write/readback scenario.
     extern task rw_test(
         bit [31:0] address = '0,
         bit [7:0] write_data[$] = '{},
-        int speed_multiplier = {{ default_speed_multiplier }},
-        int spi_mode = {{ default_spi_mode }},
-        int data_frame_bits = {{ default_data_frame_bits }},
-        int cs_id = {{ default_cs }},
-        int addr_bytes = {{ default_addr_bytes }}{% if internal_dma or external_dma %},
-        bit use_dma = 1'b0{% endif %}{% if internal_dma %},
-        bit [31:0] axi_addr = 32'h1000_0000{% endif %}{% if software_cs %},
-        bit software_chip_select = 1'b0{% endif %});
+        {{ host_args() }});
     // Runs all generated read/write speeds.
     extern task speed_test(
         bit [31:0] address = '0,
@@ -61,13 +60,11 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
     extern task dma_test(
         bit [31:0] address = '0,
         bit [7:0] write_data[$] = '{},
-        int speed_multiplier = {{ max_speed_multiplier }},
-        int spi_mode = {{ default_spi_mode }},
-        int data_frame_bits = {{ default_data_frame_bits }},
-        int cs_id = {{ default_cs }},
-        int addr_bytes = {{ default_addr_bytes }}{% if internal_dma %},
-        bit [31:0] axi_addr = 32'h1000_0000{% endif %});
+        {{ host_args(max_speed_multiplier, false, false) }});
 {%- endif %}
+    // Creates the common host transfer settings for the kit entry points.
+    extern protected function {{ class_prefix }}host_configuration create_host_configuration(
+        {{ host_args() }});
 endclass
 
 task {{ class_prefix }}kit_sequencer::init_registers({{ class_prefix }}transfer_req transfer_req);
@@ -85,25 +82,13 @@ task {{ class_prefix }}kit_sequencer::init_registers({{ class_prefix }}transfer_
         `uvm_error("DW_SPI", "init_registers failed")
 endtask
 
-task {{ class_prefix }}kit_sequencer::flash_write(
-        bit [31:0] address,
-        bit [7:0] data[$],
-        int speed_multiplier = {{ default_speed_multiplier }},
-        int spi_mode = {{ default_spi_mode }},
-        int data_frame_bits = {{ default_data_frame_bits }},
-        int cs_id = {{ default_cs }},
-        int addr_bytes = {{ default_addr_bytes }}{% if internal_dma or external_dma %},
-        bit use_dma = 1'b0{% endif %}{% if internal_dma %},
-        bit [31:0] axi_addr = 32'h1000_0000{% endif %}{% if software_cs %},
-        bit software_chip_select = 1'b0{% endif %});
-    {{ class_prefix }}flash_write_seq seq;
+function {{ class_prefix }}host_configuration {{ class_prefix }}kit_sequencer::create_host_configuration(
+        {{ host_args() }});
+    {{ class_prefix }}host_configuration cfg;
 
-    seq = {{ class_prefix }}flash_write_seq::type_id::create("flash_write");
-    seq.address = address;
-    seq.data = data;
-    seq.configuration = {{ class_prefix }}host_configuration::type_id::create("configuration");
-    seq.configuration.settings = settings;
-    if (!seq.configuration.randomize() with {
+    cfg = {{ class_prefix }}host_configuration::type_id::create("configuration");
+    cfg.settings = settings;
+    if (!cfg.randomize() with {
             speed_multiplier == local::speed_multiplier;
             spi_mode == local::spi_mode;
             data_frame_bits == local::data_frame_bits;
@@ -120,7 +105,42 @@ task {{ class_prefix }}kit_sequencer::flash_write(
             axi_addr == local::axi_addr;
 {%- endif %}
         })
-        `uvm_fatal("DW_SPI", "failed to randomize flash_write configuration")
+        `uvm_fatal("DW_SPI", "failed to randomize host configuration")
+    return cfg;
+endfunction
+
+task {{ class_prefix }}kit_sequencer::configure_flash(bit is_read = 1'b1,
+        int length = {{ default_rw_data_bytes }},
+        bit [31:0] address = '0,
+        {{ host_args() }});
+    {{ class_prefix }}host_configuration cfg;
+    {{ class_prefix }}flash_command_adapter adapter;
+    {{ class_prefix }}flash_command command;
+    {{ class_prefix }}transfer_req transfer_req;
+    byte unsigned empty_payload[];
+
+    if (length <= 0)
+        `uvm_fatal("DW_SPI", "configure_flash requires a positive payload length")
+    cfg = create_host_configuration({{ host_values() }});
+    adapter = {{ class_prefix }}flash_command_adapter::type_id::create("flash_command_adapter");
+    command = adapter.create_memory_command(cfg, is_read);
+    transfer_req = adapter.create_transfer_req(
+        command, cfg, "manual_flash_req", address,
+        is_read ? UVM_TLM_READ_COMMAND : UVM_TLM_WRITE_COMMAND,
+        empty_payload, length{% if internal_dma or external_dma %}, cfg.use_dma{% endif %});
+    init_registers(transfer_req);
+endtask
+
+task {{ class_prefix }}kit_sequencer::flash_write(
+        bit [31:0] address,
+        bit [7:0] data[$],
+        {{ host_args() }});
+    {{ class_prefix }}flash_write_seq seq;
+
+    seq = {{ class_prefix }}flash_write_seq::type_id::create("flash_write");
+    seq.address = address;
+    seq.data = data;
+    seq.configuration = create_host_configuration({{ host_values() }});
     seq.start(this);
     if (!seq.ok)
         `uvm_error("DW_SPI", "flash_write failed")
@@ -129,39 +149,13 @@ endtask
 task {{ class_prefix }}kit_sequencer::flash_read(
         bit [31:0] address,
         int length,
-        int speed_multiplier = {{ default_speed_multiplier }},
-        int spi_mode = {{ default_spi_mode }},
-        int data_frame_bits = {{ default_data_frame_bits }},
-        int cs_id = {{ default_cs }},
-        int addr_bytes = {{ default_addr_bytes }}{% if internal_dma or external_dma %},
-        bit use_dma = 1'b0{% endif %}{% if internal_dma %},
-        bit [31:0] axi_addr = 32'h1000_0000{% endif %}{% if software_cs %},
-        bit software_chip_select = 1'b0{% endif %});
+        {{ host_args() }});
     {{ class_prefix }}flash_read_seq seq;
 
     seq = {{ class_prefix }}flash_read_seq::type_id::create("flash_read");
     seq.address = address;
     seq.length = length;
-    seq.configuration = {{ class_prefix }}host_configuration::type_id::create("configuration");
-    seq.configuration.settings = settings;
-    if (!seq.configuration.randomize() with {
-            speed_multiplier == local::speed_multiplier;
-            spi_mode == local::spi_mode;
-            data_frame_bits == local::data_frame_bits;
-            cs_id == local::cs_id;
-            addr_bytes == local::addr_bytes;
-{%- if software_cs %}
-            if (local::software_chip_select)
-                cs_control_mode == {{ class_prefix }}base_item::SOFTWARE_CS;
-{%- endif %}
-{%- if internal_dma or external_dma %}
-            use_dma == local::use_dma;
-{%- endif %}
-{%- if internal_dma %}
-            axi_addr == local::axi_addr;
-{%- endif %}
-        })
-        `uvm_fatal("DW_SPI", "failed to randomize flash_read configuration")
+    seq.configuration = create_host_configuration({{ host_values() }});
     seq.start(this);
     if (!seq.ok)
         `uvm_error("DW_SPI", "flash_read failed")
@@ -187,39 +181,13 @@ endtask
 task {{ class_prefix }}kit_sequencer::rw_test(
         bit [31:0] address = '0,
         bit [7:0] write_data[$] = '{},
-        int speed_multiplier = {{ default_speed_multiplier }},
-        int spi_mode = {{ default_spi_mode }},
-        int data_frame_bits = {{ default_data_frame_bits }},
-        int cs_id = {{ default_cs }},
-        int addr_bytes = {{ default_addr_bytes }}{% if internal_dma or external_dma %},
-        bit use_dma = 1'b0{% endif %}{% if internal_dma %},
-        bit [31:0] axi_addr = 32'h1000_0000{% endif %}{% if software_cs %},
-        bit software_chip_select = 1'b0{% endif %});
+        {{ host_args() }});
     {{ class_prefix }}rw_test_seq seq;
 
     seq = {{ class_prefix }}rw_test_seq::type_id::create("rw_test");
     seq.address = address;
     seq.write_data = write_data;
-    seq.configuration = {{ class_prefix }}host_configuration::type_id::create("configuration");
-    seq.configuration.settings = settings;
-    if (!seq.configuration.randomize() with {
-            speed_multiplier == local::speed_multiplier;
-            spi_mode == local::spi_mode;
-            data_frame_bits == local::data_frame_bits;
-            cs_id == local::cs_id;
-            addr_bytes == local::addr_bytes;
-{%- if software_cs %}
-            if (local::software_chip_select)
-                cs_control_mode == {{ class_prefix }}base_item::SOFTWARE_CS;
-{%- endif %}
-{%- if internal_dma or external_dma %}
-            use_dma == local::use_dma;
-{%- endif %}
-{%- if internal_dma %}
-            axi_addr == local::axi_addr;
-{%- endif %}
-        })
-        `uvm_fatal("DW_SPI", "failed to randomize rw_test configuration")
+    seq.configuration = create_host_configuration({{ host_values() }});
     seq.start(this);
     if (!seq.ok)
         `uvm_error("DW_SPI", "rw_test failed")
@@ -255,32 +223,14 @@ endtask
 task {{ class_prefix }}kit_sequencer::dma_test(
         bit [31:0] address = '0,
         bit [7:0] write_data[$] = '{},
-        int speed_multiplier = {{ max_speed_multiplier }},
-        int spi_mode = {{ default_spi_mode }},
-        int data_frame_bits = {{ default_data_frame_bits }},
-        int cs_id = {{ default_cs }},
-        int addr_bytes = {{ default_addr_bytes }}{% if internal_dma %},
-        bit [31:0] axi_addr = 32'h1000_0000{% endif %});
+        {{ host_args(max_speed_multiplier, false, false) }});
     {{ class_prefix }}dma_test_seq seq;
 
     seq = {{ class_prefix }}dma_test_seq::type_id::create("dma_test");
     seq.address = address;
     seq.write_data = write_data;
     seq.speed_multiplier = speed_multiplier;
-    seq.configuration = {{ class_prefix }}host_configuration::type_id::create("configuration");
-    seq.configuration.settings = settings;
-    if (!seq.configuration.randomize() with {
-            speed_multiplier == local::speed_multiplier;
-            spi_mode == local::spi_mode;
-            data_frame_bits == local::data_frame_bits;
-            cs_id == local::cs_id;
-            addr_bytes == local::addr_bytes;
-            use_dma == 1'b1;
-{%- if internal_dma %}
-            axi_addr == local::axi_addr;
-{%- endif %}
-        })
-        `uvm_fatal("DW_SPI", "failed to randomize dma_test configuration")
+    seq.configuration = create_host_configuration({{ host_values("1'b1", "1'b0") }});
     seq.start(this);
     if (!seq.ok)
         `uvm_error("DW_SPI", "dma_test failed")

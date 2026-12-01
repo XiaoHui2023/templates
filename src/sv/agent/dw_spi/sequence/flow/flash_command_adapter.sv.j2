@@ -9,6 +9,41 @@ class {{ class_prefix }}flash_command_adapter extends {{ class_prefix }}base_obj
         super.new(name);
     endfunction
 
+    // Selects and constrains the command for one flash read or program transaction.
+    function {{ class_prefix }}flash_command create_memory_command(
+            {{ class_prefix }}transfer_configuration cfg,
+            bit is_read);
+        {{ class_prefix }}flash_command command;
+
+        if (cfg == null)
+            `uvm_fatal("DW_SPI_FLASH", "memory command configuration is null")
+        if (is_read) begin
+            case (cfg.speed_multiplier)
+                1: command = {{ class_prefix }}read1x_flash_command::type_id::create("read1x_command");
+                2: command = {{ class_prefix }}read2x_flash_command::type_id::create("read2x_command");
+                4: command = {{ class_prefix }}read4x_flash_command::type_id::create("read4x_command");
+                default: ;
+            endcase
+        end
+        else begin
+            case (cfg.speed_multiplier)
+                1: command = {{ class_prefix }}page_program_flash_command::type_id::create("page_program_command");
+                2: command = {{ class_prefix }}dual_page_program_flash_command::type_id::create("dual_page_program_command");
+                4: command = {{ class_prefix }}quad_page_program_flash_command::type_id::create("quad_page_program_command");
+                default: ;
+            endcase
+        end
+        if (command == null)
+            `uvm_fatal("DW_SPI_FLASH", $sformatf(
+                "cannot create memory command: read=%0b speed=%0dx", is_read, cfg.speed_multiplier))
+        if (!command.randomize() with {
+                addr_bytes == local::cfg.addr_bytes;
+                data_frame_bits == local::cfg.data_frame_bits;
+            })
+            `uvm_fatal("DW_SPI_FLASH", "failed to randomize memory command")
+        return command;
+    endfunction
+
     // Converts a command packet and transfer settings into a primitive request.
     function {{ class_prefix }}transfer_req create_transfer_req(
             {{ class_prefix }}flash_command command,
@@ -86,6 +121,9 @@ class {{ class_prefix }}flash_command_adapter extends {{ class_prefix }}base_obj
             `uvm_fatal("DW_SPI_FLASH", "failed to derive transfer request fields")
         op_req.rand_mode(1);
 
+        if (requested_payload_length < 0 ||
+                longint'(requested_payload_length) + op_req.rx_skip_bytes > 32'sh7fff_ffff)
+            `uvm_fatal("DW_SPI_FLASH", "transfer length is out of range")
         op_req.payload = uvm_tlm_generic_payload::type_id::create({req_name, "_payload"});
         op_req.payload.set_command(payload_command);
         op_req.payload.set_address(addr);
