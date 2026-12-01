@@ -69,7 +69,7 @@ def verify(files, controller, card, dma, clock):
         not re.search(r"one_way_deg = 360\.0 \* real'\(propagation_fs\) / real'\(period_fs\);\s*"
                       r"cb\.apply_link_phase\([^;]*one_way_deg, 2\.0 \* one_way_deg, applied\);", phase_flow)
         or "measure_link_delay == local::auto_clock_phase;" not in phase_flow
-        or "verify_target_speed(propagation_fs, period_fs, problem);" not in phase_flow
+        or "measure_target_period(period_fs, problem);" not in phase_flow
         or "link_clock_if.measure_low_speed(" not in files["sequence/flow/switch_bus.sv"]
         or re.search(r"\bforce\b", files[service_path])
     ):

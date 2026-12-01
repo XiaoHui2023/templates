@@ -356,7 +356,7 @@ task {{ class_prefix }}rw_test_seq::apply_measured_link_phase();
         return;
     end
     propagation_fs = switch_bus_seq.link_delay_fs;
-    p_sequencer.vif.monitor_if.link_clock_if.verify_target_speed(propagation_fs, period_fs, problem);
+    p_sequencer.vif.monitor_if.link_clock_if.measure_target_period(period_fs, problem);
     if (problem != "") begin
         `uvm_error("CLOCK_PHASE", problem)
         return;

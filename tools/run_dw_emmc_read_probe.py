@@ -120,7 +120,8 @@ def run_inline_phase_probe(generated):
         result = subprocess.run([binary], capture_output=True, text=True, timeout=5, cwd=work)
         if result.returncode or "INLINE_PHASE_PROBE_PASS" not in result.stdout:
             raise RuntimeError(result.stdout + result.stderr)
-        print("PASS link CLK: 15 ns at 200 MHz, reversed and direct taps, wrong phase, no marker, stopped CLK")
+        print("PASS link CLK: 15 ns at 6 MHz; 200 and 125 MHz with a stopped card tap; "
+              "reversed and direct taps, no marker, stopped and unstable chip CLK")
 
 
 if __name__ == "__main__":
