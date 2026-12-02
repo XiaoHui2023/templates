@@ -107,7 +107,8 @@ def simulate(output, *flags):
         generated = "/generated"
     else:
         raise RuntimeError("Verilator is required for the generated read operation probe")
-    target = generated if {"--hot-paths", "--inline-phase", "--ral-readback"}.intersection(flags) else f"{generated}/{COMMAND.as_posix()}"
+    target = (generated if {"--hot-paths", "--inline-phase", "--ral-readback", "--kit-prediction"}.intersection(flags)
+              else f"{generated}/{COMMAND.as_posix()}")
     subprocess.run([*args, str(target), *flags], check=True, timeout=40)
 
 
@@ -152,6 +153,7 @@ def main():
         simulate(Path(temp) / "mshc-emmc", "--hot-paths")
         simulate(Path(temp) / "mshc-emmc", "--inline-phase")
         simulate(Path(temp) / "mshc-emmc", "--ral-readback")
+        simulate(Path(temp) / "mshc-emmc", "--kit-prediction")
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@
 ## 流程
 
 未初始化先执行 `initial_seq`，再执行 `switch_bus_seq`。eMMC 分区配置非默认时发送 `switch_partition_config_command_seq`。写完成后记录期望数据；读完成后按 `should_compare` 决定是否比较。
+通过 `sqr` 快捷方式启动序列时，会重新开启本 agent 使用的 RAL 根 map 的自动预测。同一笔事务不要再连接外部 predictor 做重复预测；硬件状态等待仍以本次读回为准。
 
 默认执行单块写，再执行单块读并比较。只写、只读默认不比较；需要只读比较时显式约束 `should_compare == 1`。
 

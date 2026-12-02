@@ -38,6 +38,10 @@ def verify(files, controller, card, dma, clock):
     if sources & dma_sources != expected:
         raise ValueError("Incorrect DMA file set")
     kit = files["component/kit_sequencer.sv"]
+    kit_launches = re.findall(r"^task \w+kit_sequencer::\w+\(.*?^endtask$", kit, re.M | re.S)
+    if (not kit_launches or kit.count("seq.start(this);") != 1
+        or any(launch.count("start_kit_sequence(seq);") != 1 for launch in kit_launches)):
+        raise ValueError("every kit shortcut must use the shared RAL setup and launch")
     for symbol in ("dma_test", "use_dma"):
         if bool(re.search(rf"\b{symbol}\b", kit)) != dma:
             raise ValueError(f"DMA API presence disagrees with enable_dma: {symbol}")
@@ -130,6 +134,7 @@ def main():
                     rw = "sequence/test/rw.sv"
                     mutations = (
                         {kit: files[kit].replace("bit auto_clock_phase = 0", "bit auto_clock_phase = 1")},
+                        {kit: files[kit].replace("start_kit_sequence(seq);", "seq.start(this);", 1)},
                         {rw: files[rw].replace("2.0 * one_way_deg", "one_way_deg")},
                     )
                     for mutation in mutations:
