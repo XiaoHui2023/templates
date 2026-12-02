@@ -18,6 +18,8 @@ class {{ class_prefix }}wait_field_operation_seq extends {{ class_prefix }}base_
 
     // 持续等待寄存器某一field，直到值为期望值
     extern task wait_field(uvm_reg_field f, int value);
+    extern local task wait_register_bits(uvm_reg parent_reg, uvm_reg_data_t mask,
+                                         uvm_reg_data_t expected, string field_name);
 {%- if is_mobile_storage %}
     extern task wait_status_bit(int bit_idx, int value, string field_name);
 {%- endif %}
@@ -64,27 +66,25 @@ task {{ class_prefix }}wait_field_operation_seq::body();
 endtask
 
 task {{ class_prefix }}wait_field_operation_seq::wait_field(uvm_reg_field f, int value);
-    int t;
-    bit [31:0] rdata;
-    uvm_reg r;
+    wait_register_bits(f.get_register(), register_field_mask(f),
+                       uvm_reg_data_t'(value) << f.get_lsb_pos(), f.get_full_name());
+endtask
 
-    r = f.get_register();
-    `uvm_info("", $psprintf("wait field.f = %s", f.get_full_name()), UVM_DEBUG)
-    `uvm_info("", $psprintf("wait field.r = %s", r.get_full_name()), UVM_DEBUG)
-
+task {{ class_prefix }}wait_field_operation_seq::wait_register_bits(uvm_reg parent_reg,
+        uvm_reg_data_t mask, uvm_reg_data_t expected, string field_name);
+    uvm_reg_data_t readback;
     fork begin
         fork
             begin
                 p_sequencer.vif.wait_timeout(wait_field_request.timeout_us);
-                `uvm_fatal("", $psprintf("wait field timeout:\n%s", wait_field_request.sprint()))
+                `uvm_fatal("", $sformatf("wait field timeout: %s mask=0x%0h expected=0x%0h last=0x%0h status=%s",
+                    field_name, mask, expected, readback, status.name()))
             end
             forever begin
                 `uvm_rand_send(chk_err_seq)
 
-                r.read(status, rdata);
-                `uvm_info("", $psprintf("wait field.rdata = 0x%0h", rdata), UVM_DEBUG)
-                `uvm_info("", $psprintf("wait field.f.get = 0x%0h | 0x%0h", f.get(), value), UVM_DEBUG)
-                if(f.get() == value)
+                parent_reg.read(status, readback);
+                if (status == UVM_IS_OK && (readback & mask) == expected)
                     break;
             end
         join_any
@@ -95,29 +95,8 @@ endtask
 
 {%- if is_mobile_storage %}
 task {{ class_prefix }}wait_field_operation_seq::wait_status_bit(int bit_idx, int value, string field_name);
-    bit [31:0] rdata;
-
-    `uvm_info("", $psprintf("wait field.f = %s", field_name), UVM_DEBUG)
-    `uvm_info("", "wait field.r = STATUS_R", UVM_DEBUG)
-
-    fork begin
-        fork
-            begin
-                p_sequencer.vif.wait_timeout(wait_field_request.timeout_us);
-                `uvm_fatal("", $psprintf("wait status timeout:\n%s", wait_field_request.sprint()))
-            end
-            forever begin
-                `uvm_rand_send(chk_err_seq)
-
-                rm.STATUS_R.read(status, rdata);
-                `uvm_info("", $psprintf("wait status.rdata = 0x%0h", rdata), UVM_DEBUG)
-                if (rdata[bit_idx] == value)
-                    break;
-            end
-        join_any
-        disable fork;
-    end
-    join
+    wait_register_bits(rm.STATUS_R, uvm_reg_data_t'(1) << bit_idx,
+                       uvm_reg_data_t'(value) << bit_idx, field_name);
 endtask
 {%- endif %}
 

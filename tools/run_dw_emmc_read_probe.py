@@ -133,8 +133,12 @@ if __name__ == "__main__":
     parser.add_argument("--dma", action="store_true")
     parser.add_argument("--hot-paths", action="store_true")
     parser.add_argument("--inline-phase", action="store_true")
+    parser.add_argument("--ral-readback", action="store_true")
     arguments = parser.parse_args()
-    if arguments.inline_phase:
+    if arguments.ral_readback:
+        from run_dw_emmc_ral_probe import run_ral_probe
+        run_ral_probe(arguments.generated, arguments.baseline)
+    elif arguments.inline_phase:
         run_inline_phase_probe(arguments.generated)
     elif arguments.hot_paths:
         run_hot_path_probe(arguments.generated, arguments.baseline)

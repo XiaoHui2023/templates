@@ -13,6 +13,63 @@ class {{ class_prefix }}base_operation_seq#(type RSP={{ class_prefix }}base_resp
         super.new(name);
     endfunction
 
+    function uvm_reg_data_t register_field_mask(input uvm_reg_field field_handle);
+        return (uvm_reg_data_t'('1) >> ($bits(uvm_reg_data_t) - field_handle.get_n_bits()))
+               << field_handle.get_lsb_pos();
+    endfunction
+
+    function uvm_reg_data_t field_from_readback(input uvm_reg_field field_handle,
+                                               input uvm_reg_data_t readback);
+        return (readback & register_field_mask(field_handle)) >> field_handle.get_lsb_pos();
+    endfunction
+
+    function uvm_reg_data_t replace_register_field(input uvm_reg_data_t readback,
+                                                  input uvm_reg_field field_handle,
+                                                  input uvm_reg_data_t field_value);
+        uvm_reg_data_t mask;
+        mask = register_field_mask(field_handle);
+        return (readback & ~mask) | ((field_value << field_handle.get_lsb_pos()) & mask);
+    endfunction
+
+    // For ordinary configuration fields. W1C and command writes use their own write values.
+    task update_register_fields(input uvm_reg_field fields[$], input uvm_reg_data_t values[$]);
+        uvm_reg parent_reg;
+        uvm_reg_data_t readback;
+
+        if (fields.size() == 0 || fields.size() != values.size()) begin
+            `uvm_fatal("REG_UPDATE", "expected matching register fields and values")
+            return;
+        end
+        parent_reg = fields[0].get_register();
+        foreach (fields[i]) begin
+            if (fields[i].get_register() != parent_reg) begin
+                `uvm_fatal("REG_UPDATE", "updated fields must belong to the same register")
+                return;
+            end
+        end
+        parent_reg.read(status, readback);
+        if (status != UVM_IS_OK) begin
+            `uvm_fatal("REG_READ", $sformatf("cannot update %s: read returned %s",
+                      parent_reg.get_full_name(), status.name()))
+            return;
+        end
+        foreach (fields[i])
+            readback = replace_register_field(readback, fields[i], values[i]);
+        parent_reg.write(status, readback);
+        if (status != UVM_IS_OK)
+            `uvm_fatal("REG_WRITE", $sformatf("cannot update %s: write returned %s",
+                      parent_reg.get_full_name(), status.name()))
+    endtask
+
+    task read_field(input uvm_reg_field field_handle, output uvm_reg_data_t field_value);
+        uvm_reg parent_reg;
+        uvm_reg_data_t readback;
+
+        parent_reg = field_handle.get_register();
+        parent_reg.read(status, readback);
+        field_value = (status == UVM_IS_OK) ? field_from_readback(field_handle, readback) : 'x;
+    endtask
+
     task pre_start();
         super.pre_start();
 

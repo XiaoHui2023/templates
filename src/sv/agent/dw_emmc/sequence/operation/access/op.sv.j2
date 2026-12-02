@@ -63,7 +63,6 @@ task {{ class_prefix }}access_operation_seq::body();
 endtask
 
 task {{ class_prefix }}access_operation_seq::execute_access();
-    bit[31:0] rdata;
 {%- if is_mobile_storage %}
     int card_width;
     int rx_wmark;
@@ -82,12 +81,12 @@ task {{ class_prefix }}access_operation_seq::execute_access();
 
     rm.CTYPE_R.CARD_WIDTH.set(card_width);
     rm.CTYPE_R.write(status, rm.CTYPE_R.get());
-    rm.CTRL_R.read(status, rdata);
-    rm.CTRL_R.INT_ENABLE.set(1);
 {%- if enable_dma %}
-    rm.CTRL_R.USE_INTERNAL_DMAC.set(access_request.dma_enable);
+    update_register_fields('{rm.CTRL_R.INT_ENABLE, rm.CTRL_R.USE_INTERNAL_DMAC},
+                           '{1, access_request.dma_enable});
+{%- else %}
+    update_register_fields('{rm.CTRL_R.INT_ENABLE}, '{1});
 {%- endif %}
-    rm.CTRL_R.write(status, rm.CTRL_R.get());
     rm.UHS_REG_R.write(status, access_request.uhs_mode_sel);
 {%- else %}
     rm.HOST_CTRL1_R.LED_CTRL.set(0);
@@ -102,9 +101,7 @@ task {{ class_prefix }}access_operation_seq::execute_access();
     rm.HOST_CTRL1_R.write(status, rm.HOST_CTRL1_R.get());
 
     // 设置HOST控制2
-    rm.HOST_CTRL2_R.read(status, rdata);
-    rm.HOST_CTRL2_R.UHS_MODE_SEL.set(access_request.uhs_mode_sel);
-    rm.HOST_CTRL2_R.write(status, rm.HOST_CTRL2_R.get());
+    update_register_fields('{rm.HOST_CTRL2_R.UHS_MODE_SEL}, '{access_request.uhs_mode_sel});
 {%- endif %}
 
     // 等待命令寄存器
@@ -119,14 +116,9 @@ task {{ class_prefix }}access_operation_seq::execute_access();
 {%- if enable_dma %}
     if(access_request.dma_enable) begin
         // Reset IDMAC before loading the descriptor list.
-        rm.BMOD_R.read(status, rdata);
-        rm.BMOD_R.SWR.set(1);
-        rm.BMOD_R.write(status, rm.BMOD_R.get());
+        update_register_fields('{rm.BMOD_R.SWR}, '{1});
         rm.DBADDR_R.write(status, access_request.dma_addr);
-        rm.BMOD_R.read(status, rdata);
-        rm.BMOD_R.SWR.set(0);
-        rm.BMOD_R.DE.set(1);
-        rm.BMOD_R.write(status, rm.BMOD_R.get());
+        update_register_fields('{rm.BMOD_R.SWR, rm.BMOD_R.DE}, '{0, 1});
         rm.PLDMND_R.write(status, 32'h1);
     end
 {%- endif %}
@@ -147,13 +139,9 @@ task {{ class_prefix }}access_operation_seq::execute_access();
             `uvm_fatal("", fatal_msg)
         end
 
-        rm.CARDTHRCTL_R.read(status, rdata);
-        rm.CARDTHRCTL_R.CARD_RD_THR_EN.set(1);
-        rm.CARDTHRCTL_R.CARD_RD_THRESHOLD.set(access_request.xfer_block_size);
-        rm.CARDTHRCTL_R.write(status, rm.CARDTHRCTL_R.get());
-        rm.FIFOTH_R.read(status, rdata);
-        rm.FIFOTH_R.RX_WMARK.set(rx_wmark);
-        rm.FIFOTH_R.write(status, rm.FIFOTH_R.get());
+        update_register_fields('{rm.CARDTHRCTL_R.CARD_RD_THR_EN, rm.CARDTHRCTL_R.CARD_RD_THRESHOLD},
+                               '{1, access_request.xfer_block_size});
+        update_register_fields('{rm.FIFOTH_R.RX_WMARK}, '{rx_wmark});
     end
 {%- else %}
     rm.BLOCKSIZE_R.XFER_BLOCK_SIZE.set(access_request.xfer_block_size); // 1 byte
@@ -221,8 +209,6 @@ task {{ class_prefix }}access_operation_seq::execute_access();
 endtask
 
 task {{ class_prefix }}access_operation_seq::config_tune();
-    bit[31:0] rdata;
-
     if(!access_request.tune_en)
         return;
 
@@ -230,23 +216,15 @@ task {{ class_prefix }}access_operation_seq::config_tune();
     `uvm_fatal("", "mobile_storage tune is not implemented without a product-specific tuning register map")
 {%- else %}
     // close sample clock
-    rm.CLK_CTRL_R.read(status,rdata);
-    rm.CLK_CTRL_R.SD_CLK_EN.set(0);
-    rm.CLK_CTRL_R.write(status,rm.CLK_CTRL_R.get());
+    update_register_fields('{rm.CLK_CTRL_R.SD_CLK_EN}, '{0});
 
     // configure tuning control
-    rm_vd1.AT_CTRL_R.read(status,rdata);
-    rm_vd1.AT_CTRL_R.SW_TUNE_EN.set(1);
-    rm_vd1.AT_CTRL_R.write(status,rm_vd1.AT_CTRL_R.get());
+    update_register_fields('{rm_vd1.AT_CTRL_R.SW_TUNE_EN}, '{1});
 
-    rm_vd1.AT_STAT_R.read(status,rdata);
-    rm_vd1.AT_STAT_R.CENTER_PH_CODE.set(access_request.center_ph_code);
-    rm_vd1.AT_STAT_R.write(status,rm_vd1.AT_STAT_R.get());
+    update_register_fields('{rm_vd1.AT_STAT_R.CENTER_PH_CODE}, '{access_request.center_ph_code});
 
     // open sample clock
-    rm.CLK_CTRL_R.read(status,rdata);
-    rm.CLK_CTRL_R.SD_CLK_EN.set(1);
-    rm.CLK_CTRL_R.write(status,rm.CLK_CTRL_R.get());
+    update_register_fields('{rm.CLK_CTRL_R.SD_CLK_EN}, '{1});
 {%- endif %}
 endtask
 

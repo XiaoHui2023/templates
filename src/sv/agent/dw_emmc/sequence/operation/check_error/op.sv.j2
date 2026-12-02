@@ -22,13 +22,14 @@ function void {{ class_prefix }}check_error_operation_seq::pre_randomize();
 endfunction
 
 task {{ class_prefix }}check_error_operation_seq::body();
-    uvm_reg_field flds[$];
-    bit[31:0] rdata;
+    uvm_reg_data_t rdata;
 
 {%- if is_mobile_storage %}
-    bit [31:0] error_status;
+    uvm_reg_data_t error_status;
 
     rm.RINTSTS_R.read(status, rdata);
+    if (status != UVM_IS_OK)
+        `uvm_fatal("REG_READ", "failed to read RINTSTS_R")
     rsp.status[0] = rdata[8];  // response timeout
     rsp.status[1] = rdata[6];  // response CRC
     rsp.status[2] = 0;
@@ -47,30 +48,28 @@ task {{ class_prefix }}check_error_operation_seq::body();
     if (error_status)
         rm.RINTSTS_R.write(status, error_status);
 {%- else %}
+    uvm_reg_field flds[$];
+
     // ERROR
     rm.ERROR_INT_STAT_R.read(status,rdata);
+    if (status != UVM_IS_OK)
+        `uvm_fatal("REG_READ", "failed to read ERROR_INT_STAT_R")
     if(rdata) begin
         // check
         rm.ERROR_INT_STAT_R.get_fields(flds);
         foreach(flds[j]) begin
-            uvm_reg_field f;
-
-            f = flds[j];
-
-            if(!f.get())
-                continue;
-            if(!chk_err_request.all_err_en[j])
-                continue;
-
-            rsp.status[j] = 1;
+            if (chk_err_request.all_err_en[j] && field_from_readback(flds[j], rdata))
+                rsp.status[j] = 1;
         end
         rm.ERROR_INT_STAT_R.write(status,rdata);
     end
 
 {%- if enable_dma %}
     // ADMA_ERR
-    if(rm.ERROR_INT_STAT_R.ADMA_ERR.get()) begin
+    if (field_from_readback(rm.ERROR_INT_STAT_R.ADMA_ERR, rdata)) begin
         rm.ADMA_ERR_STAT_R.read(status,rdata);
+        if (status != UVM_IS_OK)
+            `uvm_fatal("REG_READ", "failed to read ADMA_ERR_STAT_R")
         rsp.adma_status = rdata;
         if(rdata)
             rm.ADMA_ERR_STAT_R.write(status,rdata);
