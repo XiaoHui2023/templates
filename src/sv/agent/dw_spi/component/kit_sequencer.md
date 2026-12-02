@@ -27,15 +27,17 @@ DMA 入口由 Python 配置裁剪：`internal_dma` 和 `external_dma` 不能同�
 
 ### 独立配置
 
-`configure_flash` 用与 `rw_test` 相同的参数配置一次 Flash 传输。默认 `is_read=1` 配置读取，传 `is_read=0` 配置编程。`length` 是有效数据字节数，默认来自 Python 的 `default_rw_data_bytes`，初始值为 256，接收前导字节由指令规则计算。`address` 默认是零。任务没有输出参数。
+`configure_flash_transfer` 用与 `rw_test` 相同的参数配置控制器的一次 Flash 传输。默认 `is_read=1` 配置读取，传 `is_read=0` 配置编程。`length` 是有效数据字节数，默认来自 Python 的 `default_rw_data_bytes`，初始值为 256，接收前导字节由指令规则计算。`address` 默认是零。任务没有输出参数。
 
 ```systemverilog
-sqr.configure_flash(.is_read(1'b1), .length(256), .address(32'h1000), .speed_multiplier(1));
+sqr.configure_flash_transfer(.is_read(1'b1), .length(256), .address(32'h1000), .speed_multiplier(1));
 ```
 
 在控制器空闲时调用。完成后控制器已配置并启用，`SER` 保持为零。后续由自定义 sequence 负责写入 FIFO 或准备 DMA、控制片选、等待完成以及校验数据。Flash 的 WREN、QE 等前置命令也由自定义 sequence 安排。
 
 DMA 配置通过 `use_dma=1` 选择，并指定 2x 或 4x。内部 DMA 可指定 `axi_addr`。这两个参数由对应的 Python DMA 开关生成。
+
+旧名称 `configure_flash` 保留相同的参数顺序、参数名和默认值，调用时转发到 `configure_flash_transfer`。新代码使用正式名称。本次保留旧名，暂无移除日期。
 
 ### `init_registers`
 

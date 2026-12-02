@@ -12,6 +12,12 @@ int speed_multiplier = {{ speed_default }},
 speed_multiplier, spi_mode, data_frame_bits, cs_id, addr_bytes{% if internal_dma or external_dma %},
         {{ dma_value }}{% endif %}{% if internal_dma %}, axi_addr{% endif %}{% if software_cs %}, {{ cs_value }}{% endif %}
 {%- endmacro %}
+{%- macro flash_transfer_args() -%}
+bit is_read = 1'b1,
+        int length = {{ default_rw_data_bytes }},
+        bit [31:0] address = '0,
+        {{ host_args() }}
+{%- endmacro %}
 `ifndef {{ (class_prefix ~ "kit_sequencer") | upper }}
 `define {{ (class_prefix ~ "kit_sequencer") | upper }}
 
@@ -27,10 +33,9 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
     extern task init_registers({{ class_prefix }}transfer_req transfer_req);
     // Applies controller registers for one manual flash read or program transaction.
     // length — Number of payload bytes, excluding instruction, address, and receive prefix.
-    extern task configure_flash(bit is_read = 1'b1,
-        int length = {{ default_rw_data_bytes }},
-        bit [31:0] address = '0,
-        {{ host_args() }});
+    extern task configure_flash_transfer({{ flash_transfer_args() }});
+    // Preserves the published name for flash transfer configuration.
+    extern task configure_flash({{ flash_transfer_args() }});
     // Runs one flash write flow.
     extern task flash_write(bit [31:0] address,
         bit [7:0] data[$],
@@ -109,10 +114,7 @@ function {{ class_prefix }}host_configuration {{ class_prefix }}kit_sequencer::c
     return cfg;
 endfunction
 
-task {{ class_prefix }}kit_sequencer::configure_flash(bit is_read = 1'b1,
-        int length = {{ default_rw_data_bytes }},
-        bit [31:0] address = '0,
-        {{ host_args() }});
+task {{ class_prefix }}kit_sequencer::configure_flash_transfer({{ flash_transfer_args() }});
     {{ class_prefix }}host_configuration cfg;
     {{ class_prefix }}flash_command_adapter adapter;
     {{ class_prefix }}flash_command command;
@@ -120,7 +122,7 @@ task {{ class_prefix }}kit_sequencer::configure_flash(bit is_read = 1'b1,
     byte unsigned empty_payload[];
 
     if (length <= 0)
-        `uvm_fatal("DW_SPI", "configure_flash requires a positive payload length")
+        `uvm_fatal("DW_SPI", "configure_flash_transfer requires a positive payload length")
     cfg = create_host_configuration({{ host_values() }});
     adapter = {{ class_prefix }}flash_command_adapter::type_id::create("flash_command_adapter");
     command = adapter.create_memory_command(cfg, is_read);
@@ -129,6 +131,10 @@ task {{ class_prefix }}kit_sequencer::configure_flash(bit is_read = 1'b1,
         is_read ? UVM_TLM_READ_COMMAND : UVM_TLM_WRITE_COMMAND,
         empty_payload, length{% if internal_dma or external_dma %}, cfg.use_dma{% endif %});
     init_registers(transfer_req);
+endtask
+
+task {{ class_prefix }}kit_sequencer::configure_flash({{ flash_transfer_args() }});
+    configure_flash_transfer(is_read, length, address, {{ host_values() }});
 endtask
 
 task {{ class_prefix }}kit_sequencer::flash_write(
