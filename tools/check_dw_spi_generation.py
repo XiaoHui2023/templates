@@ -17,8 +17,6 @@ ACCESS = "core/register_access.sv"
 ADAPTER = "sequence/flow/flash_command_adapter.sv"
 DMA_TEST = "sequence/test/dma.sv"
 SOFTWARE_CS = re.compile(r"\b(?:SOFTWARE_CS|software_chip_select|set_chip_select)\b")
-CONFIGURE = "configure_flash_transfer"
-LEGACY_CONFIGURE = "configure_flash"
 SELECT = "p_sequencer.set_chip_select(rq.cs_id, 1'b1);"
 RELEASE = "p_sequencer.set_chip_select(rq.cs_id, 1'b0);"
 
@@ -31,31 +29,18 @@ def subprogram(source: str, name: str, keyword: str = "task") -> str:
     return match.group()
 
 
-def verify_configuration_only(files: dict[str, str], dma: str, software_cs: bool) -> None:
+def verify_configuration_only(files: dict[str, str], dma: str) -> None:
     """Require one shared request path and a register-only side-effect boundary."""
     kit = files[KIT]
-    prepare = subprogram(kit, CONFIGURE)
+    prepare = subprogram(kit, "configure_flash")
     factory = subprogram(kit, "create_host_configuration", "function")
     if not re.search(r"extern protected function [^;\n]*create_host_configuration\(", kit):
         raise ValueError("host configuration factory must stay internal")
-    if not re.search(rf"{CONFIGURE}\(bit is_read = 1'b1,\s+int length = [1-9]\d*,"
+    if not re.search(r"configure_flash\(bit is_read = 1'b1,\s+int length = [1-9]\d*,"
                      r"\s+bit \[31:0\] address = '0,", prepare):
-        raise ValueError("flash transfer configuration requires explicit scalar defaults")
-    legacy = subprogram(kit, LEGACY_CONFIGURE)
-    if prepare.split(";", 1)[0].replace(CONFIGURE, LEGACY_CONFIGURE) != legacy.split(";", 1)[0]:
-        raise ValueError("legacy configuration signature must match the canonical API")
-    forwarded = ["is_read", "length", "address", "speed_multiplier", "spi_mode",
-                 "data_frame_bits", "cs_id", "addr_bytes"]
-    if dma != "off":
-        forwarded.append("use_dma")
-    if dma == "internal":
-        forwarded.append("axi_addr")
-    if software_cs:
-        forwarded.append("software_chip_select")
-    if " ".join(legacy.split(";", 1)[1].split()) != f"{CONFIGURE}({', '.join(forwarded)}); endtask":
-        raise ValueError("legacy configuration task must forward every argument once")
+        raise ValueError("configure_flash requires explicit scalar defaults")
     entries = ("flash_read", "flash_write", "rw_test") + (("dma_test",) if dma != "off" else ())
-    for name in (*entries, CONFIGURE):
+    for name in (*entries, "configure_flash"):
         if subprogram(kit, name).count("create_host_configuration(") != 1:
             raise ValueError(f"{name} must use the shared host configuration factory")
     if kit.count(".randomize() with") != 1 or ".randomize() with" not in factory:
@@ -70,7 +55,7 @@ def verify_configuration_only(files: dict[str, str], dma: str, software_cs: bool
         "adapter.create_memory_command(cfg, is_read)", "adapter.create_transfer_req(",
         "init_registers(transfer_req);",
     )):
-        raise ValueError("flash transfer configuration must build and apply exactly one request")
+        raise ValueError("configure_flash must build and apply exactly one request")
     init = files["sequence/operation/init_registers/op.sv"]
     apply = subprogram(files[ACCESS], "apply_configuration")
     for block in (prepare, subprogram(kit, "init_registers"), init, apply):
@@ -98,7 +83,7 @@ def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: st
         raise ValueError("byte ordering disabled-path isolation failed")
 
     kit = files[KIT]
-    for name in ("flash_write", "flash_read", "rw_test", "speed_test", "dma_test", CONFIGURE, LEGACY_CONFIGURE):
+    for name in ("flash_write", "flash_read", "rw_test", "speed_test", "dma_test", "configure_flash"):
         signatures = re.findall(r"\btask (?:dw_spi_kit_sequencer::)?" + name + r"\((.*?)\);", kit, re.S)
         if name == "dma_test" and dma == "off":
             if signatures:
@@ -109,7 +94,7 @@ def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: st
             raise ValueError(f"kit declaration and definition disagree: {name}")
         if ("bit software_chip_select = 1'b0" in signatures[0]) != (software_cs and name != "dma_test"):
             raise ValueError(f"incorrect software CS argument: {name}")
-    verify_configuration_only(files, dma, software_cs)
+    verify_configuration_only(files, dma)
     if not software_cs:
         return
 
@@ -161,12 +146,8 @@ def main() -> None:
                     (files | {KIT: files[KIT] + "\nextern task set_chip_select();\n"}, "disabled-path isolation"),
                 ]
                 if software_cs:
-                    prepare = subprogram(files[KIT], CONFIGURE)
-                    legacy = subprogram(files[KIT], LEGACY_CONFIGURE)
+                    prepare = subprogram(files[KIT], "configure_flash")
                     controls.extend((
-                        (files | {KIT: files[KIT].replace(legacy, legacy.replace(
-                            f"{CONFIGURE}(is_read, length, address,", f"{CONFIGURE}(is_read, address, length,",
-                        ))}, "must forward every argument once"),
                         (files | {KIT: files[KIT].replace(prepare, prepare.replace(
                             "init_registers(transfer_req);", "init_registers(transfer_req);\n    scoreboard.clear();",
                         ))}, "configuration-only path has a transfer side effect"),

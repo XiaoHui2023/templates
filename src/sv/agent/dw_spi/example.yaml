@@ -10,7 +10,7 @@ default_cs: 0
 default_cs_control_mode: HARDWARE_CS
 default_completion_mode: PREFER_INTERRUPT_COMPLETION
 default_addr_bytes: 3
-# Default test data length and configure_flash_transfer payload length.
+# Default test data length and configure_flash payload length.
 default_rw_data_bytes: 256
 target_sclk_hz: 6000000
 fifo_depth_bytes: 32
