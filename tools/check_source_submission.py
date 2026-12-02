@@ -83,7 +83,7 @@ def validate_source(*, staged: bool = False) -> None:
     dw_emmc_gate = {b"tools/check_dw_emmc_read.py", b"tools/run_dw_emmc_read_probe.py",
                     b"tools/dw_emmc_read_probe.sv", b"tools/dw_emmc_hot_path_probe.sv",
                     b"tools/dw_emmc_inline_phase_probe.sv", b"tools/dw_emmc_ral_readback_probe.sv",
-                    b"tools/run_dw_emmc_ral_probe.py", b"tools/dw_emmc_kit_prediction_probe.sv"}
+                    b"tools/run_dw_emmc_ral_probe.py", b"tools/dw_emmc_sequence_prediction_probe.sv"}
     dw_emmc_paths = changed.splitlines()
     if outgoing.returncode == 0:
         dw_emmc_paths += outgoing.stdout.splitlines()

@@ -1,5 +1,3 @@
-`define uvm_fatal(ID, MESSAGE) $fatal(1, "%s: %s", ID, MESSAGE);
-
 class uvm_reg_map;
     uvm_reg_map parent_map;
     bit auto_predict;
@@ -33,6 +31,8 @@ class fixture_regmodel;
     fixture_block DWC_mshc_map_DWC_mshc_vendor1_block = new;
 endclass
 
+typedef fixture_regmodel `PROBE_MODEL_TYPE;
+
 class fixture_settings;
     fixture_regmodel regmodel;
 endclass
@@ -41,72 +41,78 @@ class fixture_sequencer;
     fixture_settings settings = new;
 endclass
 
-virtual class uvm_sequence_base;
-    pure virtual task start(input fixture_sequencer sqr);
-endclass
+class fixture_uvm_sequence;
+    fixture_sequencer p_sequencer;
+    int starts, pre_starts;
 
-class fixture_factory #(type T = int);
-    static function T create(string name);
-        T seq = new;
-        return seq;
-    endfunction
-endclass
-
-class fixture_check_clock_frequence_test_seq extends uvm_sequence_base;
-    typedef fixture_factory#(fixture_check_clock_frequence_test_seq) type_id;
-    static int starts;
-
-    function void set_item_context(input uvm_sequence_base parent, input fixture_sequencer sqr);
-    endfunction
-
-    virtual task start(input fixture_sequencer sqr);
-        fixture_regmodel model;
-        model = sqr.settings.regmodel;
-        if (model != null) begin
-            if (!model.DWC_mshc_map_DWC_mshc_block.local_map.get_root_map().get_auto_predict() ||
-                !model.DWC_mshc_map_DWC_mshc_vendor1_block.local_map.get_root_map().get_auto_predict())
-                $fatal(1, "shortcut did not enable prediction before starting");
-        end
+    task start(input fixture_sequencer sqr);
+        p_sequencer = sqr;
+        pre_start();
+        body();
         starts++;
+    endtask
+
+    virtual task pre_start();
+        pre_starts++;
+    endtask
+
+    virtual task body();
     endtask
 endclass
 
-class fixture_kit_sequencer extends fixture_sequencer;
-    `include "kit_launch.svh"
-    extern task check_clock_frequence_test();
+class fixture_base_sequence extends fixture_uvm_sequence;
+    `include "pre_start.svh"
 endclass
 
-`include "kit_shortcut.svh"
+class fixture_operation extends fixture_base_sequence;
+    virtual task pre_start();
+        super.pre_start();
+    endtask
 
-module dw_emmc_kit_prediction_probe;
+    virtual task body();
+        fixture_regmodel model;
+        model = p_sequencer.settings.regmodel;
+        if (model != null) begin
+            if (!model.DWC_mshc_map_DWC_mshc_block.local_map.get_root_map().get_auto_predict() ||
+                !model.DWC_mshc_map_DWC_mshc_vendor1_block.local_map.get_root_map().get_auto_predict())
+                $fatal(1, "pre_start did not enable prediction before body");
+        end
+    endtask
+endclass
+
+module dw_emmc_sequence_prediction_probe;
     initial begin
-        fixture_kit_sequencer sqr = new;
+        fixture_sequencer sqr = new;
+        fixture_base_sequence base_seq = new;
+        fixture_operation op = new;
         fixture_regmodel model = new;
         uvm_reg_map main_root = new;
         uvm_reg_map vendor_root = new;
         uvm_reg_map main_map = new;
         uvm_reg_map vendor_map = new;
 
-        sqr.check_clock_frequence_test();
+        base_seq.start(null);
+        op.start(sqr);
         sqr.settings.regmodel = model;
         model.DWC_mshc_map_DWC_mshc_block.local_map = main_map;
         model.DWC_mshc_map_DWC_mshc_vendor1_block.local_map = vendor_map;
         main_map.parent_map = main_root;
         vendor_map.parent_map = vendor_root;
 
-        sqr.check_clock_frequence_test();
+        op.start(sqr);
         if (main_root.enables != 1 || vendor_root.enables != 1)
             $fatal(1, "distinct roots were not enabled exactly once");
 
         main_root.set_auto_predict(0);
         vendor_map.parent_map = main_root;
-        sqr.check_clock_frequence_test();
+        op.start(sqr);
         if (main_root.enables != 2 || vendor_root.enables != 1)
             $fatal(1, "shared root was not restored exactly once");
-        if (main_map.auto_predict || vendor_map.auto_predict ||
-            fixture_check_clock_frequence_test_seq::starts != 3)
-            $fatal(1, "changed a submap or did not start every shortcut");
-        $display("KIT_PREDICTION_PASS");
+        base_seq.start(sqr);
+        if (main_map.auto_predict || vendor_map.auto_predict || main_root.enables != 2 ||
+            op.starts != 3 || op.pre_starts != 3 || base_seq.starts != 2 || base_seq.pre_starts != 2)
+            $fatal(1, "changed a submap, repeated prediction, or skipped a lifecycle call");
+        $display("SEQUENCE_PREDICTION_PASS");
         $finish;
     end
 endmodule

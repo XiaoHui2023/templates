@@ -38,10 +38,12 @@ def verify(files, controller, card, dma, clock):
     if sources & dma_sources != expected:
         raise ValueError("Incorrect DMA file set")
     kit = files["component/kit_sequencer.sv"]
-    kit_launches = re.findall(r"^task \w+kit_sequencer::\w+\(.*?^endtask$", kit, re.M | re.S)
-    if (not kit_launches or kit.count("seq.start(this);") != 1
-        or any(launch.count("start_kit_sequence(seq);") != 1 for launch in kit_launches)):
-        raise ValueError("every kit shortcut must use the shared RAL setup and launch")
+    sequence_base = files["sequence/base.sv"]
+    pre_start = re.search(r"^    task pre_start\(\);.*?^    endtask$", sequence_base, re.M | re.S)
+    if (not pre_start or "super.pre_start();" not in pre_start[0]
+        or "root_map.set_auto_predict(1);" not in pre_start[0]
+        or "set_auto_predict(" in kit or "start_kit_sequence(" in kit):
+        raise ValueError("RAL prediction must be initialized by the common sequence pre_start")
     for symbol in ("dma_test", "use_dma"):
         if bool(re.search(rf"\b{symbol}\b", kit)) != dma:
             raise ValueError(f"DMA API presence disagrees with enable_dma: {symbol}")
@@ -134,7 +136,8 @@ def main():
                     rw = "sequence/test/rw.sv"
                     mutations = (
                         {kit: files[kit].replace("bit auto_clock_phase = 0", "bit auto_clock_phase = 1")},
-                        {kit: files[kit].replace("start_kit_sequence(seq);", "seq.start(this);", 1)},
+                        {"sequence/base.sv": files["sequence/base.sv"].replace(
+                            "root_map.set_auto_predict(1);", "root_map.set_auto_predict(0);")},
                         {rw: files[rw].replace("2.0 * one_way_deg", "one_way_deg")},
                     )
                     for mutation in mutations:

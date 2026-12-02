@@ -124,21 +124,19 @@ def run_inline_phase_probe(generated):
               "reversed and direct taps, no marker, stopped and unstable chip CLK")
 
 
-def run_kit_prediction_probe(generated):
-    source = (generated / "component/kit_sequencer.sv").read_text(encoding="utf-8")
-    launch = re.search(r"^    local task start_kit_sequence\(.*?^    endtask$", source, re.M | re.S)
-    shortcut = re.search(r"^task \w+kit_sequencer::check_clock_frequence_test\(\);.*?^endtask$",
-                         source, re.M | re.S)
-    prefix = re.search(r"^class (\w+)kit_sequencer extends ", source, re.M)[1]
-    with tempfile.TemporaryDirectory(prefix="dw-emmc-kit-prediction-") as temp:
+def run_sequence_prediction_probe(generated):
+    source = (generated / "sequence/base.sv").read_text(encoding="utf-8")
+    pre_start = re.search(r"^    task pre_start\(\);.*?^    endtask$", source, re.M | re.S)[0]
+    model_type = re.search(r"^        (\w+) model;", pre_start, re.M)[1]
+    with tempfile.TemporaryDirectory(prefix="dw-emmc-sequence-prediction-") as temp:
         work = Path(temp)
-        (work / "kit_launch.svh").write_text(launch[0], encoding="utf-8")
-        (work / "kit_shortcut.svh").write_text(shortcut[0].replace(prefix, "fixture_"), encoding="utf-8")
-        binary = build_probe(work, "dw_emmc_kit_prediction_probe", [f"-I{work}"])
+        (work / "pre_start.svh").write_text(pre_start, encoding="utf-8")
+        binary = build_probe(work, "dw_emmc_sequence_prediction_probe",
+                             [f"-I{work}", f"-DPROBE_MODEL_TYPE={model_type}"])
         result = subprocess.run([binary], capture_output=True, text=True, timeout=5, cwd=work)
-        if result.returncode or "KIT_PREDICTION_PASS" not in result.stdout:
+        if result.returncode or "SEQUENCE_PREDICTION_PASS" not in result.stdout:
             raise RuntimeError(result.stdout + result.stderr)
-        print("PASS kit prediction: restore at entry, distinct/shared roots, re-invocation, and missing model")
+        print("PASS sequence prediction: direct and inherited start, distinct/shared roots, restart, and missing context")
 
 
 if __name__ == "__main__":
@@ -151,10 +149,10 @@ if __name__ == "__main__":
     parser.add_argument("--hot-paths", action="store_true")
     parser.add_argument("--inline-phase", action="store_true")
     parser.add_argument("--ral-readback", action="store_true")
-    parser.add_argument("--kit-prediction", action="store_true")
+    parser.add_argument("--sequence-prediction", action="store_true")
     arguments = parser.parse_args()
-    if arguments.kit_prediction:
-        run_kit_prediction_probe(arguments.generated)
+    if arguments.sequence_prediction:
+        run_sequence_prediction_probe(arguments.generated)
     elif arguments.ral_readback:
         from run_dw_emmc_ral_probe import run_ral_probe
         run_ral_probe(arguments.generated, arguments.baseline)

@@ -18,6 +18,31 @@ class {{ class_prefix }}base_seq#(
         super.new(name);
     endfunction
 
+    task pre_start();
+        {{ class_regmodel }} model;
+        uvm_reg_map maps[$];
+
+        super.pre_start();
+        if (p_sequencer == null || p_sequencer.settings == null)
+            return;
+        model = p_sequencer.settings.regmodel;
+        if (model == null)
+            return;
+
+        if (model.{{ regmodel_block_member }} != null)
+            model.{{ regmodel_block_member }}.get_maps(maps);
+{%- if is_mshc %}
+        if (model.{{ regmodel_vendor1_member }} != null)
+            model.{{ regmodel_vendor1_member }}.get_maps(maps);
+{%- endif %}
+        foreach (maps[i]) begin
+            uvm_reg_map root_map;
+            root_map = maps[i].get_root_map();
+            if (!root_map.get_auto_predict())
+                root_map.set_auto_predict(1);
+        end
+    endtask
+
     // 当随机失败时，自动报错并终止仿真
     protected int cnt_pre_randomize;
     protected int cnt_post_randomize;
