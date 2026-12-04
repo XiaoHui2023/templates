@@ -8,10 +8,10 @@
 
 | 层 | 职责 |
 | --- | --- |
-| `flash_command` | 基础指令包，保存 opcode、frame/transfer mode、指令/地址/数据线宽、dummy、payload 方向和 scoreboard side effect |
+| `flash_command` | 基础指令包，保存 opcode、frame/transfer mode、指令/地址/数据线宽、dummy、payload 方向和 program 属性 |
 | 具体指令文件 | 只写本指令的约束，例如 opcode、地址相位线宽、payload 方向、QE 需求 |
 | `flash_command_adapter` | flow 内的通用适配器，把任意 `flash_command` 转换为 `transfer_req` |
-| `transfer_seq` | 通用执行 primitive transfer，负责寄存器配置、DR0/DMA、CS、completion、scoreboard |
+| `transfer_seq` | 通用执行 primitive transfer，负责寄存器配置、DR/DMA、CS 和完成等待 |
 
 ## 基础字段
 
@@ -28,7 +28,7 @@
 | `addr_bytes` | address phase 字节数；command-only 指令可为 0，默认 NOR-like flow 使用 3，可配置为 4 |
 | `dummy_cycles` | dummy/wait cycles |
 | `payload_is_read` / `payload_is_write` | payload 方向 |
-| `records_memory_write` | 本指令完成后是否更新 scoreboard memory mirror |
+| `records_memory_write` | 标记写 Flash 存储区的 program 命令，供写 flow 选择是否使用 DMA；不触发 scoreboard |
 | `requires_qe` | 本指令是否要求 QE 已置位 |
 
 ## 当前内置指令包

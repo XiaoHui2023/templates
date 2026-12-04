@@ -6,6 +6,7 @@ class {{ class_prefix }}register_access extends {{ class_prefix }}base_object;
 
     {{ class_prefix }}settings settings;
     uvm_report_object report_context;
+    protected uvm_reg data_register;
 
     // Creates one regmodel access tool.
     function new(string name="{{ class_prefix }}register_access");
@@ -129,68 +130,73 @@ class {{ class_prefix }}register_access extends {{ class_prefix }}base_object;
             rm.SR.BUSY.get()));
     endtask
 
-    // Writes a queue of controller frames through DR0.
-    task write_items_to_dr0(
+    // Resolves one PIO register for the whole transfer, including FIFO refill.
+    function bit select_data_register(int dr_index);
+        {{ regmodel_type }} rm;
+        uvm_reg_block block;
+
+        data_register = null;
+        if (settings == null || settings.regmodel == null)
+            report_fatal("DW_SPI_REG", "settings.regmodel is null");
+        rm = settings.regmodel;
+        if (rm.DR0 != null && dr_index >= 0) begin
+            if (dr_index == 0)
+                data_register = rm.DR0;
+            else begin
+                block = rm.DR0.get_parent();
+                if (block != null) begin
+                    data_register = block.get_reg_by_name($sformatf("DR%0d", dr_index));
+                    if (data_register != null && data_register.get_parent() != block)
+                        data_register = null;
+                end
+            end
+        end
+        if (data_register == null)
+            report_error("DW_SPI_REG", $sformatf("dr_index=%0d: no matching DR register in the DR0 RAL block", dr_index));
+        return data_register != null;
+    endfunction
+
+    // Writes a queue of controller frames through the selected register.
+    task write_items_to_dr(
             input bit [31:0] data[$],
             input string reason,
             output bit ok);
         uvm_status_e status;
-        {{ regmodel_type }} rm;
         bit ready;
 
-        if (settings == null || settings.regmodel == null)
-            report_fatal("DW_SPI_REG", "settings.regmodel is null");
-        rm = settings.regmodel;
         ok = 1'b1;
         report_info("DW_SPI_REG", $sformatf(
-            "writing items to DR0: reason=%s items=%0d",
-            reason, data.size()), UVM_HIGH);
+            "writing items to %s: reason=%s items=%0d",
+            data_register.get_name(), reason, data.size()), UVM_HIGH);
         foreach (data[i]) begin
             report_info("DW_SPI_REG", $sformatf(
-                "DR0 write item[%0d]=0x%08h: wait TX FIFO not full",
-                i, data[i]), UVM_DEBUG);
+                "%s write item[%0d]=0x%08h: wait TX FIFO not full",
+                data_register.get_name(), i, data[i]), UVM_DEBUG);
             wait_tfnf(ready);
             if (!ready) begin
                 ok = 1'b0;
                 return;
             end
             report_info("DW_SPI_REG", $sformatf(
-                "DR0 write item[%0d]=0x%08h", i, data[i]), UVM_DEBUG);
-            rm.DR0.write(status, uvm_reg_data_t'(data[i]));
+                "%s write item[%0d]=0x%08h", data_register.get_name(), i, data[i]), UVM_DEBUG);
+            data_register.write(status, uvm_reg_data_t'(data[i]));
         end
         report_info("DW_SPI_REG", $sformatf(
-            "wrote %0d item(s) to DR0: reason=%s",
-            data.size(), reason), UVM_HIGH);
+            "wrote %0d item(s) to %s: reason=%s",
+            data.size(), data_register.get_name(), reason), UVM_HIGH);
     endtask
 
-    // Writes generic-payload bytes through DR0.
-    task write_payload_to_dr0(input uvm_tlm_generic_payload payload, output bit ok);
-        byte unsigned gp_data[];
-        bit [31:0] data[$];
-
-        if (payload == null)
-            report_fatal("DW_SPI_REG", "payload is null");
-        payload.get_data(gp_data);
-        foreach (gp_data[i])
-            data.push_back(gp_data[i]);
-        write_items_to_dr0(data, "payload", ok);
-    endtask
-
-    // Reads the requested payload length from DR0.
-    task read_dr0_to_payload(
+    // Reads the requested payload length from the selected register.
+    task read_dr_to_payload(
             input uvm_tlm_generic_payload payload,
             output bit [7:0] read_data[$],
             output bit ok);
         uvm_status_e status;
-        {{ regmodel_type }} rm;
         uvm_reg_data_t reg_data;
         byte unsigned gp_data[];
         bit ready;
         int length;
 
-        if (settings == null || settings.regmodel == null)
-            report_fatal("DW_SPI_REG", "settings.regmodel is null");
-        rm = settings.regmodel;
         ok = 1'b1;
         read_data.delete();
         if (payload == null)
@@ -198,24 +204,25 @@ class {{ class_prefix }}register_access extends {{ class_prefix }}base_object;
         length = payload.get_data_length();
         gp_data = new[length];
         report_info("DW_SPI_REG", $sformatf(
-            "reading payload from DR0: bytes=%0d", length), UVM_HIGH);
+            "reading payload from %s: bytes=%0d", data_register.get_name(), length), UVM_HIGH);
         for (int i = 0; i < length; i++) begin
             report_info("DW_SPI_REG", $sformatf(
-                "DR0 read byte[%0d]: wait RX FIFO not empty", i), UVM_DEBUG);
+                "%s read byte[%0d]: wait RX FIFO not empty", data_register.get_name(), i), UVM_DEBUG);
             wait_rfne(ready);
             if (!ready) begin
                 ok = 1'b0;
                 return;
             end
-            rm.DR0.read(status, reg_data);
+            data_register.read(status, reg_data);
             report_info("DW_SPI_REG", $sformatf(
-                "DR0 read byte[%0d]=0x%02h raw=0x%0h",
-                i, reg_data[7:0], reg_data), UVM_DEBUG);
+                "%s read byte[%0d]=0x%02h raw=0x%0h",
+                data_register.get_name(), i, reg_data[7:0], reg_data), UVM_DEBUG);
             read_data.push_back(reg_data[7:0]);
             gp_data[i] = reg_data[7:0];
         end
         payload.set_data(gp_data);
-        report_info("DW_SPI_REG", $sformatf("read %0d byte(s) from DR0", read_data.size()), UVM_HIGH);
+        report_info("DW_SPI_REG", $sformatf("read %0d byte(s) from %s",
+            read_data.size(), data_register.get_name()), UVM_HIGH);
     endtask
 
     // Polls SR until the controller and transmit FIFO are idle.

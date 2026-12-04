@@ -32,18 +32,18 @@
 
 ## Primitive Transfer
 
-1. `transfer_seq` 检查 req、payload、scoreboard。
+1. `transfer_seq` 检查 req 和 payload。需要 PIO 时，从 RAL 解析 `dr_index`；找不到目标寄存器则返回失败，不配置本次 transaction。
 2. 生成本次寄存器 `configuration`。
 3. 内置 DMA 写 transfer 在启动控制器前通过 callback 写 AXI source payload。内置 DMA 读 transfer 不预写 AXI buffer，也不通过 PIO 写 `DR0`。
 4. 调用 `register_access.apply_configuration()`。该阶段会关闭控制器、清中断、清 `SER`、配置寄存器、重新使能控制器，但不会选中片选。
-5. 非 DMA PIO 构造 DR0 item stream。standard flash 把 opcode、大端地址、dummy 逐 byte 放入 item；enhanced flash 把 opcode 和完整 address 各放入一个 32-bit control item，再追加 payload。命令-only 传输 payload 长度为 0，但 DR0 stream 仍包含 opcode。
+5. 非 DMA PIO 构造 DR item stream。standard flash 把 opcode、大端地址、dummy 逐 byte 放入 item；enhanced flash 把 opcode 和完整 address 各放入一个 32-bit control item，再追加 payload。命令-only 传输 payload 长度为 0，但 stream 仍包含 opcode。
    flash write/program 不使用 dummy clock；enhanced read 的 dummy/wait 通过 `SPI_CTRLR0.WAIT_CYCLES` 表达。
-6. PIO 在 `SER=0` 时先向 `DR0` 预填不超过 `settings.fifo_depth_bytes` 的 FIFO items。
+6. PIO 在 `SER=0` 时先经所选 `DRn` 预填不超过 `settings.fifo_depth_bytes` 的 FIFO items。
 7. 到 transaction 边界时选中 CS：`HARDWARE_CS` 写 `SER.SER = cfg.ser`；生成并选择 `SOFTWARE_CS` 时，先调用 `p_sequencer.set_chip_select(cs_id, 1'b1)`，再写 `SER.SER = cfg.ser`。
-8. PIO 写 transfer 如果还有 remaining byte，会在同一个 CS window 内继续等待 `SR.TFNF` 并补写 `DR0`。`TXFTLR` 是硬件 FIFO 阈值配置；当前 sequence 用 `SR.TFNF` 轮询驱动补 FIFO，不把 FIFO interrupt 当 completion。
+8. PIO 写 transfer 如果还有 remaining byte，会在同一个 CS window 内继续等待 `SR.TFNF` 并补写所选 `DRn`。`TXFTLR` 是硬件 FIFO 阈值配置；当前 sequence 用 `SR.TFNF` 轮询驱动补 FIFO，不把 FIFO interrupt 当 completion。
 9. 按 `configuration.completion_mode` 等待 completion。内置 DMA 可用 top `intr` + `ISR.DONES`；非 DMA PIO 使用 `SR.TFE && !SR.BUSY`。
 10. 释放 CS：先写 `SER.SER = 0`，如果是 `SOFTWARE_CS` 再调用 `p_sequencer.set_chip_select(cs_id, 1'b0)`。
-11. 写传输在 CS 释放后仅对 flash memory program opcode（`0x02/0xA2/0x32`）更新 scoreboard expected data；`WREN/WRSR` 这类状态命令不更新 memory mirror。读传输把从 `DR0` 或 DMA buffer 得到的 actual data 放入 rsp。
+11. 读传输把选定 DR 或 DMA buffer 返回的实际字节放入 rsp。传输 operation 不访问 scoreboard；只有验证场景维护和比较预期数据。
 
 一个 primitive transfer 对应一个完整 SPI transaction 边界。需要连续的 read opcode + address + dummy + data 或 write opcode + address + data 必须放在同一个 primitive transfer 内，不能拆成多个 CS window。
 
@@ -72,7 +72,7 @@ Python `byte_reorder=true` 时，primitive transfer 在控制器边界调用 `re
 5. 指令包负责 opcode、PIO `EEPROM_READ`、address phase 线宽和 data phase 线宽。内部 DMA adapter 把 READ2X/READ4X 的 primitive transfer mode 改为 `RX_ONLY`。`READ1X` 是单线地址，`READ2X` 是 2 线地址，`READ4X` 是 4 线地址。
 6. Standard read 从 `DR0` 连续发送 opcode + address，然后控制器按 `CTRLR1.NDF` 自动切换到 RX。Enhanced read 由 `SPI_CTRLR0` 控制 instruction + address + dummy/wait phase，然后按 NDF 自动切换到 RX。
 7. 同一个 primitive transfer 内完成 opcode + address + dummy + read data，CS 不能在中间断开。
-8. 指令包的 `rx_skip_bytes` 非零时，transfer 按 `requested_length + rx_skip_bytes` 接收；flow 丢弃指定数量的前导 byte，再保存 `read_data` 并调用 scoreboard 比较。`READ2X` 丢弃 1 byte，`READ4X` 丢弃 3 byte。
+8. 指令包的 `rx_skip_bytes` 非零时，transfer 按 `requested_length + rx_skip_bytes` 接收；flow 丢弃前导字节，独立检查有效字节数，再返回实际数据，不比较 scoreboard。PIO `READ2X` 丢弃 1 byte，`READ4X` 丢弃 3 byte。
 
 地址是 32 bit flash/model 地址，不是寄存器地址。
 
@@ -82,10 +82,10 @@ Python `byte_reorder=true` 时，primitive transfer 在控制器边界调用 `re
 2. WREN/WRSR/program 都先创建 `model/flash_command` 指令包，再由 `flash_command_adapter` 转成通用 `transfer_req`。
 3. 1x/2x program：先启动 `write_enable_flash_command`，opcode `8'h06`，`TX_ONLY`，不使用 DMA。payload 长度为 0，但 PIO DR0 stream 仍包含 1 byte opcode。该命令独立占用一个 CS window。
 4. program 指令包 `requires_qe=1` 时，先运行共享 `flash_enable_qe_seq`：`WREN 0x06`，再 `WRSR 0x01 + 0x00 + 0x02` 写 16-bit status 值 `0x0200`。之后所有 program 都重新发送 `WREN`，再开始连续 program transaction。QPP 声明 `requires_qe=1`，流程不按速度硬编码 QE。
-5. write-enable 成功后启动 program transfer：1x 用 `page_program_flash_command`，2x 用 `dual_page_program_flash_command`，4x 用 `quad_page_program_flash_command`。PP、DPP、QPP 的 opcode + address 都为单线；QPP `0x32` 只有 payload 为 4 线，因此配置 `SPI_CTRLR0.TRANS_TYPE=0`、`CTRLR0.SPI_FRF=2`。8-bit opcode 占 8 SCLK，默认 3-byte address 占 24 SCLK。opcode + address + payload 必须在同一个 CS window 内连续发送，写流程不插入 dummy clock。`EEPROM_READ` 等接收流程使用的模式不能用于 page program。
+5. write-enable 成功后启动 program transfer：1x 用 `page_program_flash_command`，2x 用 `dual_page_program_flash_command`，4x 用 `quad_page_program_flash_command`。PP、DPP、QPP 的 opcode + address 都为单线；QPP `0x32` 只有 payload 为 4 线，因此配置 `SPI_CTRLR0.TRANS_TYPE=0`、`CTRLR0.SPI_FRF=2`。8-bit opcode 占 8 SCLK，默认 3-byte address 占 24 SCLK。发送 opcode、address 和 payload 时保持同一个 CS window，不插入 dummy clock。`EEPROM_READ` 等接收流程使用的模式不能用于 page program。
 6. payload command 为 `UVM_TLM_WRITE_COMMAND`，address 为 flash 地址，data 为非空写入 byte 队列。`flash_write` 不接受 0 byte program；只有 `rw_test` 的空 `write_data` 表示随机生成默认长度数据。
 7. 非 DMA PIO 不因为数据超过 FIFO 就拆成多个 program。它先预填 FIFO，然后在同一个 program CS window 内按 `SR.TFNF` 继续补数据；`CTRLR1.NDF` 按完整 payload 的 data frame 数配置，不包含 opcode/address 两个 enhanced control entries。如果完整 payload 使 NDF 超过寄存器上限，则报错，不在该层偷偷拆交易。
-8. program transfer 完成并释放 CS 后，operation sequence 记录 expected write 到 scoreboard。
+8. program transfer 完成并释放 CS 后返回状态，不更新 scoreboard。
 
 读指令包也使用同一个 `requires_qe` 决定是否运行 `flash_enable_qe_seq`；当前 READ4X 声明需要 QE。模板暂不实现 flash erase `8'hC7`、status poll `8'h05`、跳过已置位 QE 和 256B 分页写限制。
 
@@ -95,9 +95,9 @@ Python `byte_reorder=true` 时，primitive transfer 在控制器边界调用 `re
 
 1. 未携带 configuration 时创建 `host_configuration` 并 randomize。
 2. `write_data` 为空时随机生成一段数据，长度来自 Python `default_rw_data_bytes`，默认 256 byte。
-3. 启动 `flash_write`。
+3. 启动 `flash_write`。写成功且 `check_scoreboard=1` 时，由 test 将逻辑写入队列记录为期望数据。
 4. 启动同地址同长度的 `flash_read`。
-5. 调用 `scoreboard.check_actual_read(address, read_data, "rw_readback_actual", write_data.size())`。先检查返回长度，再比较真实读传输从 `DR0` 或 DMA buffer 读回的 actual data。
+5. 两步成功且 `check_scoreboard=1` 时，由 test 调用 `scoreboard.check_actual_read(address, read_data, "rw_readback_actual", write_data.size())`，比较真实读回数据。关闭校验仍检查传输状态和字节数。
 
 ## DMA Transfer
 

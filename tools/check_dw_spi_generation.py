@@ -85,6 +85,48 @@ def verify_write_data_path(files: dict[str, str]) -> None:
         raise ValueError("dma_test must forward the payload and propagate rw_test status")
 
 
+def verify_fifo_and_scoreboard_ownership(files: dict[str, str]) -> None:
+    access = files[ACCESS]
+    callers = "\n".join(text for path, text in files.items() if path != ACCESS)
+    for name in re.findall(r"^\s*task\s+(\w+)\s*\(", access, re.M):
+        if not re.search(rf"\.\s*{name}\s*\(", callers) and len(re.findall(rf"\b{name}\s*\(", access)) == 1:
+            raise ValueError(f"unused register-access task: {name}")
+
+    if re.search(r"\.DR\d+\s*\.\s*(?:read|write)\s*\(", access) or any(
+        f"data_register.{action}(" not in subprogram(access, name)
+        for action, name in (("read", "read_dr_to_payload"), ("write", "write_items_to_dr"))
+    ):
+        raise ValueError("FIFO access must use the selected DR handle")
+    select = subprogram(access, "select_data_register", "function")
+    transfer = subprogram(files[OP], "body")
+    if ('get_reg_by_name($sformatf("DR%0d", dr_index))' not in select
+            or "data_register = rm.DR0;" not in select
+            or not re.search(r"!register_access\.select_data_register\(rq\.dr_index\)\) begin"
+                             r"\s*rs\.ok = 1'b0;\s*rsp = rs;\s*return;.*?\.apply_configuration\(", transfer, re.S)
+            or "op_req.dr_index = cfg.dr_index;" not in files[ADAPTER]):
+        raise ValueError("transfer must resolve the requested DR before programming hardware")
+
+    if any(re.search(r"\.\s*scoreboard\b", files[path]) for path in (
+        KIT, OP, "sequence/flow/flash_read.sv", "sequence/flow/flash_write.sv",
+        "sequence/flow/flash_enable_qe.sv",
+    )):
+        raise ValueError("ordinary flash transfers must not access the scoreboard")
+    for name in ("flash_read", "flash_write"):
+        kit = subprogram(files[KIT], name)
+        if "int dr_index = 0" not in kit or "seq.configuration.dr_index = dr_index;" not in kit:
+            raise ValueError(f"{name} must expose and forward the DR index")
+    read = subprogram(files[KIT], "flash_read")
+    if "output bit [7:0] data[$]" not in read or not re.search(r"if \(seq\.ok\)\s+data = seq\.data;", read):
+        raise ValueError("flash_read must return actual data after success")
+    flow = files["sequence/flow/flash_read.sv"]
+    if "data = op_rsp.read_data;" not in flow or "if (ok && data.size() != length)" not in flow:
+        raise ValueError("read flow must validate the length of actual data without scoreboard")
+    rw = subprogram(files[RW_TEST], "body")
+    if (not re.search(r"else if \(check_scoreboard\)\s+ok = p_sequencer\.scoreboard\.record_expected_write\(", rw)
+            or not re.search(r"if \(ok && check_scoreboard\) begin.*?\.scoreboard\.check_actual_read\(", rw, re.S)):
+        raise ValueError("rw_test must explicitly control mirror recording and comparison")
+
+
 def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: str) -> None:
     """Verify coverage and feature ownership in one generated profile."""
     listed = files["all.f"].splitlines()
@@ -115,6 +157,7 @@ def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: st
             raise ValueError(f"incorrect software CS argument: {name}")
     verify_configuration_only(files, dma)
     verify_write_data_path(files)
+    verify_fifo_and_scoreboard_ownership(files)
     if not software_cs:
         return
 
@@ -186,6 +229,19 @@ def main() -> None:
                                                             "address, write_data, \"rw_readback_actual\"")},
                      "must compare data from the read sequence"),
                 ]
+                for path, old, new, expected in (
+                    (ACCESS, "    task write_items_to_dr(", "    task dead_helper(); endtask\n    task write_items_to_dr(",
+                     "unused register-access task: dead_helper"),
+                    (ACCESS, "data_register.write(", "rm.DR0.write(", "FIFO access must use the selected DR handle"),
+                    (OP, "select_data_register(rq.dr_index)", "select_data_register(0)",
+                     "resolve the requested DR before programming hardware"),
+                    (KIT, "data = seq.data;", "data.delete();", "flash_read must return actual data"),
+                    (RW_TEST, "else if (check_scoreboard)", "else", "explicitly control mirror recording and comparison"),
+                    ("sequence/flow/flash_read.sv", "data = op_rsp.read_data;",
+                     "begin data = op_rsp.read_data; p_sequencer.scoreboard.clear(); end",
+                     "ordinary flash transfers must not access the scoreboard"),
+                ):
+                    controls.append((files | {path: files[path].replace(old, new, 1)}, expected))
             else:
                 controls = []
             for mutant, expected in controls:

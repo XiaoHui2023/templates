@@ -27,7 +27,7 @@ DMA 入口由 Python 配置裁剪：`internal_dma` 和 `external_dma` 不能同�
 
 ### 独立配置
 
-`configure_flash` 用与 `rw_test` 相同的参数配置一次 Flash 传输。默认 `is_read=1` 配置读取，传 `is_read=0` 配置编程。`length` 是有效数据字节数，默认来自 Python 的 `default_rw_data_bytes`，初始值为 256，接收前导字节由指令规则计算。`address` 默认是零。任务没有输出参数。
+`configure_flash` 用与 `rw_test` 相同的传输配置参数配置一次 Flash 传输。默认 `is_read=1` 配置读取，传 `is_read=0` 配置编程。`length` 是有效数据字节数，默认来自 Python 的 `default_rw_data_bytes`，初始值为 256，接收前导字节由指令规则计算。`address` 默认是零。任务没有输出参数。
 
 ```systemverilog
 sqr.configure_flash(.is_read(1'b1), .length(256), .address(32'h1000), .speed_multiplier(1));
@@ -47,12 +47,13 @@ DMA 配置通过 `use_dma=1` 选择，并指定 2x 或 4x。内部 DMA 可指定
 
 ### `flash_write`
 
-启动 flash 写 flow。地址是 flash/model 地址，不是寄存器地址。`data` 必须非空；空队列不是合法 program 数据。
+启动 flash 写 flow，不更新或比较 scoreboard。地址是 flash/model 地址，不是寄存器地址。`data` 必须非空；空队列不是合法 program 数据。
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `address` | `bit [31:0]` | flash 起始地址 |
-| `data` | `bit [7:0] $` | 非空写入数据 |
+| `data` | `bit [7:0] [$]` | 非空写入队列 |
+| `dr_index` | `int` | PIO 访问的 DR 编号，默认 0 |
 | `speed_multiplier` | `int` | 可选传输配置 |
 | `spi_mode` | `int` | 可选传输配置 |
 | `data_frame_bits` | `int` | 可选传输配置 |
@@ -63,12 +64,14 @@ DMA 配置通过 `use_dma=1` 选择，并指定 2x 或 4x。内部 DMA 可指定
 
 ### `flash_read`
 
-启动 flash 读 flow。读回数据不从 kit API 输出；flow sequence 的返回字段和 scoreboard 路径负责校验。
+启动 flash 读 flow，不访问 scoreboard。末尾新增必传队列 `data`，旧调用需补 `.data(rx)`。成功时返回实际读回字节，已去掉协议前导字节并应用读排序回调（若启用）。传输或字节数检查失败时报告 UVM error，输出为空。
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `address` | `bit [31:0]` | flash 起始地址 |
 | `length` | `int` | 读长度 |
+| `dr_index` | `int` | PIO 访问的 DR 编号，默认 0 |
+| `data` | `output bit [7:0] [$]` | 实际读回队列 |
 | `speed_multiplier` | `int` | 可选传输配置 |
 | `spi_mode` | `int` | 可选传输配置 |
 | `data_frame_bits` | `int` | 可选传输配置 |
@@ -76,6 +79,13 @@ DMA 配置通过 `use_dma=1` 选择，并指定 2x 或 4x。内部 DMA 可指定
 | `addr_bytes` | `int` | 可选传输配置 |
 | `use_dma` | `bit` | 可选传输配置 |
 | `axi_addr` | `bit [31:0]` | 可选 DMA AXI buffer 地址 |
+
+```systemverilog
+bit [7:0] rx[$];
+sqr.flash_read(.address(32'h1000), .length(16), .dr_index(3), .data(rx));
+```
+
+`dr_index=0` 使用 `DR0`。其他索引在 `DR0` 所属的 RAL block 查找同名 `DRn`，不计算总线地址；负值或找不到同 block 的寄存器会在该 PIO transaction 配置前报错。PIO 的命令、地址、补 FIFO 和读回使用同一编程选择；WREN/QE 等前置 transaction 沿用该选择。DMA 数据仍来自 DMA buffer；外部 DMA 读取前的 PIO 控制字使用所选 DR。
 
 ### `check_clocks`
 
@@ -85,7 +95,7 @@ DMA 配置通过 `use_dma=1` 选择，并指定 2x 或 4x。内部 DMA 可指定
 
 ### `rw_test`
 
-启动读写测试场景：写入数据、读回数据，并把结果交给 scoreboard 自动比较。
+启动读写测试场景：写入数据、读回数据，默认由 test 记录期望内容并交给 scoreboard 比较。`check_scoreboard=0` 跳过镜像更新和比较，仍检查传输状态和读回长度。
 
 `address` 默认是 0。`write_data` 默认是空队列；空队列表示随机生成一段写入数据，长度由 Python 配置 `default_rw_data_bytes` 决定，默认 256 字节。
 
@@ -105,7 +115,7 @@ DMA 配置通过 `use_dma=1` 选择，并指定 2x 或 4x。内部 DMA 可指定
 
 `kit_sequencer` 不提供通用 `reg_write` / `reg_read`。寄存器地址、通用读写策略、寄存器查找都由 regmodel 托管；DW SPI sequence/core 只在具体操作里设置明确的大写 REG/FIELD，并由所属 REG `read/write`。
 
-`kit_sequencer` 不输出 `actual_read_data` 或 result。测试 sequence 会把读写结果送到 scoreboard，scoreboard 用内部 mem mirror 自动校验。
+只有独立读入口 `flash_read` 输出字节队列。测试入口仍不输出 `result` 或读回数据。
 
 ## Flash Defaults
 

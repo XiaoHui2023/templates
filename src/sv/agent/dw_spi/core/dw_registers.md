@@ -48,7 +48,7 @@ actual_data_frames = ceil(payload_bytes * 8 / data_frame_bits)
 CTRLR1.NDF = actual_data_frames == 0 ? 0 : actual_data_frames - 1
 ```
 
-模板通过 `settings.ctrlr1_ndf_max` 记录本 IP 变体允许写入的最大 NDF 编码值，默认 `65535`。如果 payload data frames 推导出的 `CTRLR1.NDF` 超过该上限，`register_config_builder` 必须直接 fatal。FIFO refill 只解决 CPU 如何持续喂 `DR0`，不能突破一次 SPI transaction 的 NDF 寄存器上限。
+`settings.ctrlr1_ndf_max` 指定控制器允许写入的最大 NDF 编码，默认 `65535`。如果 payload data frames 推导出的 `CTRLR1.NDF` 超过上限，`register_config_builder` 报 fatal。FIFO refill 不改变一次 SPI transaction 的 NDF 上限。
 
 ## SPI_CTRLR0
 
@@ -113,7 +113,7 @@ CTRLR1.NDF = actual_data_frames == 0 ? 0 : actual_data_frames - 1
 | `TFNF` | TX FIFO 不满 |
 | `BUSY` | 总线忙碌 |
 
-PIO 搬运使用 `TFNF/RFNE` 驱动：写传输等待 `TFNF` 后写 `DR0`，读传输等待 `RFNE` 后读 `DR0`。非 DMA PIO 的最终完成由 `SR.TFE && !SR.BUSY` 判断。`SR.TFNF` 只表示 TX FIFO 不满，不能代表 transmit complete。
+PIO 搬运等待 `TFNF` 后写所选 `DRn`，等待 `RFNE` 后读所选 `DRn`。非 DMA PIO 的最终完成由 `SR.TFE && !SR.BUSY` 判断。`SR.TFNF` 只表示 TX FIFO 不满，不能代表 transmit complete。
 
 ## DMA Registers
 
@@ -133,13 +133,13 @@ Python `internal_dma` 和 `external_dma` 互斥。两者都关闭时不生成 DM
 
 `AWLEN/ARLEN` 配置允许的单笔最大 burst，不表示当前传输的数据量。32-bit AXI 数据宽度下固定值 15 允许单笔最多搬运 64 字节；控制器根据总搬运量自动安排实际 burst。
 
-## DR0 / RX_SAMPLE_DELAY
+## DRx / RX_SAMPLE_DELAY
 
-官方手册把 FIFO data-register bank 记为 `DRx`；本模板只访问 index 0，因此寄存器模型句柄固定使用 `DR0`。
+官方手册把 FIFO data-register bank 记为 `DRx`。索引 0 与以往一样使用 `DR0`，其他有效索引从 RAL 选择。
 
-写 `DR0` 表示写入一个数据项，读 `DR0` 表示读出一个数据项。`DR0` 与 FIFO 交互，寄存器宽度为 32 bit；常见交互粒度为 8 bit，具体粒度随数据帧配置变化。
+写 `DRn` 表示写入一个数据项，读 `DRn` 表示读出一个数据项。`DRn` 与 FIFO 交互，寄存器宽度为 32 bit；常见交互粒度为 8 bit，具体粒度随数据帧配置变化。
 
-Enhanced PIO flash transfer 的 control phase 使用专用 FIFO entry 形状：instruction 低位对齐写一个 32-bit DR0 item，完整 address 低位对齐再写一个 32-bit DR0 item，payload 随后按 data frame 写入。因此 3-byte address 不是三个 FIFO entries；QPP 的 instruction + address 总共占两个 control entries，但两者都不计入 NDF。Standard SPI 不使用该 packing，仍逐 byte 写 instruction/address。
+Enhanced PIO flash transfer 的 control phase 使用专用 FIFO entry 形状：instruction 低位对齐写一个 32-bit DR item，完整 address 低位对齐再写一个 32-bit DR item，payload 随后按 data frame 写入。因此 3-byte address 不是三个 FIFO entries；QPP 的 instruction + address 总共占两个 control entries，但两者都不计入 NDF。Standard SPI 不使用该 packing，仍逐 byte 写 instruction/address。默认 `DR0`；`dr_index` 非零时在 `DR0` 所属 RAL block 查找 `DRn`，不在 sequence 中推算寄存器地址。
 
 `RX_SAMPLE_DELAY.RSD` 只在 `configuration.write_rx_sample_delay == 1` 时写入。寄存器名使用 `RX_SAMPLE_DELAY`，不要写成 `RX_SAMPLE_DLY`。
 

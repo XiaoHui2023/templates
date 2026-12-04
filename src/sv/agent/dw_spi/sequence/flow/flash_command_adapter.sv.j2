@@ -93,7 +93,7 @@ class {{ class_prefix }}flash_command_adapter extends {{ class_prefix }}base_obj
         op_req.inst_bytes = command.inst_bytes;
         op_req.addr_bytes = command.addr_bytes;
         op_req.dummy_cycles = command.dummy_cycles;
-        op_req.records_memory_write = command.records_memory_write;
+        op_req.dr_index = cfg.dr_index;
 {%- if internal_dma or external_dma %}
         op_req.use_dma = use_dma;
 {%- endif %}

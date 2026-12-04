@@ -13,7 +13,7 @@ class {{ class_prefix }}transfer_seq extends {{ class_prefix }}base_seq #(
         super.new(name);
     endfunction
 
-    // Executes controller setup, data movement, completion, and scoreboarding.
+    // Executes controller setup, data movement and completion.
     extern virtual task body();
     // Formats a bounded byte queue preview for diagnostics.
     extern protected function string byte_queue_preview(
@@ -23,14 +23,10 @@ class {{ class_prefix }}transfer_seq extends {{ class_prefix }}base_seq #(
     extern protected function void build_tx_items(
         input {{ class_prefix }}transfer_req rq,
         input bit include_payload,
-        output bit [31:0] dr0_items[$]);
+        output bit [31:0] dr_items[$]);
     // Reports whether this transfer may use the local internal-DMA done interrupt.
     extern protected function bit can_use_internal_dma_done_interrupt(
         {{ class_prefix }}transfer_req rq);
-    // Reports whether a WRITE transfer updates the flash memory mirror.
-    extern protected function bit should_record_expected_write(
-        {{ class_prefix }}transfer_req rq,
-        uvm_tlm_command_e command);
     // Waits for the top interrupt associated with a known completion source.
     extern protected task wait_transfer_interrupt(
         {{ class_prefix }}transfer_req rq,
@@ -58,7 +54,7 @@ class {{ class_prefix }}transfer_seq extends {{ class_prefix }}base_seq #(
         input {{ class_prefix }}transfer_req rq,
         input {{ class_prefix }}configuration cfg,
         input {{ class_prefix }}register_access register_access,
-        input bit [31:0] dr0_items[$],
+        input bit [31:0] dr_items[$],
         output bit cs_started,
         output bit ok);
 {%- if external_dma %}
@@ -91,36 +87,41 @@ task {{ class_prefix }}transfer_seq::body();
     {{ class_prefix }}register_access register_access;
     uvm_tlm_command_e command;
     bit pio_ok;
+{%- if internal_dma or external_dma %}
     bit dma_ok;
-    bit completion_ok;
+{%- endif %}
     bit cs_started;
-    bit record_write_expected;
-    bit [7:0] write_data[$];
-    bit [7:0] logical_write_data[$];
 {%- if byte_reorder %}
+    bit [7:0] logical_write_data[$];
     bit [7:0] reordered_write_data[$];
     bit [7:0] read_prefix[$];
     bit [7:0] read_body[$];
     bit [7:0] reordered_read_data[$];
     byte unsigned reordered_gp_data[];
-{%- endif %}
-    bit [31:0] pio_dr0_items[$];
-    string write_reason;
     byte unsigned gp_data[];
+{%- endif %}
+    bit [31:0] pio_items[$];
 
     if (req == null)
         `uvm_fatal("DW_SPI", "transfer: req is null")
     if (req.payload == null)
         `uvm_fatal("DW_SPI", "transfer: req.payload is null")
-    if (p_sequencer.scoreboard == null)
-        `uvm_fatal("DW_SPI", "transfer: sequencer scoreboard is null")
     rq = req;
     command = rq.payload.get_command();
+    rs = {{ class_prefix }}transfer_rsp::type_id::create("rsp");
+    register_access = {{ class_prefix }}register_access::type_id::create("register_access");
+    register_access.settings = p_sequencer.settings;
+    register_access.report_context = p_sequencer;
+    if ({% if internal_dma %}!rq.use_dma && {% elif external_dma %}(!rq.use_dma || command == UVM_TLM_READ_COMMAND) && {% endif %}!register_access.select_data_register(rq.dr_index)) begin
+        rs.ok = 1'b0;
+        rsp = rs;
+        return;
+    end
+{%- if byte_reorder %}
     if (command == UVM_TLM_WRITE_COMMAND) begin
         rq.payload.get_data(gp_data);
         foreach (gp_data[i])
             logical_write_data.push_back(gp_data[i]);
-{%- if byte_reorder %}
         p_sequencer.reorder_bytes(logical_write_data, 1'b0, reordered_write_data);
         if (reordered_write_data.size() != logical_write_data.size())
             `uvm_fatal("DW_SPI_CB", $sformatf(
@@ -133,12 +134,9 @@ task {{ class_prefix }}transfer_seq::body();
         `uvm_info("DW_SPI_XFER", $sformatf(
             "write payload byte order applied: bytes=%0d data_preview=%s",
             reordered_write_data.size(), byte_queue_preview(reordered_write_data, 16)), UVM_HIGH)
-{%- endif %}
     end
+{%- endif %}
     cs_started = 1'b0;
-    record_write_expected = 1'b0;
-    write_reason = "";
-    rs = {{ class_prefix }}transfer_rsp::type_id::create("rsp");
     `uvm_info("DW_SPI_XFER", $sformatf(
         "transfer start: protocol=%s mode=%s frame=%s cs_mode=%s opcode=0x%02h address=0x%0h payload_bytes=%0d inst_bytes=%0d addr_bytes=%0d instruction_lanes=%0d address_lanes=%0d dummy_cycles=%0d cs=%0d lanes=%0d speed=%0dx dfs_bits=%0d{% if internal_dma or external_dma %} use_dma=%0b{% endif %}",
         rq.protocol.name(),
@@ -193,209 +191,58 @@ task {{ class_prefix }}transfer_seq::body();
         p_sequencer.start_external_dma(rq);
     end
 {%- endif %}
-    register_access = {{ class_prefix }}register_access::type_id::create("register_access");
-    register_access.settings = p_sequencer.settings;
-    register_access.report_context = p_sequencer;
     `uvm_info("DW_SPI_XFER", "applying controller register configuration", UVM_DEBUG)
     register_access.apply_configuration(cfg);
     `uvm_info("DW_SPI_XFER", "controller configured with SER released; transfer sequence will select CS at the transaction boundary", UVM_DEBUG)
+
+{%- if internal_dma or external_dma %}
+    if (rq.use_dma) begin
 {%- if internal_dma %}
-    if (rq.use_dma) begin
         dma_ok = 1'b1;
-        if (dma_ok) begin
-            `uvm_info("DW_SPI_XFER", "internal DMA transfer armed; selecting CS before waiting for configured completion", UVM_HIGH)
-            activate_transfer_cs(rq, cfg, register_access, cs_started);
-        end
-    end
-    else begin
-        pio_ok = 1'b1;
-        if (command inside {UVM_TLM_WRITE_COMMAND, UVM_TLM_READ_COMMAND}) begin
-            build_tx_items(
-                rq, command == UVM_TLM_WRITE_COMMAND, pio_dr0_items);
-            `uvm_info("DW_SPI_XFER", $sformatf(
-                "PIO path: writing control/write-data stream to DR0: opcode=0x%02h address=0x%0h payload_bytes=%0d configured_dummy_cycles=%0d dr0_items=%0d",
-                rq.opcode, rq.payload.get_address(), rq.payload.get_data_length(),
-                rq.dummy_cycles, pio_dr0_items.size()), UVM_HIGH)
-            write_pio_stream_under_cs(
-                rq, cfg, register_access, pio_dr0_items, cs_started, pio_ok);
-        end
-    end
-{%- elif external_dma %}
-    if (rq.use_dma) begin
+{%- else %}
         if (command == UVM_TLM_READ_COMMAND)
             prefill_external_dma_read_control(rq, cfg, register_access, dma_ok);
-        if (dma_ok) begin
-            `uvm_info("DW_SPI_XFER", "external DMA armed; selecting CS before waiting for completion", UVM_HIGH)
-            activate_transfer_cs(rq, cfg, register_access, cs_started);
-        end
-    end
-    else begin
-        pio_ok = 1'b1;
-        if (command inside {UVM_TLM_WRITE_COMMAND, UVM_TLM_READ_COMMAND}) begin
-            build_tx_items(
-                rq, command == UVM_TLM_WRITE_COMMAND, pio_dr0_items);
-            `uvm_info("DW_SPI_XFER", $sformatf(
-                "PIO path: writing control/write-data stream to DR0: opcode=0x%02h address=0x%0h payload_bytes=%0d configured_dummy_cycles=%0d dr0_items=%0d",
-                rq.opcode, rq.payload.get_address(), rq.payload.get_data_length(),
-                rq.dummy_cycles, pio_dr0_items.size()), UVM_HIGH)
-            write_pio_stream_under_cs(
-                rq, cfg, register_access, pio_dr0_items, cs_started, pio_ok);
-        end
-    end
-{%- else %}
-    pio_ok = 1'b1;
-    if (command inside {UVM_TLM_WRITE_COMMAND, UVM_TLM_READ_COMMAND}) begin
-        build_tx_items(
-            rq, command == UVM_TLM_WRITE_COMMAND, pio_dr0_items);
-        `uvm_info("DW_SPI_XFER", $sformatf(
-            "PIO path: writing control/write-data stream to DR0: opcode=0x%02h address=0x%0h payload_bytes=%0d configured_dummy_cycles=%0d dr0_items=%0d",
-            rq.opcode, rq.payload.get_address(), rq.payload.get_data_length(),
-            rq.dummy_cycles, pio_dr0_items.size()), UVM_HIGH)
-        write_pio_stream_under_cs(
-            rq, cfg, register_access, pio_dr0_items, cs_started, pio_ok);
-    end
 {%- endif %}
-{%- if internal_dma %}
-    if (rq.use_dma) begin
         if (dma_ok) begin
-            wait_transfer_completion(rq, cfg, register_access, completion_ok);
-            dma_ok = dma_ok && completion_ok;
+            `uvm_info("DW_SPI_XFER", "DMA armed; selecting CS before waiting for completion", UVM_HIGH)
+            activate_transfer_cs(rq, cfg, register_access, cs_started);
+            wait_transfer_completion(rq, cfg, register_access, dma_ok);
         end
+{%- if external_dma %}
+        if (dma_ok) begin
+            `uvm_info("DW_SPI_XFER", "waiting for external DMA completion and collecting read data", UVM_HIGH)
+            p_sequencer.finish_external_dma(rq, rs.read_data, dma_ok);
+        end
+{%- endif %}
         release_transfer_cs(rq, register_access, cs_started);
+{%- if internal_dma %}
         if (dma_ok && command == UVM_TLM_READ_COMMAND) begin
             `uvm_info("DW_SPI_XFER", "internal DMA read path: reading destination buffer through CPU callback", UVM_HIGH)
             cpu_read_payload_from_axi(
                 rq.axi_addr, rq.payload.get_data_length(), rs.read_data, dma_ok);
         end
-        if (dma_ok && command == UVM_TLM_WRITE_COMMAND) begin
-            if (should_record_expected_write(rq, command)) begin
-                `uvm_info("DW_SPI_XFER", "internal DMA write path: staging expected payload for scoreboard", UVM_HIGH)
-                write_data = logical_write_data;
-                record_write_expected = 1'b1;
-                write_reason = "internal_dma_write";
-            end
-            else begin
-                `uvm_info("DW_SPI_XFER", $sformatf(
-                    "internal DMA write path does not update flash memory mirror: opcode=0x%02h",
-                    rq.opcode), UVM_HIGH)
-            end
-        end
-        rs.ok = dma_ok;
-    end
-    else begin
-        if (pio_ok && command == UVM_TLM_READ_COMMAND) begin
-            `uvm_info("DW_SPI_XFER", $sformatf(
-                "PIO read path: reading payload from DR0: expected_bytes=%0d",
-                rq.payload.get_data_length()), UVM_HIGH)
-            register_access.read_dr0_to_payload(rq.payload, rs.read_data, pio_ok);
-            `uvm_info("DW_SPI_XFER", $sformatf(
-                "PIO read path received data: bytes=%0d data_preview=%s",
-                rs.read_data.size(), byte_queue_preview(rs.read_data, 16)), UVM_HIGH)
-        end
-        if (pio_ok) begin
-            wait_transfer_completion(rq, cfg, register_access, completion_ok);
-            pio_ok = pio_ok && completion_ok;
-        end
-        release_transfer_cs(rq, register_access, cs_started);
-        if (pio_ok && command == UVM_TLM_WRITE_COMMAND) begin
-            if (should_record_expected_write(rq, command)) begin
-                `uvm_info("DW_SPI_XFER", "PIO write path: staging expected payload for scoreboard", UVM_DEBUG)
-                write_data = logical_write_data;
-                record_write_expected = 1'b1;
-                write_reason = "pio_write";
-            end
-            else begin
-                `uvm_info("DW_SPI_XFER", $sformatf(
-                    "PIO write path does not update flash memory mirror: opcode=0x%02h",
-                    rq.opcode), UVM_HIGH)
-            end
-        end
-        rs.ok = pio_ok;
-    end
-{%- elif external_dma %}
-    if (rq.use_dma) begin
-        if (dma_ok) begin
-            wait_transfer_completion(rq, cfg, register_access, completion_ok);
-            dma_ok = dma_ok && completion_ok;
-        end
-        if (dma_ok) begin
-            `uvm_info("DW_SPI_XFER", "waiting for external DMA completion and collecting read data", UVM_HIGH)
-            p_sequencer.finish_external_dma(rq, rs.read_data, dma_ok);
-        end
-        release_transfer_cs(rq, register_access, cs_started);
-        if (dma_ok && command == UVM_TLM_WRITE_COMMAND) begin
-            if (should_record_expected_write(rq, command)) begin
-                write_data = logical_write_data;
-                record_write_expected = 1'b1;
-                write_reason = "external_dma_write";
-            end
-            else begin
-                `uvm_info("DW_SPI_XFER", $sformatf(
-                    "external DMA write path does not update flash memory mirror: opcode=0x%02h",
-                    rq.opcode), UVM_HIGH)
-            end
-        end
-        rs.ok = dma_ok;
-    end
-    else begin
-        if (pio_ok && command == UVM_TLM_READ_COMMAND) begin
-            `uvm_info("DW_SPI_XFER", $sformatf(
-                "PIO read path: reading payload from DR0: expected_bytes=%0d",
-                rq.payload.get_data_length()), UVM_HIGH)
-            register_access.read_dr0_to_payload(rq.payload, rs.read_data, pio_ok);
-            `uvm_info("DW_SPI_XFER", $sformatf(
-                "PIO read path received data: bytes=%0d data_preview=%s",
-                rs.read_data.size(), byte_queue_preview(rs.read_data, 16)), UVM_HIGH)
-        end
-        if (pio_ok) begin
-            wait_transfer_completion(rq, cfg, register_access, completion_ok);
-            pio_ok = pio_ok && completion_ok;
-        end
-        release_transfer_cs(rq, register_access, cs_started);
-        if (pio_ok && command == UVM_TLM_WRITE_COMMAND) begin
-            if (should_record_expected_write(rq, command)) begin
-                write_data = logical_write_data;
-                record_write_expected = 1'b1;
-                write_reason = "pio_write";
-            end
-            else begin
-                `uvm_info("DW_SPI_XFER", $sformatf(
-                    "PIO write path does not update flash memory mirror: opcode=0x%02h",
-                    rq.opcode), UVM_HIGH)
-            end
-        end
-        rs.ok = pio_ok;
-    end
-{%- else %}
-    if (pio_ok && command == UVM_TLM_READ_COMMAND) begin
-        `uvm_info("DW_SPI_XFER", $sformatf(
-            "PIO read path: reading payload from DR0: expected_bytes=%0d",
-            rq.payload.get_data_length()), UVM_HIGH)
-        register_access.read_dr0_to_payload(rq.payload, rs.read_data, pio_ok);
-        `uvm_info("DW_SPI_XFER", $sformatf(
-            "PIO read path received data: bytes=%0d data_preview=%s",
-            rs.read_data.size(), byte_queue_preview(rs.read_data, 16)), UVM_HIGH)
-    end
-    if (pio_ok) begin
-        wait_transfer_completion(rq, cfg, register_access, completion_ok);
-        pio_ok = pio_ok && completion_ok;
-    end
-    release_transfer_cs(rq, register_access, cs_started);
-    if (pio_ok && command == UVM_TLM_WRITE_COMMAND) begin
-        if (should_record_expected_write(rq, command)) begin
-            `uvm_info("DW_SPI_XFER", "PIO write path: staging expected payload for scoreboard", UVM_DEBUG)
-            write_data = logical_write_data;
-            record_write_expected = 1'b1;
-            write_reason = "pio_write";
-        end
-        else begin
-            `uvm_info("DW_SPI_XFER", $sformatf(
-                "PIO write path does not update flash memory mirror: opcode=0x%02h",
-                rq.opcode), UVM_HIGH)
-        end
-    end
-    rs.ok = pio_ok;
 {%- endif %}
+        rs.ok = dma_ok;
+    end
+    else
+{%- endif %}
+    begin
+        pio_ok = 1'b1;
+        if (command inside {UVM_TLM_WRITE_COMMAND, UVM_TLM_READ_COMMAND}) begin
+            build_tx_items(rq, command == UVM_TLM_WRITE_COMMAND, pio_items);
+            write_pio_stream_under_cs(rq, cfg, register_access, pio_items, cs_started, pio_ok);
+        end
+        if (pio_ok && command == UVM_TLM_READ_COMMAND) begin
+            register_access.read_dr_to_payload(rq.payload, rs.read_data, pio_ok);
+            `uvm_info("DW_SPI_XFER", $sformatf(
+                "PIO read received data: bytes=%0d data_preview=%s",
+                rs.read_data.size(), byte_queue_preview(rs.read_data, 16)), UVM_HIGH)
+        end
+        if (pio_ok)
+            wait_transfer_completion(rq, cfg, register_access, pio_ok);
+        release_transfer_cs(rq, register_access, cs_started);
+        rs.ok = pio_ok;
+    end
 {%- if byte_reorder %}
     if (command == UVM_TLM_WRITE_COMMAND)
         rq.payload.set_data(gp_data);
@@ -423,13 +270,6 @@ task {{ class_prefix }}transfer_seq::body();
             reordered_read_data.size(), byte_queue_preview(reordered_read_data, 16)), UVM_HIGH)
     end
 {%- endif %}
-    if (rs.ok && record_write_expected) begin
-        `uvm_info("DW_SPI_XFER", $sformatf(
-            "recording expected payload in scoreboard after CS release: reason=%s bytes=%0d data_preview=%s",
-            write_reason, write_data.size(), byte_queue_preview(write_data, 16)), UVM_HIGH)
-        rs.ok = p_sequencer.scoreboard.record_expected_write(
-            rq.payload.get_address(), write_data, write_reason);
-    end
     if (!rs.ok)
         `uvm_error("DW_SPI_XFER", $sformatf(
             "transfer failed: protocol=%s mode=%s opcode=0x%02h address=0x%0h length=%0d read_bytes=%0d",
@@ -468,23 +308,6 @@ function string {{ class_prefix }}transfer_seq::byte_queue_preview(
     if (data.size() == 0)
         preview = "<empty>";
     return preview;
-endfunction
-
-function bit {{ class_prefix }}transfer_seq::should_record_expected_write(
-        {{ class_prefix }}transfer_req rq,
-        uvm_tlm_command_e command);
-    protocol_e protocol;
-
-    if (rq == null)
-        return 1'b0;
-    if (command != UVM_TLM_WRITE_COMMAND)
-        return 1'b0;
-    if (!$cast(protocol, rq.protocol))
-        `uvm_fatal("DW_SPI", "transfer: failed to cast protocol")
-
-    if (protocol == FLASH_SPI)
-        return rq.records_memory_write;
-    return 1'b0;
 endfunction
 
 task {{ class_prefix }}transfer_seq::activate_transfer_cs(
@@ -544,7 +367,7 @@ task {{ class_prefix }}transfer_seq::write_pio_stream_under_cs(
         input {{ class_prefix }}transfer_req rq,
         input {{ class_prefix }}configuration cfg,
         input {{ class_prefix }}register_access register_access,
-        input bit [31:0] dr0_items[$],
+        input bit [31:0] dr_items[$],
         output bit cs_started,
         output bit ok);
     bit [31:0] prefill_items[$];
@@ -562,19 +385,19 @@ task {{ class_prefix }}transfer_seq::write_pio_stream_under_cs(
     if (p_sequencer.settings == null)
         `uvm_fatal("DW_SPI", "transfer: settings is null")
 
-    if (dr0_items.size() == 0) begin
+    if (dr_items.size() == 0) begin
         `uvm_info("DW_SPI_XFER", "PIO stream is empty; no CS transaction is started", UVM_HIGH)
         return;
     end
 
-    prefill_count = dr0_items.size();
+    prefill_count = dr_items.size();
     if (prefill_count > p_sequencer.settings.fifo_depth_bytes)
         prefill_count = p_sequencer.settings.fifo_depth_bytes;
-    foreach (dr0_items[i]) begin
+    foreach (dr_items[i]) begin
         if (i < prefill_count)
-            prefill_items.push_back(dr0_items[i]);
+            prefill_items.push_back(dr_items[i]);
         else
-            remaining_items.push_back(dr0_items[i]);
+            remaining_items.push_back(dr_items[i]);
     end
     `uvm_info("DW_SPI_XFER", $sformatf(
         "PIO CS-continuous stream: prefill_before_cs=%0d remaining_under_cs=%0d fifo_depth_bytes=%0d txftlr=%0d",
@@ -582,7 +405,7 @@ task {{ class_prefix }}transfer_seq::write_pio_stream_under_cs(
         remaining_items.size(),
         p_sequencer.settings.fifo_depth_bytes,
         cfg.txftlr), UVM_HIGH)
-    register_access.write_items_to_dr0(
+    register_access.write_items_to_dr(
         prefill_items, "pio_prefill_before_cs", ok);
     if (!ok)
         return;
@@ -593,7 +416,7 @@ task {{ class_prefix }}transfer_seq::write_pio_stream_under_cs(
             "PIO path: feeding remaining DR0 items while CS is active: items=%0d wait_condition=SR.TFNF txftlr=%0d",
             remaining_items.size(),
             cfg.txftlr), UVM_HIGH)
-        register_access.write_items_to_dr0(
+        register_access.write_items_to_dr(
             remaining_items, "pio_remaining_under_cs", ok);
     end
 endtask
@@ -642,7 +465,7 @@ task {{ class_prefix }}transfer_seq::prefill_external_dma_read_control(
         control_items.size(),
         required_items,
         cfg.txftlr), UVM_HIGH)
-    register_access.write_items_to_dr0(
+    register_access.write_items_to_dr(
         control_items, "external_dma_read_control_prefill_before_cs", ok);
     if (!ok)
         `uvm_error("DW_SPI_DMA", $sformatf(
@@ -723,14 +546,14 @@ endtask
 function void {{ class_prefix }}transfer_seq::build_tx_items(
         input {{ class_prefix }}transfer_req rq,
         input bit include_payload,
-        output bit [31:0] dr0_items[$]);
+        output bit [31:0] dr_items[$]);
     protocol_e protocol;
     frame_mode_e frame_mode;
     byte unsigned gp_data[];
     bit [63:0] address;
     int dummy_bytes;
 
-    dr0_items.delete();
+    dr_items.delete();
     if (rq == null)
         `uvm_fatal("DW_SPI", "transfer: req is null")
     if (rq.payload == null)
@@ -743,13 +566,13 @@ function void {{ class_prefix }}transfer_seq::build_tx_items(
         address = rq.payload.get_address();
         if (frame_mode == ENHANCED) begin
             if (rq.inst_bytes != 0)
-                dr0_items.push_back({24'h0, rq.opcode});
+                dr_items.push_back({24'h0, rq.opcode});
             if (rq.addr_bytes != 0) begin
                 case (rq.addr_bytes)
-                    1: dr0_items.push_back({24'h0, address[7:0]});
-                    2: dr0_items.push_back({16'h0, address[15:0]});
-                    3: dr0_items.push_back({8'h0, address[23:0]});
-                    4: dr0_items.push_back(address[31:0]);
+                    1: dr_items.push_back({24'h0, address[7:0]});
+                    2: dr_items.push_back({16'h0, address[15:0]});
+                    3: dr_items.push_back({8'h0, address[23:0]});
+                    4: dr_items.push_back(address[31:0]);
                     default: `uvm_fatal("DW_SPI", $sformatf(
                         "unsupported enhanced address width: addr_bytes=%0d", rq.addr_bytes))
                 endcase
@@ -757,19 +580,19 @@ function void {{ class_prefix }}transfer_seq::build_tx_items(
         end
         else begin
             if (rq.inst_bytes != 0)
-                dr0_items.push_back({24'h0, rq.opcode});
+                dr_items.push_back({24'h0, rq.opcode});
             for (int i = rq.addr_bytes; i > 0; i--)
-                dr0_items.push_back({24'h0, address[(i - 1) * 8 +: 8]});
+                dr_items.push_back({24'h0, address[(i - 1) * 8 +: 8]});
             dummy_bytes = rq.dummy_cycles <= 0 ? 0 : (rq.dummy_cycles + 7) / 8;
             for (int i = 0; i < dummy_bytes; i++)
-                dr0_items.push_back(32'h0);
+                dr_items.push_back(32'h0);
         end
     end
 
     if (include_payload) begin
         rq.payload.get_data(gp_data);
         foreach (gp_data[i])
-            dr0_items.push_back({24'h0, gp_data[i]});
+            dr_items.push_back({24'h0, gp_data[i]});
     end
 
     `uvm_info("DW_SPI_XFER", $sformatf(
@@ -784,7 +607,7 @@ function void {{ class_prefix }}transfer_seq::build_tx_items(
         include_payload,
         rq.payload.get_data_length(),
         protocol == FLASH_SPI ? (rq.inst_bytes != 0 ? 1 : 0) + (rq.addr_bytes != 0 ? (frame_mode == ENHANCED ? 1 : rq.addr_bytes) : 0) : 0,
-        dr0_items.size()), UVM_DEBUG)
+        dr_items.size()), UVM_DEBUG)
 endfunction
 
 {%- if internal_dma %}

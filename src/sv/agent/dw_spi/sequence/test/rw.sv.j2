@@ -6,6 +6,7 @@ class {{ class_prefix }}rw_test_seq extends {{ class_prefix }}base_seq;
         `uvm_field_int(address, UVM_ALL_ON | UVM_HEX)
         `uvm_field_queue_int(write_data, UVM_ALL_ON | UVM_HEX)
         `uvm_field_object(configuration, UVM_ALL_ON)
+        `uvm_field_int(check_scoreboard, UVM_ALL_ON)
         `uvm_field_int(ok, UVM_ALL_ON)
         `uvm_field_queue_int(read_data, UVM_ALL_ON | UVM_HEX)
     `uvm_object_utils_end
@@ -14,6 +15,7 @@ class {{ class_prefix }}rw_test_seq extends {{ class_prefix }}base_seq;
     rand bit [31:0] address;
     rand bit [7:0] write_data[$];
     {{ class_prefix }}transfer_configuration configuration;
+    bit check_scoreboard = 1'b1;
     bit ok;
     bit [7:0] read_data[$];
 
@@ -71,6 +73,8 @@ task {{ class_prefix }}rw_test_seq::body();
             "rw_test write phase failed: address=0x%08h bytes=%0d",
             address, write_data.size()))
     end
+    else if (check_scoreboard)
+        ok = p_sequencer.scoreboard.record_expected_write(address, write_data, "rw_expected_write");
 
     rd_seq = {{ class_prefix }}flash_read_seq::type_id::create("flash_read");
     `uvm_info("DW_SPI_TEST", "rw_test starting readback phase", UVM_LOW)
@@ -87,7 +91,7 @@ task {{ class_prefix }}rw_test_seq::body();
     else
         read_data = rd_seq.data;
 
-    if (ok) begin
+    if (ok && check_scoreboard) begin
         `uvm_info("DW_SPI_TEST", "rw_test checking readback data against scoreboard", UVM_LOW)
         ok = p_sequencer.scoreboard.check_actual_read(
             address, read_data, "rw_readback_actual", write_data.size());

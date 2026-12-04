@@ -23,7 +23,7 @@ class {{ class_prefix }}flash_read_seq extends {{ class_prefix }}base_seq;
         configuration = {{ class_prefix }}host_configuration::type_id::create("configuration");
     endfunction
 
-    // Executes one opcode-specific flash read and checks the returned data.
+    // Executes one opcode-specific flash read and returns the received bytes.
     extern virtual task body();
 endclass
 
@@ -37,6 +37,7 @@ task {{ class_prefix }}flash_read_seq::body();
     {{ class_prefix }}transfer_configuration cfg;
     int transfer_length;
 
+    data.delete();
     if (configuration == null) begin
         configuration = {{ class_prefix }}host_configuration::type_id::create("configuration");
         configuration.settings = p_sequencer.settings;
@@ -87,7 +88,6 @@ task {{ class_prefix }}flash_read_seq::body();
     op_seq.start(p_sequencer);
     op_rsp = op_seq.rsp;
     ok = op_rsp != null && op_rsp.ok;
-    data.delete();
     if (op_rsp == null)
         `uvm_error("DW_SPI_FLASH", $sformatf(
             "flash_read received no transfer response: address=0x%08h requested=%0d opcode=0x%02h",
@@ -102,16 +102,13 @@ task {{ class_prefix }}flash_read_seq::body();
     end
     if (ok && op_req.rx_skip_bytes > 0) begin
         `uvm_info("DW_SPI_FLASH", $sformatf(
-            "discarding %0d leading receive byte(s) before scoreboard comparison",
+            "discarding %0d leading receive byte(s)",
             op_req.rx_skip_bytes), UVM_HIGH)
         repeat (op_req.rx_skip_bytes)
             void'(data.pop_front());
     end
-    if (ok) begin
-        `uvm_info("DW_SPI_FLASH", "checking flash read actual data against scoreboard", UVM_HIGH)
-        ok = p_sequencer.scoreboard.check_actual_read(
-            address, data, "flash_read_actual", length);
-    end
+    if (ok && data.size() != length)
+        ok = 1'b0;
     if (!ok)
         `uvm_error("DW_SPI_FLASH", $sformatf(
             "flash_read failed: address=0x%08h requested=%0d received=%0d opcode=0x%02h",

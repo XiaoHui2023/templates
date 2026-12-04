@@ -21,11 +21,11 @@ class {{ class_prefix }}transfer_req extends {{ class_prefix }}base_item;
         `uvm_field_int(spi_mode, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(data_frame_bits, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(cs_id, UVM_ALL_ON | UVM_DEC)
+        `uvm_field_int(dr_index, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(inst_bytes, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(addr_bytes, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(dummy_cycles, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(rx_skip_bytes, UVM_ALL_ON | UVM_DEC)
-        `uvm_field_int(records_memory_write, UVM_ALL_ON)
 {%- if internal_dma or external_dma %}
         `uvm_field_int(use_dma, UVM_ALL_ON)
 {%- endif %}
@@ -54,11 +54,11 @@ class {{ class_prefix }}transfer_req extends {{ class_prefix }}base_item;
     rand int spi_mode;
     rand int data_frame_bits;
     rand int cs_id;
+    int dr_index = 0;
     rand int inst_bytes;
     rand int addr_bytes;
     rand int dummy_cycles;
     rand int rx_skip_bytes;
-    rand bit records_memory_write;
 {%- if internal_dma or external_dma %}
     rand bit use_dma;
 {%- endif %}
@@ -126,7 +126,6 @@ class {{ class_prefix }}transfer_req extends {{ class_prefix }}base_item;
         speed_multiplier inside {1{% if max_speed_multiplier >= 2 %}, 2{% endif %}{% if max_speed_multiplier >= 4 %}, 4{% endif %}};
         soft instruction_lanes == 1;
         soft address_lanes == 1;
-        soft records_memory_write == 1'b0;
         if (speed_multiplier == 1) {
             frame_mode == STANDARD;
             instruction_lanes == 1;
