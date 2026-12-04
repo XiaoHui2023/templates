@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import packet with context -%}
+{{ packet("device_init_rsp", ["uvm_status_e status"], "Creates the result for device init.") -}}

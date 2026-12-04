@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import packet with context -%}
+{{ packet("wait_device_events_rsp", ["uvm_status_e status", "logic [31:0] irq_status"], "Creates the result for the device interrupt wait.") -}}

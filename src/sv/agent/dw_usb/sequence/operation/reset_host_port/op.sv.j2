@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import operation with context -%}
+{{ operation("reset_host_port", "req.phy_clock_hz,rsp.status", "Powers and resets the host port and sets its frame interval.") -}}

@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import operation with context -%}
+{{ operation("acknowledge", "req.global_irq_mask,req.otg_irq_mask,req.port_change_mask,rsp.status", "Acknowledges the selected controller events.") -}}

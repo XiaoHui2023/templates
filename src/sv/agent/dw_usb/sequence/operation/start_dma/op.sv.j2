@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import operation with context -%}
+{{ operation("start_dma", "req.transfer,rsp.status", "Arms one buffer DMA transfer.") -}}

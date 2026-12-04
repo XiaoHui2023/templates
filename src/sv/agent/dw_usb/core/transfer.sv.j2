@@ -1,0 +1,234 @@
+function bit {{ class_prefix }}controller::valid_mps(t::speed_e speed, t::transfer_type_e ep_type, int unsigned max_packet);
+    if (max_packet == 0)
+        return 0;
+    case (ep_type)
+        t::CONTROL: return speed == t::HIGH_SPEED ? max_packet == 64 :
+            (speed == t::LOW_SPEED ? max_packet == 8 : ep0_encoding(max_packet) >= 0);
+        t::BULK: return speed == t::HIGH_SPEED ? max_packet == 512 :
+            (speed == t::FULL_SPEED && ep0_encoding(max_packet) >= 0);
+        default: return 0;
+    endcase
+endfunction
+
+task {{ class_prefix }}controller::start_dma(input t::dma_transfer_t req, output uvm_status_e status);
+    t::speed_e speed;
+    word_t link_status, current_ctl, intr_status, size_value, ctl_value, fifo_size;
+    word_t w1c_mask, errors, success_bits, terminal_bits, configured_fields;
+    int unsigned ctl_offset, intr_offset, size_offset, dma_offset, ep_base, ep_num;
+    int unsigned byte_count, packet_count, mps, size_limit, packet_limit;
+    bit host_mode, is_setup, setup_on_out;
+    write_t writes[$];
+
+    check_role(role, status);
+    if (status != UVM_IS_OK)
+        return;
+    status = UVM_NOT_OK;
+    if (pending || req.length_bytes > r::TSIZ_XFERSIZE_MAX || req.dma_bus_addr[1:0] != 0)
+        return;
+    if (!(req.pid inside {t::DATA0, t::DATA1, t::SETUP}))
+        return;
+    is_setup = req.pid == t::SETUP;
+    if ((req.endpoint == 0 && req.transfer_type != t::CONTROL)
+        || (is_setup && (req.direction == t::IN || req.endpoint != 0 || req.length_bytes != 8)))
+        return;
+    host_mode = role == t::HOST;
+    ep_num = int'(req.endpoint);
+    byte_count = req.length_bytes;
+    mps = int'(req.max_packet_bytes);
+    setup_on_out = !host_mode && req.direction == t::OUT && req.endpoint == 0;
+    size_limit = r::TSIZ_XFERSIZE_MAX;
+    packet_limit = r::TSIZ_PKTCNT_MAX;
+
+    if (host_mode) begin
+        if (req.channel > hw2[17:14] || req.tx_fifo != 0)
+            return;
+        bus.read32(r::HPRT, link_status, status);
+        if (status != UVM_IS_OK)
+            return;
+        status = UVM_NOT_OK;
+        if ((link_status & (r::HPRT_CONN_STS | r::HPRT_ENA | r::HPRT_RST)) !== (r::HPRT_CONN_STS | r::HPRT_ENA))
+            return;
+        case (link_status[18:17])
+            0: speed = t::HIGH_SPEED;
+            1: speed = t::FULL_SPEED;
+            2: speed = t::LOW_SPEED;
+            default: return;
+        endcase
+        ctl_offset = r::slot(r::HCCHAR0, int'(req.channel));
+        size_offset = r::slot(r::HCTSIZ0, int'(req.channel));
+        dma_offset = r::slot(r::HCDMA0, int'(req.channel));
+        intr_offset = r::slot(r::HCINT0, int'(req.channel));
+        w1c_mask = r::HCINT_W1C;
+        errors = r::HCINT_ERRORS | r::HCINT_AHBERR;
+        success_bits = r::HCINT_XFERCOMPL;
+        terminal_bits = r::HCINT_CHHLTD;
+        ctl_value = r::HCCHAR_CHENA | (word_t'(req.device_addr) << r::HCCHAR_DEVADDR_SHIFT)
+            | (32'd1 << r::HCCHAR_MULTICNT_SHIFT)
+            | (word_t'(req.transfer_type) << r::HCCHAR_EPTYPE_SHIFT)
+            | (word_t'(req.endpoint) << r::HCCHAR_EPNUM_SHIFT) | word_t'(mps);
+        if (req.direction == t::IN)
+            ctl_value |= r::HCCHAR_EPDIR;
+        if (speed == t::LOW_SPEED)
+            ctl_value |= r::HCCHAR_LSPDDEV;
+        writes.push_back('{r::slot(r::HCSPLT0, int'(req.channel)), 0});
+        writes.push_back('{r::slot(r::HCINTMSK0, int'(req.channel)), success_bits | terminal_bits | errors});
+    end else begin
+        if (req.endpoint > hw2[13:10]
+            || (req.direction == t::OUT && req.tx_fifo != 0)
+            || (req.direction == t::IN && req.endpoint == 0 && req.tx_fifo != 0)
+            || (req.direction == t::IN && req.endpoint != 0 && (req.tx_fifo == 0 || int'(req.tx_fifo) > tx_fifo_count)))
+            return;
+        case ((hw1 >> (2 * ep_num)) & 3)
+            0: ;
+            1: if (req.direction == t::OUT) return;
+            2: if (req.direction == t::IN) return;
+            default: return;
+        endcase
+        bus.read32(r::DSTS, link_status, status);
+        if (status != UVM_IS_OK)
+            return;
+        status = UVM_NOT_OK;
+        case (link_status[2:1])
+            0: speed = t::HIGH_SPEED;
+            1, 3: speed = t::FULL_SPEED;
+            2: speed = t::LOW_SPEED;
+            default: return;
+        endcase
+        ep_base = req.direction == t::IN ? 0 : r::OUT_EP_OFFSET;
+        ctl_offset = r::slot(r::DIEPCTL0 + ep_base, ep_num);
+        size_offset = r::slot(r::DIEPTSIZ0 + ep_base, ep_num);
+        dma_offset = r::slot(r::DIEPDMA0 + ep_base, ep_num);
+        intr_offset = r::slot(r::DIEPINT0 + ep_base, ep_num);
+        errors = r::DEPINT_AHBERR | r::DEPINT_EPDISBLD | (req.direction == t::IN ? r::DEPINT_TIMEOUT : 0);
+        w1c_mask = req.direction == t::IN ? r::DIEP_EVENTS : (r::DOEP_EVENTS & ~r::DEPINT_SETUP);
+        if (setup_on_out)
+            w1c_mask |= r::DEPINT_SETUP | r::DEPINT_SETUP_RCVD;
+        success_bits = is_setup ? r::DEPINT_SETUP : r::DEPINT_XFERCOMPL;
+        terminal_bits = success_bits | errors | (setup_on_out && !is_setup ? r::DEPINT_SETUP : 0);
+        ctl_value = r::DEPCTL_EPENA | r::DEPCTL_CNAK | r::DEPCTL_USBACTEP;
+        if (req.endpoint == 0) begin
+            size_limit = r::EP0_XFERSIZE_MAX;
+            packet_limit = req.direction == t::IN ? 3 : 1;
+            ctl_value |= word_t'(ep0_encoding(mps));
+        end else begin
+            ctl_value |= (word_t'(req.transfer_type) << r::DEPCTL_EPTYPE_SHIFT)
+                | (word_t'(req.tx_fifo) << r::DEPCTL_TXFNUM_SHIFT) | word_t'(mps);
+        end
+        if (req.direction == t::IN) begin
+            bus.read32((req.tx_fifo == 0 ? r::GNPTXFSIZ : r::DPTXFSIZ1 + 4 * (int'(req.tx_fifo) - 1)),
+                fifo_size, status);
+            if (status != UVM_IS_OK)
+                return;
+            status = UVM_NOT_OK;
+            if ($isunknown(fifo_size[31:16]) || (int'(fifo_size[31:16]) * 4 < mps))
+                return;
+        end
+    end
+    if (!valid_mps(speed, req.transfer_type, mps))
+        return;
+    packet_count = byte_count == 0 ? 1 : (byte_count + mps - 1) / mps;
+    if (host_mode && req.direction == t::IN && byte_count != 0)
+        byte_count = packet_count * mps;
+    if (!host_mode && req.direction == t::OUT)
+        byte_count = is_setup ? 24 : packet_count * mps;
+    if (packet_count > packet_limit || packet_count > max_packet_count
+        || byte_count > size_limit || byte_count > max_transfer_size || byte_count > req.capacity_bytes
+        || (64'(req.dma_bus_addr) + 64'(byte_count)) > 64'h1_0000_0000)
+        return;
+    size_value = (word_t'(packet_count) << r::TSIZ_PKTCNT_SHIFT) | word_t'(byte_count);
+    if (host_mode)
+        size_value |= word_t'(req.pid) << r::TSIZ_PID_SHIFT;
+    else if (is_setup)
+        size_value |= 32'd3 << r::TSIZ_PID_SHIFT;
+    else if (req.direction == t::IN && req.endpoint != 0)
+        size_value |= 32'd1 << r::TSIZ_PID_SHIFT;
+
+    bus.read32(ctl_offset, current_ctl, status);
+    if (status != UVM_IS_OK)
+        return;
+    if (current_ctl[31] !== 1'b0) begin
+        status = UVM_NOT_OK;
+        return;
+    end
+    if (!host_mode && req.endpoint != 0) begin
+        configured_fields = r::DEPCTL_EPTYPE_MASK | r::DEPCTL_TXFNUM_MASK | r::DEPCTL_MPS_MASK;
+        if ((current_ctl & r::DEPCTL_USBACTEP) == 0)
+            ctl_value |= r::DEPCTL_SETD0PID;
+        else if ((current_ctl & configured_fields) !== (ctl_value & configured_fields)) begin
+            status = UVM_NOT_OK;
+            return;
+        end
+    end
+    bus.read32(intr_offset, intr_status, status);
+    if (status != UVM_IS_OK)
+        return;
+    writes.push_back('{intr_offset, intr_status & w1c_mask});
+    writes.push_back('{size_offset, size_value});
+    writes.push_back('{dma_offset, word_t'(req.dma_bus_addr)});
+    write_all(writes, status);
+    if (status != UVM_IS_OK)
+        return;
+    if (host_mode) begin
+        update_rw(r::HAINTMSK, 32'd1 << req.channel, '1, status);
+    end else begin
+        ep_num += req.direction == t::IN ? 0 : 16;
+        update_rw(r::DAINTMSK, 32'd1 << ep_num, '1, status);
+    end
+    if (status != UVM_IS_OK)
+        return;
+
+    // Keep ownership even when the bus cannot confirm the launch write.
+    pending = 1;
+    active_intr = intr_offset;
+    active_ack = w1c_mask;
+    active_success = success_bits;
+    active_terminal = terminal_bits;
+    active_errors = errors | (setup_on_out && !is_setup ? r::DEPINT_SETUP : 0);
+    active_size = size_offset;
+    active_size_mask = word_t'(size_limit);
+    active_programmed = byte_count;
+    active_requested = setup_on_out && is_setup ? byte_count : req.length_bytes;
+    bus.write32(ctl_offset, ctl_value, status);
+endtask
+
+task {{ class_prefix }}controller::finish_dma(output word_t dma_irq_status, output int unsigned transferred_bytes,
+    output uvm_status_e status);
+    word_t residual;
+    bit success;
+
+    dma_irq_status = '0;
+    transferred_bytes = 0;
+    check_role(role, status);
+    if (status != UVM_IS_OK)
+        return;
+    status = UVM_NOT_OK;
+    if (!pending)
+        return;
+    for (int i = 0; i < POLL_LIMIT; i++) begin
+        bus.read32(active_intr, dma_irq_status, status);
+        if (status != UVM_IS_OK)
+            return;
+        if ((dma_irq_status & active_terminal) != 0) begin
+            success = (dma_irq_status & active_success) != 0 && (dma_irq_status & active_errors) == 0;
+            if (success) begin
+                bus.read32(active_size, residual, status);
+                if (status != UVM_IS_OK)
+                    return;
+                residual &= active_size_mask;
+                if ($isunknown(residual) || residual > active_programmed)
+                    success = 0;
+                else
+                    transferred_bytes = active_programmed - int'(residual);
+            end
+            bus.write32(active_intr, dma_irq_status & active_ack, status);
+            if (status == UVM_IS_OK) begin
+                pending = 0;
+                if (!success || transferred_bytes > active_requested)
+                    status = UVM_NOT_OK;
+            end
+            return;
+        end
+        #1us;
+    end
+    status = UVM_NOT_OK;
+endtask

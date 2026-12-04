@@ -1,0 +1,26 @@
+`ifndef {{ (class_prefix ~ "agent") | upper }}
+`define {{ (class_prefix ~ "agent") | upper }}
+
+class {{ class_prefix }}agent extends uvm_agent;
+    `uvm_component_utils({{ class_prefix }}agent)
+
+    {{ class_prefix }}settings settings;
+    {{ class_prefix }}kit_sequencer sqr;
+
+    // Creates the agent settings and operation sequencer.
+    function new(string name = "{{ class_prefix }}agent", uvm_component parent = null);
+        super.new(name, parent);
+        settings = {{ class_prefix }}settings::type_id::create("settings");
+        sqr = {{ class_prefix }}kit_sequencer::type_id::create("sqr", this);
+    endfunction
+
+    // Passes the configured settings to the sequencer before its build phase.
+    extern function void build_phase(uvm_phase phase);
+endclass
+
+function void {{ class_prefix }}agent::build_phase(uvm_phase phase);
+    super.build_phase(phase);
+    uvm_config_db #({{ class_prefix }}settings)::set(this, "sqr", "settings", settings);
+endfunction
+
+`endif

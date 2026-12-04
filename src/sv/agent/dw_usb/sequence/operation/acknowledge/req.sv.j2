@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import packet with context -%}
+{{ packet("acknowledge_req", ["logic [31:0] global_irq_mask", "logic [31:0] otg_irq_mask", "logic [31:0] port_change_mask"], "Creates the request for acknowledge.") -}}

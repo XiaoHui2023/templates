@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import packet with context -%}
+{{ packet("acknowledge_rsp", ["uvm_status_e status"], "Creates the result for acknowledge.") -}}

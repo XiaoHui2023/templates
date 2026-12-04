@@ -1,0 +1,16 @@
+`ifndef {{ (class_prefix ~ "settings") | upper }}
+`define {{ (class_prefix ~ "settings") | upper }}
+
+class {{ class_prefix }}settings extends uvm_object;
+    `uvm_object_utils({{ class_prefix }}settings)
+
+    virtual {{ class_prefix }}interface vif;
+    {{ class_prefix }}reg_bus reg_bus;
+
+    // Creates the settings object for one controller instance.
+    function new(string name = "{{ class_prefix }}settings");
+        super.new(name);
+    endfunction
+endclass
+
+`endif

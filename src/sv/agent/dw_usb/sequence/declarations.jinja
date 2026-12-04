@@ -1,0 +1,55 @@
+{% macro packet(name, fields, summary) -%}
+`ifndef {{ (class_prefix ~ name) | upper }}
+`define {{ (class_prefix ~ name) | upper }}
+
+class {{ class_prefix }}{{ name }} extends uvm_sequence_item;
+    `uvm_object_utils({{ class_prefix }}{{ name }})
+{%- if fields %}
+{%- for field in fields %}
+    {{ field }};
+{%- endfor %}
+{%- endif %}
+
+    // {{ summary }}
+    function new(string name = "{{ class_prefix }}{{ name }}");
+        super.new(name);
+    endfunction
+endclass
+
+`endif
+{% endmacro -%}
+
+{% macro operation(name, arguments, summary, reset_notification=false) -%}
+`ifndef {{ (class_prefix ~ name ~ "_seq") | upper }}
+`define {{ (class_prefix ~ name ~ "_seq") | upper }}
+
+class {{ class_prefix }}{{ name }}_seq extends {{ class_prefix }}operation_base_seq #(
+    {{ class_prefix }}{{ name }}_req,
+    {{ class_prefix }}{{ name }}_rsp
+);
+    `uvm_object_utils({{ class_prefix }}{{ name }}_seq)
+
+    // Creates the operation sequence.
+    function new(string name = "{{ class_prefix }}{{ name }}_seq");
+        super.new(name);
+    endfunction
+
+    // {{ summary }}
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}{{ name }}_seq::body();
+    rsp = {{ class_prefix }}{{ name }}_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (req == null || controller == null)
+        return;
+{%- if reset_notification %}
+    controller.after_reset();
+    rsp.status = UVM_IS_OK;
+{%- else %}
+    controller.{{ name }}({{ arguments }});
+{%- endif %}
+endtask
+
+`endif
+{% endmacro -%}

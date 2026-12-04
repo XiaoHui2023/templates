@@ -1,0 +1,24 @@
+`ifndef {{ (class_prefix ~ "operation_base_seq") | upper }}
+`define {{ (class_prefix ~ "operation_base_seq") | upper }}
+
+class {{ class_prefix }}operation_base_seq #(
+    type REQ = uvm_sequence_item,
+    type RSP = REQ
+) extends {{ class_prefix }}base_seq #(REQ, RSP);
+    protected {{ class_prefix }}controller controller;
+
+    // Creates an operation sequence with controller access.
+    function new(string name = "{{ class_prefix }}operation_base_seq");
+        super.new(name);
+    endfunction
+
+    // Resolves the controller on the sequencer hosting this operation.
+    virtual task pre_start();
+        super.pre_start();
+        controller = null;
+        if (p_sequencer != null)
+            void'(uvm_config_db #({{ class_prefix }}controller)::get(p_sequencer, "", "controller", controller));
+    endtask
+endclass
+
+`endif

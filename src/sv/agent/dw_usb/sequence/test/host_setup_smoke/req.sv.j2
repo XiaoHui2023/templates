@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import packet with context -%}
+{{ packet("host_setup_smoke_req", [class_prefix ~ "controller_types::config_t cfg", "int unsigned phy_clock_hz", class_prefix ~ "controller_types::dma_transfer_t setup_transfer"], "Creates the request for host setup smoke.") -}}

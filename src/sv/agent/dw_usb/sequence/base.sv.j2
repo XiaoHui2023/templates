@@ -1,0 +1,16 @@
+`ifndef {{ (class_prefix ~ "base_seq") | upper }}
+`define {{ (class_prefix ~ "base_seq") | upper }}
+
+class {{ class_prefix }}base_seq #(
+    type REQ = uvm_sequence_item,
+    type RSP = REQ
+) extends uvm_sequence #(REQ, RSP);
+    `uvm_declare_p_sequencer({{ class_prefix }}sequencer)
+
+    // Creates a typed controller sequence.
+    function new(string name = "{{ class_prefix }}base_seq");
+        super.new(name);
+    endfunction
+endclass
+
+`endif

@@ -1,0 +1,31 @@
+`ifndef {{ (class_prefix ~ "sequencer") | upper }}
+`define {{ (class_prefix ~ "sequencer") | upper }}
+
+class {{ class_prefix }}sequencer extends uvm_sequencer;
+    `uvm_component_utils({{ class_prefix }}sequencer)
+
+    {{ class_prefix }}settings settings;
+
+    // Creates the base sequencer.
+    function new(string name = "{{ class_prefix }}sequencer", uvm_component parent = null);
+        super.new(name, parent);
+    endfunction
+
+    // Resolves the settings and requires a bound controller interface.
+    extern function void build_phase(uvm_phase phase);
+endclass
+
+function void {{ class_prefix }}sequencer::build_phase(uvm_phase phase);
+    {{ class_prefix }}controller controller;
+
+    super.build_phase(phase);
+    if (!uvm_config_db #({{ class_prefix }}settings)::get(this, "", "settings", settings)
+            || settings == null || settings.vif == null) begin
+        `uvm_fatal("DW_USB_SETTINGS", "Bind the controller interface to agent.settings.vif before build")
+        return;
+    end
+    controller = new(settings.reg_bus);
+    uvm_config_db #({{ class_prefix }}controller)::set(this, "", "controller", controller);
+endfunction
+
+`endif

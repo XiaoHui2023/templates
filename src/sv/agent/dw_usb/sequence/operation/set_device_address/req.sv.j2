@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import packet with context -%}
+{{ packet("set_device_address_req", ["bit [6:0] device_addr"], "Creates the request for set device address.") -}}

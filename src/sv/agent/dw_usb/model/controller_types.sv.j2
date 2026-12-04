@@ -1,0 +1,47 @@
+`ifndef {{ (class_prefix ~ "controller_types") | upper }}
+`define {{ (class_prefix ~ "controller_types") | upper }}
+
+class {{ class_prefix }}controller_types;
+    typedef enum bit {DEVICE, HOST} role_e;
+    typedef enum bit [1:0] {HIGH_SPEED, FULL_SPEED, LOW_SPEED} speed_e;
+    typedef enum bit [1:0] {CONTROL, ISOCHRONOUS, BULK, INTERRUPT} transfer_type_e;
+    typedef enum bit [1:0] {DATA0 = 0, DATA1 = 2, SETUP = 3} pid_e;
+    typedef enum bit {OUT = 0, IN = 1} direction_e;
+    typedef enum bit {HALF_EMPTY = 0, EMPTY = 1} tx_empty_level_e;
+
+    typedef struct packed {
+        role_e role;
+        speed_e device_speed;
+        bit enable_hnp;
+        bit enable_srp;
+        bit sof_irq;
+        bit set_tx_levels;
+        tx_empty_level_e periodic_tx_level;
+        tx_empty_level_e nonperiodic_tx_level;
+        bit set_turnaround;
+        bit [3:0] turnaround_code;
+        bit [1:0] frame_interval_code;
+        bit host_fs_ls_only;
+        bit [1:0] fs_ls_clock_code;
+        bit [15:0] rx_fifo_words;
+        bit [15:0] nonperiodic_tx_words;
+        bit [15:0] host_periodic_tx_words;
+        bit [15:0][15:0] device_in_fifo_words;
+    } config_t;
+
+    typedef struct packed {
+        bit [3:0] channel;
+        bit [3:0] endpoint;
+        bit [6:0] device_addr;
+        direction_e direction;
+        transfer_type_e transfer_type;
+        pid_e pid;
+        bit [10:0] max_packet_bytes;
+        bit [3:0] tx_fifo;
+        int unsigned length_bytes;
+        bit [31:0] dma_bus_addr;
+        int unsigned capacity_bytes;
+    } dma_transfer_t;
+endclass
+
+`endif

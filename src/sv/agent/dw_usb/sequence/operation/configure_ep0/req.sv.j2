@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import packet with context -%}
+{{ packet("configure_ep0_req", ["int unsigned fs_max_packet_bytes"], "Creates the request for configure ep0.") -}}

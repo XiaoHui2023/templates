@@ -1,0 +1,16 @@
+`ifndef {{ (class_prefix ~ "check_status_req") | upper }}
+`define {{ (class_prefix ~ "check_status_req") | upper }}
+
+class {{ class_prefix }}check_status_req extends uvm_sequence_item;
+    `uvm_object_utils({{ class_prefix }}check_status_req)
+
+    bit expected_reset_n;
+    bit expected_intr;
+
+    // Creates the expected signal levels.
+    function new(string name = "{{ class_prefix }}check_status_req");
+        super.new(name);
+    endfunction
+endclass
+
+`endif

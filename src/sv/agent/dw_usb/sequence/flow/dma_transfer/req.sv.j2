@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import packet with context -%}
+{{ packet("dma_transfer_req", [class_prefix ~ "controller_types::dma_transfer_t transfer"], "Creates the request for dma transfer.") -}}

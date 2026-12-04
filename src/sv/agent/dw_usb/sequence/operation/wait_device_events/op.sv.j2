@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import operation with context -%}
+{{ operation("wait_device_events", "req.irq_mask,req.poll_limit,rsp.irq_status,rsp.status", "Waits for the requested device event bits.") -}}

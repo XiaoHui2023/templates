@@ -1,0 +1,291 @@
+`ifndef {{ (class_prefix ~ "kit_sequencer") | upper }}
+`define {{ (class_prefix ~ "kit_sequencer") | upper }}
+
+class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
+    `uvm_component_utils({{ class_prefix }}kit_sequencer)
+
+    // Creates the sequencer with controller operations.
+    function new(string name = "{{ class_prefix }}kit_sequencer", uvm_component parent = null);
+        super.new(name, parent);
+    endfunction
+
+    // Returns the current reset and interrupt levels and their match status.
+    extern task check_status(
+        output {{ class_prefix }}check_status_rsp status,
+        input bit expected_reset_n,
+        input bit expected_intr
+    );
+
+    // Configures the idle controller for the active role.
+    extern task configure(input {{ class_prefix }}controller_types::config_t cfg, output uvm_status_e status);
+
+    // Powers and resets the host port and sets its frame interval.
+    extern task reset_host_port(input int unsigned phy_clock_hz, output uvm_status_e status);
+
+    // Sets the device soft-disconnect state.
+    extern task set_device_connected(input bit connected, output uvm_status_e status);
+
+    // Configures both directions of endpoint zero.
+    extern task configure_ep0(input int unsigned fs_max_packet_bytes, output uvm_status_e status);
+
+    // Sets the device address after the control exchange.
+    extern task set_device_address(input bit [6:0] device_addr, output uvm_status_e status);
+
+    // Arms one buffer DMA transfer.
+    extern task start_dma(input {{ class_prefix }}controller_types::dma_transfer_t transfer, output uvm_status_e status);
+
+    // Collects the active transfer result.
+    extern task finish_dma(
+        output logic [31:0] dma_irq_status,
+        output int unsigned transferred_bytes,
+        output uvm_status_e status
+    );
+
+    // Waits for the requested device event bits.
+    extern task wait_device_events(
+        input logic [31:0] irq_mask,
+        input int unsigned poll_limit,
+        output logic [31:0] irq_status,
+        output uvm_status_e status
+    );
+
+    // Acknowledges the selected controller events.
+    extern task acknowledge(
+        input logic [31:0] global_irq_mask,
+        input logic [31:0] otg_irq_mask,
+        input logic [31:0] port_change_mask,
+        output uvm_status_e status
+    );
+
+    // Invalidates the software state after the hardware reset.
+    extern task after_reset(output uvm_status_e status);
+
+    // Configures a host and resets its connected root port.
+    extern task host_init(
+        input {{ class_prefix }}controller_types::config_t cfg,
+        input int unsigned phy_clock_hz,
+        output uvm_status_e status
+    );
+
+    // Configures a device and enables its connection.
+    extern task device_init(input {{ class_prefix }}controller_types::config_t cfg, output uvm_status_e status);
+
+    // Arms a transfer and waits for its completion.
+    extern task dma_transfer(
+        input {{ class_prefix }}controller_types::dma_transfer_t transfer,
+        output logic [31:0] dma_irq_status,
+        output int unsigned transferred_bytes,
+        output uvm_status_e status
+    );
+
+    // Runs host initialization and checks one eight-byte SETUP transfer.
+    extern task host_setup_smoke(
+        input {{ class_prefix }}controller_types::config_t cfg,
+        input int unsigned phy_clock_hz,
+        input {{ class_prefix }}controller_types::dma_transfer_t setup_transfer,
+        output logic [31:0] dma_irq_status,
+        output int unsigned transferred_bytes,
+        output bit passed,
+        output uvm_status_e status
+    );
+endclass
+
+task {{ class_prefix }}kit_sequencer::check_status(
+    output {{ class_prefix }}check_status_rsp status,
+    input bit expected_reset_n,
+    input bit expected_intr
+);
+    {{ class_prefix }}check_status_seq seq;
+
+    seq = {{ class_prefix }}check_status_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}check_status_req::type_id::create("req");
+    seq.req.expected_reset_n = expected_reset_n;
+    seq.req.expected_intr = expected_intr;
+    seq.start(this);
+    status = seq.rsp;
+endtask
+
+task {{ class_prefix }}kit_sequencer::configure(input {{ class_prefix }}controller_types::config_t cfg, output uvm_status_e status);
+    {{ class_prefix }}configure_seq seq;
+
+    seq = {{ class_prefix }}configure_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}configure_req::type_id::create("req");
+    seq.req.cfg = cfg;
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::reset_host_port(input int unsigned phy_clock_hz, output uvm_status_e status);
+    {{ class_prefix }}reset_host_port_seq seq;
+
+    seq = {{ class_prefix }}reset_host_port_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}reset_host_port_req::type_id::create("req");
+    seq.req.phy_clock_hz = phy_clock_hz;
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::set_device_connected(input bit connected, output uvm_status_e status);
+    {{ class_prefix }}set_device_connected_seq seq;
+
+    seq = {{ class_prefix }}set_device_connected_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}set_device_connected_req::type_id::create("req");
+    seq.req.connected = connected;
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::configure_ep0(input int unsigned fs_max_packet_bytes, output uvm_status_e status);
+    {{ class_prefix }}configure_ep0_seq seq;
+
+    seq = {{ class_prefix }}configure_ep0_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}configure_ep0_req::type_id::create("req");
+    seq.req.fs_max_packet_bytes = fs_max_packet_bytes;
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::set_device_address(input bit [6:0] device_addr, output uvm_status_e status);
+    {{ class_prefix }}set_device_address_seq seq;
+
+    seq = {{ class_prefix }}set_device_address_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}set_device_address_req::type_id::create("req");
+    seq.req.device_addr = device_addr;
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::start_dma(input {{ class_prefix }}controller_types::dma_transfer_t transfer, output uvm_status_e status);
+    {{ class_prefix }}start_dma_seq seq;
+
+    seq = {{ class_prefix }}start_dma_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}start_dma_req::type_id::create("req");
+    seq.req.transfer = transfer;
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::finish_dma(
+        output logic [31:0] dma_irq_status,
+        output int unsigned transferred_bytes,
+        output uvm_status_e status
+    );
+    {{ class_prefix }}finish_dma_seq seq;
+
+    seq = {{ class_prefix }}finish_dma_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}finish_dma_req::type_id::create("req");
+    seq.start(this);
+    dma_irq_status = seq.rsp.dma_irq_status;
+    transferred_bytes = seq.rsp.transferred_bytes;
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::wait_device_events(
+        input logic [31:0] irq_mask,
+        input int unsigned poll_limit,
+        output logic [31:0] irq_status,
+        output uvm_status_e status
+    );
+    {{ class_prefix }}wait_device_events_seq seq;
+
+    seq = {{ class_prefix }}wait_device_events_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}wait_device_events_req::type_id::create("req");
+    seq.req.irq_mask = irq_mask;
+    seq.req.poll_limit = poll_limit;
+    seq.start(this);
+    irq_status = seq.rsp.irq_status;
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::acknowledge(
+        input logic [31:0] global_irq_mask,
+        input logic [31:0] otg_irq_mask,
+        input logic [31:0] port_change_mask,
+        output uvm_status_e status
+    );
+    {{ class_prefix }}acknowledge_seq seq;
+
+    seq = {{ class_prefix }}acknowledge_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}acknowledge_req::type_id::create("req");
+    seq.req.global_irq_mask = global_irq_mask;
+    seq.req.otg_irq_mask = otg_irq_mask;
+    seq.req.port_change_mask = port_change_mask;
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::after_reset(output uvm_status_e status);
+    {{ class_prefix }}after_reset_seq seq;
+
+    seq = {{ class_prefix }}after_reset_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}after_reset_req::type_id::create("req");
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::host_init(
+        input {{ class_prefix }}controller_types::config_t cfg,
+        input int unsigned phy_clock_hz,
+        output uvm_status_e status
+    );
+    {{ class_prefix }}host_init_seq seq;
+
+    seq = {{ class_prefix }}host_init_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}host_init_req::type_id::create("req");
+    seq.req.cfg = cfg;
+    seq.req.phy_clock_hz = phy_clock_hz;
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::device_init(input {{ class_prefix }}controller_types::config_t cfg, output uvm_status_e status);
+    {{ class_prefix }}device_init_seq seq;
+
+    seq = {{ class_prefix }}device_init_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}device_init_req::type_id::create("req");
+    seq.req.cfg = cfg;
+    seq.start(this);
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::dma_transfer(
+        input {{ class_prefix }}controller_types::dma_transfer_t transfer,
+        output logic [31:0] dma_irq_status,
+        output int unsigned transferred_bytes,
+        output uvm_status_e status
+    );
+    {{ class_prefix }}dma_transfer_seq seq;
+
+    seq = {{ class_prefix }}dma_transfer_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}dma_transfer_req::type_id::create("req");
+    seq.req.transfer = transfer;
+    seq.start(this);
+    dma_irq_status = seq.rsp.dma_irq_status;
+    transferred_bytes = seq.rsp.transferred_bytes;
+    status = seq.rsp.status;
+endtask
+
+task {{ class_prefix }}kit_sequencer::host_setup_smoke(
+        input {{ class_prefix }}controller_types::config_t cfg,
+        input int unsigned phy_clock_hz,
+        input {{ class_prefix }}controller_types::dma_transfer_t setup_transfer,
+        output logic [31:0] dma_irq_status,
+        output int unsigned transferred_bytes,
+        output bit passed,
+        output uvm_status_e status
+    );
+    {{ class_prefix }}host_setup_smoke_seq seq;
+
+    seq = {{ class_prefix }}host_setup_smoke_seq::type_id::create("seq");
+    seq.req = {{ class_prefix }}host_setup_smoke_req::type_id::create("req");
+    seq.req.cfg = cfg;
+    seq.req.phy_clock_hz = phy_clock_hz;
+    seq.req.setup_transfer = setup_transfer;
+    seq.start(this);
+    dma_irq_status = seq.rsp.dma_irq_status;
+    transferred_bytes = seq.rsp.transferred_bytes;
+    passed = seq.rsp.passed;
+    status = seq.rsp.status;
+endtask
+
+`endif

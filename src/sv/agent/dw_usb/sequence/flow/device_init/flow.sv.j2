@@ -1,0 +1,38 @@
+`ifndef {{ (class_prefix ~ "device_init_seq") | upper }}
+`define {{ (class_prefix ~ "device_init_seq") | upper }}
+
+class {{ class_prefix }}device_init_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}device_init_req, {{ class_prefix }}device_init_rsp);
+    `uvm_object_utils({{ class_prefix }}device_init_seq)
+
+    // Creates the sequence.
+    function new(string name = "{{ class_prefix }}device_init_seq");
+        super.new(name);
+    endfunction
+
+    // Configures a device and enables its connection.
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}device_init_seq::body();
+    {{ class_prefix }}configure_seq configure_seq;
+    {{ class_prefix }}set_device_connected_seq connect_seq;
+
+    rsp = {{ class_prefix }}device_init_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (req == null || p_sequencer == null || req.cfg.role != {{ class_prefix }}controller_types::DEVICE)
+        return;
+    configure_seq = {{ class_prefix }}configure_seq::type_id::create("configure_seq");
+    configure_seq.req = {{ class_prefix }}configure_req::type_id::create("req");
+    configure_seq.req.cfg = req.cfg;
+    configure_seq.start(p_sequencer, this);
+    rsp.status = configure_seq.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    connect_seq = {{ class_prefix }}set_device_connected_seq::type_id::create("connect_seq");
+    connect_seq.req = {{ class_prefix }}set_device_connected_req::type_id::create("req");
+    connect_seq.req.connected = 1;
+    connect_seq.start(p_sequencer, this);
+    rsp.status = connect_seq.rsp.status;
+endtask
+
+`endif

@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import packet with context -%}
+{{ packet("device_init_req", [class_prefix ~ "controller_types::config_t cfg"], "Creates the request for device init.") -}}

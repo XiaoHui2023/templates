@@ -1,0 +1,2 @@
+{% from "sequence/declarations.jinja" import operation with context -%}
+{{ operation("finish_dma", "rsp.dma_irq_status,rsp.transferred_bytes,rsp.status", "Collects the active transfer result.") -}}
