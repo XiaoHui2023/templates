@@ -152,7 +152,7 @@ class {{ class_prefix }}register_access extends {{ class_prefix }}base_object;
             end
         end
         if (data_register == null)
-            report_error("DW_SPI_REG", $sformatf("dr_index=%0d: no matching DR register in the DR0 RAL block", dr_index));
+            report_fatal("DW_SPI_REG", $sformatf("dr_index=%0d: no matching DR register in the DR0 RAL block", dr_index));
         return data_register != null;
     endfunction
 

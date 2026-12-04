@@ -85,7 +85,7 @@ bit [7:0] rx[$];
 sqr.flash_read(.address(32'h1000), .length(16), .dr_index(3), .data(rx));
 ```
 
-`dr_index=0` 使用 `DR0`。其他索引在 `DR0` 所属的 RAL block 查找同名 `DRn`，不计算总线地址；负值或找不到同 block 的寄存器会在该 PIO transaction 配置前报错。PIO 的命令、地址、补 FIFO 和读回使用同一编程选择；WREN/QE 等前置 transaction 沿用该选择。DMA 数据仍来自 DMA buffer；外部 DMA 读取前的 PIO 控制字使用所选 DR。
+`dr_index=0` 使用 `DR0`。其他索引在 `DR0` 所属的寄存器模型块查找同名 `DRn`，不计算总线地址；负值或找不到同块寄存器属于平台配置错误，在该 PIO transaction 配置前报告 `UVM_FATAL`。PIO 的命令、地址、补 FIFO 和读回使用同一选择；WREN/QE 等前置 transaction 沿用该选择。DMA 数据仍来自 DMA buffer；外部 DMA 读取前的 PIO 控制字使用所选 DR。
 
 ### `check_clocks`
 

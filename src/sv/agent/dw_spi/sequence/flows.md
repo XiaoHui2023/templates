@@ -32,7 +32,7 @@
 
 ## Primitive Transfer
 
-1. `transfer_seq` 检查 req 和 payload。需要 PIO 时，从 RAL 解析 `dr_index`；找不到目标寄存器则返回失败，不配置本次 transaction。
+1. `transfer_seq` 检查 req 和 payload。需要 PIO 时，从寄存器模型解析 `dr_index`。目标 DR 不存在时报告平台配置错误 `UVM_FATAL`，不配置本次 transaction。
 2. 生成本次寄存器 `configuration`。
 3. 内置 DMA 写 transfer 在启动控制器前通过 callback 写 AXI source payload。内置 DMA 读 transfer 不预写 AXI buffer，也不通过 PIO 写 `DR0`。
 4. 调用 `register_access.apply_configuration()`。该阶段会关闭控制器、清中断、清 `SER`、配置寄存器、重新使能控制器，但不会选中片选。
@@ -128,8 +128,8 @@ AXI burst 切分不拆分 SPI transaction。以 256 字节 payload 为例，内�
 
 ## Speed Test
 
-`speed_test` 按 Python `max_speed_multiplier` 顺序运行 `speed_1x`、`speed_2x`、`speed_4x`。每种倍速调用完整 `rw_test`，使用独立地址窗口 `base_address + mode_index * data_length`，避免重复 program 同一 NOR 地址。任一倍速失败后立即停止，不再运行后续测试。该测试固定使用 hardware CS，DMA 关闭。
+`speed_test` 按 Python `max_speed_multiplier` 顺序运行 `speed_1x`、`speed_2x`、`speed_4x`。每种倍速调用 `rw_test` 比较实际读回数据，使用独立地址窗口 `base_address + mode_index * data_length`。任一倍速失败后立即停止。DMA 关闭；启用软件片选时，只允许 1x 切换到软件片选。
 
 ## DMA Test
 
-`dma_test` 仅在 Python `internal_dma` 或 `external_dma` 开启时生成并进入 filelist。每次只按 `speed_multiplier` 运行一次完整 `rw_test`，默认使用 `max_speed_multiplier`，并强制 `use_dma=1`。DMA 只允许 2x 或 4x enhanced 传输；启用 DMA 时，`max_speed_multiplier` 至少为 2。DMA read 使用 `RX_ONLY`，因此 `transfer_req.rx_skip_bytes=0`。内部 DMA 只通过 CPU callback 写 program payload，并从 AXI destination buffer 回读实际数据；read 启动前不写 AXI buffer 或 `DR0`。外部 DMA 在控制器选择 CS 前通过 `start_external_dma(transfer_req)` 完成配置与 arm，在控制器完成后通过 `finish_external_dma(transfer_req, read_data, ok)` 等待 DMA 并返回 DUT 实际读数据。无 DMA 配置不生成该类、kit 入口或 filelist 条目。
+`dma_test` 仅在 Python `internal_dma` 或 `external_dma` 开启时生成并进入 filelist。每次只按 `speed_multiplier` 运行一次 `rw_test`，比较 DMA 实际读回数据并传递失败。默认使用 `max_speed_multiplier`，强制 `use_dma=1`。DMA 只允许 2x 或 4x enhanced 传输；启用 DMA 时，`max_speed_multiplier` 至少为 2。DMA read 使用 `RX_ONLY`，因此 `transfer_req.rx_skip_bytes=0`。内部 DMA 只通过 CPU callback 写 program payload，并从 AXI destination buffer 回读实际数据；read 启动前不写 AXI buffer 或 `DR0`。外部 DMA 在控制器选择 CS 前通过 `start_external_dma(transfer_req)` 完成配置与 arm，在控制器完成后通过 `finish_external_dma(transfer_req, read_data, ok)` 等待 DMA 并返回 DUT 实际读数据。无 DMA 配置不生成该类、kit 入口或 filelist 条目。

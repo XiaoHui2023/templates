@@ -17,6 +17,7 @@ ACCESS = "core/register_access.sv"
 ADAPTER = "sequence/flow/flash_command_adapter.sv"
 DMA_TEST = "sequence/test/dma.sv"
 RW_TEST = "sequence/test/rw.sv"
+SPEED_TEST = "sequence/test/speed.sv"
 SOFTWARE_CS = re.compile(r"\b(?:SOFTWARE_CS|software_chip_select|set_chip_select)\b")
 SELECT = "p_sequencer.set_chip_select(rq.cs_id, 1'b1);"
 RELEASE = "p_sequencer.set_chip_select(rq.cs_id, 1'b0);"
@@ -74,6 +75,19 @@ def verify_write_data_path(files: dict[str, str]) -> None:
     if not re.search(r"read_data\s*=\s*rd_seq\.data\s*;.*?"
                      r"ok\s*=\s*p_sequencer\.scoreboard\.check_actual_read\(\s*address\s*,\s*read_data\s*,", rw, re.S):
         raise ValueError("rw_test must compare data from the read sequence")
+    if "bit check_scoreboard = 1'b1;" not in files[RW_TEST]:
+        raise ValueError("rw_test must compare data by default")
+    speed = subprogram(files[SPEED_TEST], "run_mode")
+    if not re.search(r"rw_test_seq::type_id::create\(.*?rw_seq\.start\(p_sequencer\);\s*mode_ok = rw_seq\.ok;", speed, re.S):
+        raise ValueError("speed_test must propagate the shared readback result")
+    mode_body = subprogram(files[SPEED_TEST], "body")
+    runs = re.findall(r"\brun_mode\([^;]+;", mode_body)
+    if not runs or len(runs) != len(re.findall(
+        r"\brun_mode\([^;]+;\s*if \(!mode_ok\) begin\s*ok = 1'b0;[^;]+?\breturn;", mode_body, re.S,
+    )):
+        raise ValueError("speed_test must stop on a failed readback")
+    if any(re.search(r"\.check_scoreboard\s*=", files[path]) for path in (SPEED_TEST, DMA_TEST) if path in files):
+        raise ValueError("composed tests must not override shared readback comparison")
     if DMA_TEST not in files:
         return
     dma = subprogram(files[DMA_TEST], "body")
@@ -98,6 +112,8 @@ def verify_fifo_and_scoreboard_ownership(files: dict[str, str]) -> None:
     ):
         raise ValueError("FIFO access must use the selected DR handle")
     select = subprogram(access, "select_data_register", "function")
+    if not re.search(r"if \(data_register == null\)\s+report_fatal\(", select):
+        raise ValueError("missing DR register must be fatal")
     transfer = subprogram(files[OP], "body")
     if ('get_reg_by_name($sformatf("DR%0d", dr_index))' not in select
             or "data_register = rm.DR0;" not in select
@@ -163,7 +179,7 @@ def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: st
 
     if kit.count("cs_control_mode == dw_spi_base_item::SOFTWARE_CS;") != 1:
         raise ValueError("kit chip-select constraint must have one owner")
-    speed = files["sequence/test/speed.sv"]
+    speed = files[SPEED_TEST]
     if "speed_value == 1 && software_chip_select ? SOFTWARE_CS : HARDWARE_CS" not in speed:
         raise ValueError("speed test must use software CS only at 1x")
     request = files["sequence/operation/transfer/req.sv"]
@@ -235,6 +251,17 @@ def main() -> None:
                     (ACCESS, "data_register.write(", "rm.DR0.write(", "FIFO access must use the selected DR handle"),
                     (OP, "select_data_register(rq.dr_index)", "select_data_register(0)",
                      "resolve the requested DR before programming hardware"),
+                    (ACCESS, 'report_fatal("DW_SPI_REG", $sformatf("dr_index=',
+                     'report_error("DW_SPI_REG", $sformatf("dr_index=', "missing DR register must be fatal"),
+                    (RW_TEST, "bit check_scoreboard = 1'b1;", "bit check_scoreboard = 1'b0;",
+                     "rw_test must compare data by default"),
+                    (DMA_TEST, "rw_seq.start(p_sequencer);",
+                     "rw_seq.check_scoreboard = 1'b0;\n    rw_seq.start(p_sequencer);",
+                     "composed tests must not override shared readback comparison"),
+                    (SPEED_TEST, "mode_ok = rw_seq.ok;", "mode_ok = 1'b1;",
+                     "speed_test must propagate the shared readback result"),
+                    (SPEED_TEST, "if (!mode_ok) begin", "if (1'b0) begin",
+                     "speed_test must stop on a failed readback"),
                     (KIT, "data = seq.data;", "data.delete();", "flash_read must return actual data"),
                     (RW_TEST, "else if (check_scoreboard)", "else", "explicitly control mirror recording and comparison"),
                     ("sequence/flow/flash_read.sv", "data = op_rsp.read_data;",
