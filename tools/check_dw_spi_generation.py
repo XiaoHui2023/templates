@@ -16,6 +16,7 @@ OP = "sequence/operation/transfer/op.sv"
 ACCESS = "core/register_access.sv"
 ADAPTER = "sequence/flow/flash_command_adapter.sv"
 DMA_TEST = "sequence/test/dma.sv"
+RW_TEST = "sequence/test/rw.sv"
 SOFTWARE_CS = re.compile(r"\b(?:SOFTWARE_CS|software_chip_select|set_chip_select)\b")
 SELECT = "p_sequencer.set_chip_select(rq.cs_id, 1'b1);"
 RELEASE = "p_sequencer.set_chip_select(rq.cs_id, 1'b0);"
@@ -66,6 +67,24 @@ def verify_configuration_only(files: dict[str, str], dma: str) -> None:
         raise ValueError("configuration-only path must apply registers with SER clear")
 
 
+def verify_write_data_path(files: dict[str, str]) -> None:
+    rw = subprogram(files[RW_TEST], "body")
+    if len(re.findall(r"\brandomize\s*\(\s*write_data\s*\)", rw)) != 1:
+        raise ValueError("rw_test must own the empty write payload fallback")
+    if not re.search(r"read_data\s*=\s*rd_seq\.data\s*;.*?"
+                     r"ok\s*=\s*p_sequencer\.scoreboard\.check_actual_read\(\s*address\s*,\s*read_data\s*,", rw, re.S):
+        raise ValueError("rw_test must compare data from the read sequence")
+    if DMA_TEST not in files:
+        return
+    dma = subprogram(files[DMA_TEST], "body")
+    if re.search(r"\brandomize\s*\(\s*write_data\s*\)", dma):
+        raise ValueError("dma_test duplicates the rw_test write payload fallback")
+    if not re.search(r"rw_seq\.write_data\s*=\s*write_data\s*;.*?"
+                     r"rw_seq\.start\(p_sequencer\)\s*;\s*write_data\s*=\s*rw_seq\.write_data\s*;"
+                     r"\s*ok\s*=\s*rw_seq\.ok\s*;", dma, re.S):
+        raise ValueError("dma_test must forward the payload and propagate rw_test status")
+
+
 def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: str) -> None:
     """Verify coverage and feature ownership in one generated profile."""
     listed = files["all.f"].splitlines()
@@ -95,6 +114,7 @@ def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: st
         if ("bit software_chip_select = 1'b0" in signatures[0]) != (software_cs and name != "dma_test"):
             raise ValueError(f"incorrect software CS argument: {name}")
     verify_configuration_only(files, dma)
+    verify_write_data_path(files)
     if not software_cs:
         return
 
@@ -155,15 +175,28 @@ def main() -> None:
                                                          "seq.configuration = another_factory(", 1)},
                          "must use the shared host configuration factory"),
                     ))
-                for mutant, expected in controls:
-                    try:
-                        verify(mutant, software_cs, byte_reorder, dma)
-                    except ValueError as error:
-                        if expected not in str(error):
-                            raise
-                        rejected += 1
-                    else:
-                        raise ValueError(f"negative control survived: {expected}")
+            elif dma == "internal" and not software_cs and not byte_reorder:
+                controls = [
+                    (files | {DMA_TEST: files[DMA_TEST].replace("rw_seq.write_data = write_data;",
+                        "if (write_data.size() == 0) void'(randomize(write_data));\n"
+                        "    rw_seq.write_data = write_data;")}, "duplicates the rw_test write payload fallback"),
+                    (files | {DMA_TEST: files[DMA_TEST].replace("ok = rw_seq.ok;", "ok = 1'b1;")},
+                     "must forward the payload and propagate rw_test status"),
+                    (files | {RW_TEST: files[RW_TEST].replace("address, read_data, \"rw_readback_actual\"",
+                                                            "address, write_data, \"rw_readback_actual\"")},
+                     "must compare data from the read sequence"),
+                ]
+            else:
+                controls = []
+            for mutant, expected in controls:
+                try:
+                    verify(mutant, software_cs, byte_reorder, dma)
+                except ValueError as error:
+                    if expected not in str(error):
+                        raise
+                    rejected += 1
+                else:
+                    raise ValueError(f"negative control survived: {expected}")
     print(json.dumps(dict(passed=True, family=FAMILY.relative_to(ROOT).as_posix(),
                           profiles=reports, rejected_controls=rejected)))
 
