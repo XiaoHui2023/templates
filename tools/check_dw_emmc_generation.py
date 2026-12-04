@@ -60,27 +60,28 @@ def verify(files, controller, card, dma, clock):
         or kit.count(phase_route) != int(card == "emmc")):
         raise ValueError("incorrect rw_test phase switch default or route")
     phase_flow = files["sequence/test/rw.sv"]
-    phase_before_io = re.search(
-        r"if \(auto_clock_phase\)\s*apply_measured_link_phase\(\);\s*if\(wr_single\)", phase_flow)
-    if bool(phase_before_io) != (card == "emmc"):
-        raise ValueError("link measurement must run once before the existing I/O branches")
-    if phase_flow.count("cb.apply_link_phase(") != int(card == "emmc"):
-        raise ValueError("link phase must be passed through exactly one callback")
+    switch_bus = files["sequence/flow/switch_bus.sv"]
+    freq_set = files["sequence/operation/frequence_set/op.sv"]
     service_path = "top/link_clock_interface.sv"
     if (service_path in sources) != (card == "emmc"):
         raise ValueError("link clock measurement service must only exist for eMMC")
     if any("max_link_delay_ps" in files[path] for path in sources):
         raise ValueError("link phase must not require a manually configured propagation bound")
     if card == "emmc" and (
-        not re.search(r"one_way_deg = 360\.0 \* real'\(propagation_fs\) / real'\(period_fs\);\s*"
-                      r"cb\.apply_link_phase\([^;]*one_way_deg, 2\.0 \* one_way_deg, applied\);", phase_flow)
+        not re.search(r"if \(link_delay_fs >= 0\)\s*"
+                      r"apply_measured_link_phase\(freq_set_request\.frequence\);\s*"
+                      r"p_sequencer\.set_frequence\(freq_set_request\.frequence\);", freq_set)
+        or not re.search(r"one_way_deg = 360\.0 \* real'\(link_delay_fs\) \* real'\(frequency_hz\) / 1\.0e15;\s*"
+                         r"cb\.apply_link_phase\([^;]*one_way_deg, 2\.0 \* one_way_deg, applied\);", freq_set)
+        or freq_set.count("cb.apply_link_phase(") != 1
         or "measure_link_delay == local::auto_clock_phase;" not in phase_flow
-        or "measure_target_period(period_fs, problem);" not in phase_flow
-        or "link_clock_if.measure_low_speed(" not in files["sequence/flow/switch_bus.sv"]
+        or switch_bus.count("link_clock_if.measure_low_speed(") != 1
+        or not re.search(r"freq_set_seq\.link_delay_fs = link_delay_fs;\s*`uvm_rand_send\(freq_set_seq\)", switch_bus)
+        or any("measure_target_period" in files[path] for path in sources)
         or re.search(r"\bforce\b", files[service_path])
     ):
-        raise ValueError("link phase must use the measured period and only estimate the round trip")
-    if card != "emmc" and any(re.search(r"\b(?:auto_clock_phase|apply_link_phase|measure_link_delay|link_clock_if)\b",
+        raise ValueError("link phase must use the frequency request before applying that same frequency")
+    if card != "emmc" and any(re.search(r"\b(?:auto_clock_phase|apply_link_phase|measure_link_delay|link_clock_if|link_delay_fs)\b",
                                        files[path]) for path in sources):
         raise ValueError("phase code leaked outside eMMC")
 
@@ -133,12 +134,23 @@ def main():
                     controls.append(("top/monitor_interface.sv", "input wire link_card_clk;"))
                 else:
                     kit = "component/kit_sequencer.sv"
-                    rw = "sequence/test/rw.sv"
+                    freq_set = "sequence/operation/frequence_set/op.sv"
                     mutations = (
                         {kit: files[kit].replace("bit auto_clock_phase = 0", "bit auto_clock_phase = 1")},
                         {"sequence/base.sv": files["sequence/base.sv"].replace(
                             "root_map.set_auto_predict(1);", "root_map.set_auto_predict(0);")},
-                        {rw: files[rw].replace("2.0 * one_way_deg", "one_way_deg")},
+                        {freq_set: files[freq_set].replace("2.0 * one_way_deg", "one_way_deg")},
+                        {freq_set: files[freq_set].replace(
+                            "apply_measured_link_phase(freq_set_request.frequence);",
+                            "apply_measured_link_phase(200000000);")},
+                        {freq_set: files[freq_set].replace(
+                            "    if (link_delay_fs >= 0)",
+                            "    p_sequencer.set_frequence(freq_set_request.frequence);\n"
+                            "    if (link_delay_fs >= 0)", 1).replace(
+                            "\n    p_sequencer.set_frequence(freq_set_request.frequence);\nendtask",
+                            "\nendtask", 1)},
+                        {"top/link_clock_interface.sv": files["top/link_clock_interface.sv"] +
+                         "\nmodule obsolete_observer; task measure_target_period(); endtask endmodule"},
                     )
                     for mutation in mutations:
                         try:

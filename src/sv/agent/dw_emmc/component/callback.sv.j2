@@ -9,7 +9,7 @@ class {{ class_prefix }}callback extends uvm_callback;
         super.new(name);
     endfunction
 
-    // Applies an external frequency setting.
+    // Sets the effective card clock to the requested frequency in Hz.
     extern virtual task set_frequence(int frequence);
     // Reads one 32-bit word from the external CPU path.
     extern virtual task cpu_read(input bit[63:0] addr, output bit[31:0] data, input uvm_path_e path);
@@ -17,7 +17,7 @@ class {{ class_prefix }}callback extends uvm_callback;
     extern virtual task cpu_write(input bit[63:0] addr, input bit[31:0] data, input uvm_path_e path);
 {%- if is_emmc %}
 
-    // Applies all applicable clock corrections using one set of link observations.
+    // Applies clock corrections before set_frequence; period_fs is the target period.
     virtual task apply_link_phase(
         input int bus_speed_mode,
         input longint period_fs,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -63,6 +64,30 @@ def artifact_hashes(policy: dict[str, Any]) -> dict[str, str | None]:
     return result
 
 
+def verify_publication(policy: dict[str, Any]) -> str:
+    """Read back the approved branch; a local commit or tracking ref is not publication."""
+    targets = policy["source_submission"]["push_targets"]
+    if len(targets) != 1:
+        raise ValueError("final delivery requires one publication target")
+    if run("git", "status", "--porcelain=v2", "-z", "--untracked-files=all", capture=True).stdout:
+        raise ValueError("final delivery requires a clean worktree")
+    head = run("git", "rev-parse", "--verify", "HEAD", capture=True).stdout.decode("ascii").strip()
+    target = targets[0]
+    ref = f"refs/heads/{target['branch']}"
+    remote = target["remote"]
+    fetch_urls = run("git", "remote", "get-url", "--all", "--", remote, capture=True).stdout.splitlines()
+    push_urls = run("git", "remote", "get-url", "--push", "--all", "--", remote, capture=True).stdout.splitlines()
+    if len(fetch_urls) != 1 or fetch_urls != push_urls:
+        raise ValueError("publication target must use the same single fetch and push URL")
+    result = subprocess.run(
+        ["git", "ls-remote", "--exit-code", "--refs", "--", remote, ref],
+        cwd=ROOT, capture_output=True, timeout=20, check=True,
+    )
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head) or result.stdout.splitlines() != [f"{head}\t{ref}".encode()]:
+        raise ValueError(f"final delivery requires {remote}/{target['branch']} at the current HEAD")
+    return head
+
+
 def validate_source(*, staged: bool = False) -> None:
     run("git", "diff", *(["--cached"] if staged else []), "--check")
     review_command = [sys.executable, "tools/check_document_reviews.py"]
@@ -102,11 +127,17 @@ def validate_source(*, staged: bool = False) -> None:
 
 
 def main() -> int:
+    policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+    if sys.argv[1:] == ["--verify-publication"]:
+        print(verify_publication(policy))
+        return 0
+    if sys.argv[1:]:
+        raise ValueError("unsupported source validator arguments")
     challenge = os.environ.get("CODEX_GATE_CHALLENGE")
     phase = os.environ.get("CODEX_GATE_PHASE", "delivery")
     if phase not in {"source", "delivery"} or not challenge:
         raise ValueError("this validator must run from the managed quality gate")
-    policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+    published_revision = verify_publication(policy) if phase == "delivery" else None
     validate_source(staged=phase == "source")
     source = policy["source_submission"]
     if phase == "source":
@@ -135,6 +166,7 @@ def main() -> int:
             "validator_id": policy["validator_id"],
             "artifact_tree": artifact_tree(),
             "artifact_hashes": artifact_hashes(policy),
+            "published_revision": published_revision,
         }
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     receipt_path.write_text(json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")

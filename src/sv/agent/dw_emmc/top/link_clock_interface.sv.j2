@@ -9,6 +9,10 @@ interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire
     localparam int sample_count = 4;
     localparam time observation_timeout = 10us;
 
+    bit measurement_started, measurement_complete;
+    longint measured_delay_fs;
+    string measurement_problem;
+
     // Anchor each tap to the change of cadence caused by the low-speed switch.
     task automatic collect_low_speed(
         input longint nominal_period_fs,
@@ -89,8 +93,25 @@ interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire
         return period_fs;
     endfunction
 
-    // Match the same low-speed transition at both taps, then measure its one-way flight time.
     task automatic measure_low_speed(
+        input int frequency_hz,
+        input event ready,
+        output longint propagation_fs,
+        output string problem
+    );
+        if (!measurement_started) begin
+            measurement_started = 1;
+            sample_low_speed(frequency_hz, ready, measured_delay_fs, measurement_problem);
+            measurement_complete = 1;
+        end else begin
+            wait (measurement_complete);
+        end
+        propagation_fs = measured_delay_fs;
+        problem = measurement_problem;
+    endtask
+
+    // Match the same low-speed transition at both taps before pairing their edges.
+    task automatic sample_low_speed(
         input int frequency_hz,
         input event ready,
         output longint propagation_fs,
@@ -140,51 +161,6 @@ interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire
             sum_fs += delay_fs;
         end
         propagation_fs = sum_fs / longint'(sample_count);
-    endtask
-
-    // Measure only the chip output; the link delay is already known.
-    task automatic measure_target_period(
-        output longint period_fs,
-        output string problem
-    );
-        longint samples[sample_count];
-        int count;
-        bit unknown_edge;
-
-        period_fs = 0;
-        problem = "";
-        if ($isunknown(chip_clk)) begin
-            problem = "target-speed chip CLK is unknown or unconnected";
-            return;
-        end
-        fork begin
-            fork
-                #(observation_timeout);
-                while (count < sample_count) begin
-                    @(chip_clk);
-                    if ($isunknown(chip_clk)) begin
-                        unknown_edge = 1;
-                        break;
-                    end
-                    if (chip_clk) begin
-                        samples[count] = longint'($time);
-                        count++;
-                    end
-                end
-            join_any
-            disable fork;
-        end join
-        if (unknown_edge) begin
-            problem = "target-speed chip CLK became X or Z";
-            return;
-        end
-        if (count < sample_count) begin
-            problem = "target-speed chip CLK did not provide enough edges";
-            return;
-        end
-        period_fs = stable_period(samples);
-        if (period_fs == 0)
-            problem = "target-speed chip CLK period is unstable";
     endtask
 endinterface
 

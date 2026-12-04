@@ -4,6 +4,9 @@
 class {{ class_prefix }}frequence_set_operation_seq extends {{ class_prefix }}base_operation_seq#({{ class_prefix }}frequence_set_response);
 
     rand {{ class_prefix }}frequence_set_request freq_set_request;
+{%- if is_emmc %}
+    longint link_delay_fs = -1; // Negative means no valid measurement.
+{%- endif %}
 
     function new(string name = "{{ class_prefix }}frequence_set_operation_seq");
         super.new(name);
@@ -11,6 +14,9 @@ class {{ class_prefix }}frequence_set_operation_seq extends {{ class_prefix }}ba
 
     extern function void pre_randomize();
     extern task body();
+{%- if is_emmc %}
+    extern local task apply_measured_link_phase(input int frequency_hz);
+{%- endif %}
 
     `uvm_object_utils_begin({{ class_prefix }}frequence_set_operation_seq)
         `uvm_field_object(freq_set_request, UVM_ALL_ON)
@@ -25,7 +31,38 @@ function void {{ class_prefix }}frequence_set_operation_seq::pre_randomize();
 endfunction
 
 task {{ class_prefix }}frequence_set_operation_seq::body();
+{%- if is_emmc %}
+    if (link_delay_fs >= 0)
+        apply_measured_link_phase(freq_set_request.frequence);
+{%- endif %}
     p_sequencer.set_frequence(freq_set_request.frequence);
 endtask
+{%- if is_emmc %}
+
+task {{ class_prefix }}frequence_set_operation_seq::apply_measured_link_phase(input int frequency_hz);
+    uvm_callback_iter#({{ class_prefix }}sequencer, {{ class_prefix }}callback) callbacks;
+    {{ class_prefix }}callback cb;
+    longint period_fs;
+    real one_way_deg;
+    bit applied;
+
+    if (frequency_hz <= 0) begin
+        `uvm_error("CLOCK_PHASE", $sformatf("invalid target clock frequency %0d Hz", frequency_hz))
+        return;
+    end
+    callbacks = new(p_sequencer);
+    cb = callbacks.first();
+    if (cb == null) begin
+        `uvm_error("CLOCK_PHASE", "no callback registered for joint phase adjustment")
+        return;
+    end
+
+    period_fs = 64'sd1_000_000_000_000_000 / longint'(frequency_hz);
+    one_way_deg = 360.0 * real'(link_delay_fs) * real'(frequency_hz) / 1.0e15;
+    cb.apply_link_phase(int'(ctx.bus_speed_mode_cur), period_fs, one_way_deg, 2.0 * one_way_deg, applied);
+    if (!applied)
+        `uvm_error("CLOCK_PHASE", "callback did not apply the joint phase adjustment")
+endtask
+{%- endif %}
 
 `endif
