@@ -1,6 +1,3 @@
-`ifndef {{ (class_prefix ~ "host_init_seq") | upper }}
-`define {{ (class_prefix ~ "host_init_seq") | upper }}
-
 class {{ class_prefix }}host_init_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}host_init_req, {{ class_prefix }}host_init_rsp);
     `uvm_object_utils({{ class_prefix }}host_init_seq)
 
@@ -9,30 +6,33 @@ class {{ class_prefix }}host_init_seq extends {{ class_prefix }}base_seq #({{ cl
         super.new(name);
     endfunction
 
-    // Configures a host and resets its connected root port.
+    // Checks the selected ID before starting host port reset.
     extern virtual task body();
 endclass
 
 task {{ class_prefix }}host_init_seq::body();
-    {{ class_prefix }}configure_seq configure_seq;
-    {{ class_prefix }}reset_host_port_seq port_seq;
+    {{ class_prefix }}check_core_id_seq identify;
+    {{ class_prefix }}reset_host_port_seq reset_port;
 
     rsp = {{ class_prefix }}host_init_rsp::type_id::create("rsp");
     rsp.status = UVM_NOT_OK;
-    if (req == null || p_sequencer == null || req.cfg.role != {{ class_prefix }}controller_types::HOST)
+    if (req == null)
         return;
-    configure_seq = {{ class_prefix }}configure_seq::type_id::create("configure_seq");
-    configure_seq.req = {{ class_prefix }}configure_req::type_id::create("req");
-    configure_seq.req.cfg = req.cfg;
-    configure_seq.start(p_sequencer, this);
-    rsp.status = configure_seq.rsp.status;
+    identify = {{ class_prefix }}check_core_id_seq::type_id::create("identify");
+    identify.req = {{ class_prefix }}check_core_id_req::type_id::create("req");
+    identify.req.id_reg = req.id_reg;
+    identify.req.map = req.map;
+    identify.req.id_mask = req.id_mask;
+    identify.req.expected_id = req.expected_id;
+    identify.start(p_sequencer, this);
+    rsp.actual_id = identify.rsp.actual_id;
+    rsp.status = identify.rsp.status;
     if (rsp.status != UVM_IS_OK)
         return;
-    port_seq = {{ class_prefix }}reset_host_port_seq::type_id::create("port_seq");
-    port_seq.req = {{ class_prefix }}reset_host_port_req::type_id::create("req");
-    port_seq.req.phy_clock_hz = req.phy_clock_hz;
-    port_seq.start(p_sequencer, this);
-    rsp.status = port_seq.rsp.status;
+    reset_port = {{ class_prefix }}reset_host_port_seq::type_id::create("reset_port");
+    reset_port.req = {{ class_prefix }}reset_host_port_req::type_id::create("req");
+    reset_port.req.reset_us = req.reset_us;
+    reset_port.req.recovery_us = req.recovery_us;
+    reset_port.start(p_sequencer, this);
+    rsp.status = reset_port.rsp.status;
 endtask
-
-`endif

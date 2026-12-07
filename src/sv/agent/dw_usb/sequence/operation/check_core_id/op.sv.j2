@@ -1,0 +1,32 @@
+class {{ class_prefix }}check_core_id_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}check_core_id_req, {{ class_prefix }}check_core_id_rsp);
+    `uvm_object_utils({{ class_prefix }}check_core_id_seq)
+
+    // Creates the sequence.
+    function new(string name = "{{ class_prefix }}check_core_id_seq");
+        super.new(name);
+    endfunction
+
+    // Reads the selected RAL register and compares only the selected bits.
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}check_core_id_seq::body();
+    uvm_reg_block block_handle;
+    uvm_reg_block regmodel;
+
+    rsp = {{ class_prefix }}check_core_id_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || req == null || req.id_reg == null || req.map == null || req.id_mask == '0)
+        return;
+    regmodel = p_sequencer.settings.regmodel;
+    if (regmodel == null || !req.id_reg.is_in_map(req.map))
+        return;
+    block_handle = req.id_reg.get_parent();
+    while (block_handle != null && block_handle != regmodel)
+        block_handle = block_handle.get_parent();
+    if (block_handle == null)
+        return;
+    req.id_reg.read(rsp.status, rsp.actual_id, UVM_FRONTDOOR, req.map, this);
+    if (rsp.status == UVM_IS_OK && (rsp.actual_id & req.id_mask) !== (req.expected_id & req.id_mask))
+        rsp.status = UVM_NOT_OK;
+endtask

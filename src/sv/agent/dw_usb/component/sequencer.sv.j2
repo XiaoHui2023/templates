@@ -16,16 +16,12 @@ class {{ class_prefix }}sequencer extends uvm_sequencer;
 endclass
 
 function void {{ class_prefix }}sequencer::build_phase(uvm_phase phase);
-    {{ class_prefix }}controller controller;
-
     super.build_phase(phase);
     if (!uvm_config_db #({{ class_prefix }}settings)::get(this, "", "settings", settings)
             || settings == null || settings.vif == null) begin
         `uvm_fatal("DW_USB_SETTINGS", "Bind the controller interface to agent.settings.vif before build")
         return;
     end
-    controller = new(settings.reg_bus);
-    uvm_config_db #({{ class_prefix }}controller)::set(this, "", "controller", controller);
 endfunction
 
 `endif

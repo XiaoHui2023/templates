@@ -1,0 +1,9 @@
+class {{ class_prefix }}transfer_rsp extends uvm_sequence_item;
+    uvm_status_e status;
+    `uvm_object_utils({{ class_prefix }}transfer_rsp)
+
+    // Creates the sequence response.
+    function new(string name = "{{ class_prefix }}transfer_rsp");
+        super.new(name);
+    endfunction
+endclass

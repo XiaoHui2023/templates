@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "sequences": {
     "check_status": {
       "layer": "operation",
@@ -10,11 +10,15 @@
         "expected_intr"
       ]
     },
-    "configure": {
+    "check_core_id": {
       "layer": "operation",
       "children": [],
       "parameters": [
-        "cfg",
+        "id_reg",
+        "map",
+        "id_mask",
+        "expected_id",
+        "actual_id",
         "status"
       ]
     },
@@ -22,526 +26,50 @@
       "layer": "operation",
       "children": [],
       "parameters": [
-        "phy_clock_hz",
+        "reset_us",
+        "recovery_us",
         "status"
       ]
     },
-    "set_device_connected": {
+    "transfer": {
       "layer": "operation",
       "children": [],
       "parameters": [
-        "connected",
-        "status"
-      ]
-    },
-    "configure_ep0": {
-      "layer": "operation",
-      "children": [],
-      "parameters": [
-        "fs_max_packet_bytes",
-        "status"
-      ]
-    },
-    "set_device_address": {
-      "layer": "operation",
-      "children": [],
-      "parameters": [
-        "device_addr",
-        "status"
-      ]
-    },
-    "start_dma": {
-      "layer": "operation",
-      "children": [],
-      "parameters": [
-        "transfer",
-        "status"
-      ]
-    },
-    "finish_dma": {
-      "layer": "operation",
-      "children": [],
-      "parameters": [
-        "dma_irq_status",
-        "transferred_bytes",
-        "status"
-      ]
-    },
-    "wait_device_events": {
-      "layer": "operation",
-      "children": [],
-      "parameters": [
-        "irq_mask",
-        "poll_limit",
-        "irq_status",
-        "status"
-      ]
-    },
-    "acknowledge": {
-      "layer": "operation",
-      "children": [],
-      "parameters": [
-        "global_irq_mask",
-        "otg_irq_mask",
-        "port_change_mask",
-        "status"
-      ]
-    },
-    "after_reset": {
-      "layer": "operation",
-      "children": [],
-      "parameters": [
+        "endpoint_addr",
+        "max_packet_bytes",
+        "length_bytes",
         "status"
       ]
     },
     "host_init": {
       "layer": "flow",
       "children": [
-        "configure",
+        "check_core_id",
         "reset_host_port"
       ],
       "parameters": [
-        "cfg",
-        "phy_clock_hz",
+        "id_reg",
+        "map",
+        "id_mask",
+        "expected_id",
+        "reset_us",
+        "recovery_us",
+        "actual_id",
         "status"
-      ]
-    },
-    "device_init": {
-      "layer": "flow",
-      "children": [
-        "configure",
-        "set_device_connected"
-      ],
-      "parameters": [
-        "cfg",
-        "status"
-      ]
-    },
-    "dma_transfer": {
-      "layer": "flow",
-      "children": [
-        "start_dma",
-        "finish_dma"
-      ],
-      "parameters": [
-        "transfer",
-        "dma_irq_status",
-        "transferred_bytes",
-        "status"
-      ]
-    },
-    "host_setup_smoke": {
-      "layer": "test",
-      "children": [
-        "host_init",
-        "dma_transfer"
-      ],
-      "parameters": [
-        "cfg",
-        "phy_clock_hz",
-        "setup_transfer",
-        "dma_irq_status",
-        "transferred_bytes",
-        "passed",
-        "status"
-      ]
-    }
-  },
-  "controller_types": {
-    "structs": {
-      "config_t": [
-        [
-          "role",
-          "role_e"
-        ],
-        [
-          "device_speed",
-          "speed_e"
-        ],
-        [
-          "enable_hnp",
-          "bit"
-        ],
-        [
-          "enable_srp",
-          "bit"
-        ],
-        [
-          "sof_irq",
-          "bit"
-        ],
-        [
-          "set_tx_levels",
-          "bit"
-        ],
-        [
-          "periodic_tx_level",
-          "tx_empty_level_e"
-        ],
-        [
-          "nonperiodic_tx_level",
-          "tx_empty_level_e"
-        ],
-        [
-          "set_turnaround",
-          "bit"
-        ],
-        [
-          "turnaround_code",
-          "bit [3:0]"
-        ],
-        [
-          "frame_interval_code",
-          "bit [1:0]"
-        ],
-        [
-          "host_fs_ls_only",
-          "bit"
-        ],
-        [
-          "fs_ls_clock_code",
-          "bit [1:0]"
-        ],
-        [
-          "rx_fifo_words",
-          "bit [15:0]"
-        ],
-        [
-          "nonperiodic_tx_words",
-          "bit [15:0]"
-        ],
-        [
-          "host_periodic_tx_words",
-          "bit [15:0]"
-        ],
-        [
-          "device_in_fifo_words",
-          "bit [15:0][15:0]"
-        ]
-      ],
-      "dma_transfer_t": [
-        [
-          "channel",
-          "bit [3:0]"
-        ],
-        [
-          "endpoint",
-          "bit [3:0]"
-        ],
-        [
-          "device_addr",
-          "bit [6:0]"
-        ],
-        [
-          "direction",
-          "direction_e"
-        ],
-        [
-          "transfer_type",
-          "transfer_type_e"
-        ],
-        [
-          "pid",
-          "pid_e"
-        ],
-        [
-          "max_packet_bytes",
-          "bit [10:0]"
-        ],
-        [
-          "tx_fifo",
-          "bit [3:0]"
-        ],
-        [
-          "length_bytes",
-          "int unsigned"
-        ],
-        [
-          "dma_bus_addr",
-          "bit [31:0]"
-        ],
-        [
-          "capacity_bytes",
-          "int unsigned"
-        ]
-      ]
-    },
-    "enums": {
-      "role_e": [
-        "bit",
-        "DEVICE,HOST"
-      ],
-      "speed_e": [
-        "bit [1:0]",
-        "HIGH_SPEED,FULL_SPEED,LOW_SPEED"
-      ],
-      "transfer_type_e": [
-        "bit [1:0]",
-        "CONTROL,ISOCHRONOUS,BULK,INTERRUPT"
-      ],
-      "pid_e": [
-        "bit [1:0]",
-        "DATA0=0,DATA1=2,SETUP=3"
-      ],
-      "direction_e": [
-        "bit",
-        "OUT=0,IN=1"
-      ],
-      "tx_empty_level_e": [
-        "bit",
-        "HALF_EMPTY=0,EMPTY=1"
       ]
     }
   },
   "naming_review": {
-    "config_t": {
-      "meaning": "初始化配置",
+    "class_prefix": {
+      "meaning": "Python 生成的 SV 类名前缀",
       "alternatives": {
-        "cfg_t": "公开类型用完整的 config，避免把类型和变量缩写混用。",
-        "controller_config_t": null
+        "prefix": "Python 配置中缺少前缀的对象。"
       }
     },
-    "dma_transfer_t": {
-      "meaning": "一笔 DMA 传输",
+    "vif": {
+      "meaning": "接线用虚接口句柄",
       "alternatives": {
-        "transfer_t": "缺少 DMA 限定，容易误用为通用 USB 事务。",
-        "buffer_dma_transfer_t": null
-      }
-    },
-    "role_e": {
-      "meaning": "Host 或 Device 角色",
-      "alternatives": {
-        "mode_e": "mode 也可指 PHY 或 DMA 工作模式。",
-        "controller_role_e": null
-      }
-    },
-    "speed_e": {
-      "meaning": "USB 链路速度",
-      "alternatives": {
-        "rate_e": "rate 容易理解为吞吐率。",
-        "usb_link_speed_e": null
-      }
-    },
-    "transfer_type_e": {
-      "meaning": "Control、Bulk 等传输类型",
-      "alternatives": {
-        "type_e": "无法判断哪种类型。",
-        "endpoint_transfer_type_e": null
-      }
-    },
-    "pid_e": {
-      "meaning": "USB PID 选择",
-      "alternatives": {
-        "id_e": "容易误解为任意编号。",
-        "transaction_pid_e": null
-      }
-    },
-    "direction_e": {
-      "meaning": "以 Host 为参照的 IN 或 OUT",
-      "alternatives": {
-        "dir_e": "dir 还常表示目录。",
-        "endpoint_direction_e": null
-      }
-    },
-    "tx_empty_level_e": {
-      "meaning": "发送 FIFO 空阈值枚举",
-      "alternatives": {
-        "level_e": "无法看出是 TX FIFO 状态。",
-        "tx_fifo_empty_level_e": null
-      }
-    },
-    "role": {
-      "meaning": "Host 或 Device 角色",
-      "alternatives": {
-        "mode": "USB 控制器内有多种工作模式。"
-      }
-    },
-    "device_speed": {
-      "meaning": "设备速度配置，写入 DEVSPD",
-      "alternatives": {
-        "speed": "配置包同时含 Host 字段，缺少 Device 范围。",
-        "device_target_speed": null
-      }
-    },
-    "enable_hnp": {
-      "meaning": "启用 HNP 能力",
-      "alternatives": {
-        "hnp": "无法区分启用请求与硬件能力状态。",
-        "enable_hnp_capability": null
-      }
-    },
-    "enable_srp": {
-      "meaning": "启用 SRP 能力",
-      "alternatives": {
-        "srp": "无法区分启用请求与硬件能力状态。",
-        "enable_srp_capability": null
-      }
-    },
-    "sof_irq": {
-      "meaning": "SOF 中断使能",
-      "alternatives": {
-        "sof": "可能被理解为控制发送 SOF。",
-        "enable_sof_interrupt": null
-      }
-    },
-    "set_tx_levels": {
-      "meaning": "显式设置 TX FIFO 空阈值",
-      "alternatives": {
-        "set_levels": "无法识别阈值对象。",
-        "override_tx_fifo_empty_levels": null
-      }
-    },
-    "periodic_tx_level": {
-      "meaning": "周期发送 FIFO 空阈值",
-      "alternatives": {
-        "tx_level": "缺少周期类型，与另一阈值混淆。",
-        "periodic_tx_fifo_empty_level": null
-      }
-    },
-    "nonperiodic_tx_level": {
-      "meaning": "非周期发送 FIFO 空阈值",
-      "alternatives": {
-        "np_level": "np 缩写缺少通用识别性，且遗漏 TX。",
-        "nonperiodic_tx_fifo_empty_level": null
-      }
-    },
-    "set_turnaround": {
-      "meaning": "显式写入周转时间编码",
-      "alternatives": {
-        "set_trdt": "只熟悉厂商字段拼写才能读懂。",
-        "override_usb_turnaround_time": null
-      }
-    },
-    "turnaround_code": {
-      "meaning": "周转时间寄存器编码",
-      "alternatives": {
-        "turnaround": "容易填写时间或时钟数。",
-        "usb_turnaround_time_code": null
-      }
-    },
-    "frame_interval_code": {
-      "meaning": "Device 周期帧结束时点编码",
-      "alternatives": {
-        "frame_interval": "容易填写时间或帧数。",
-        "device_periodic_frame_interval_code": null
-      }
-    },
-    "host_fs_ls_only": {
-      "meaning": "Host 仅支持全速和低速",
-      "alternatives": {
-        "fs_ls_only": "配置同时含 Host 和 Device，缺少范围。",
-        "host_full_low_speed_only": null
-      }
-    },
-    "fs_ls_clock_code": {
-      "meaning": "Host 全速和低速 PHY 时钟选择编码",
-      "alternatives": {
-        "clock_code": "容易误用为其他时钟选择编码。",
-        "host_fs_ls_phy_clock_select_code": null
-      }
-    },
-    "rx_fifo_words": {
-      "meaning": "接收 FIFO 深度，以 32 位字计",
-      "alternatives": {
-        "rx_words": "可能理解为本次接收的数据量。",
-        "rx_fifo_depth_words": null
-      }
-    },
-    "nonperiodic_tx_words": {
-      "meaning": "非周期发送 FIFO 深度，以 32 位字计",
-      "alternatives": {
-        "np_tx_words": "需要先解读项目内缩写 np。",
-        "nonperiodic_tx_fifo_depth_words": null
-      }
-    },
-    "host_periodic_tx_words": {
-      "meaning": "Host 周期发送 FIFO 深度，以 32 位字计",
-      "alternatives": {
-        "periodic_words": "无法识别 Host 和 TX。",
-        "host_periodic_tx_fifo_depth_words": null
-      }
-    },
-    "device_in_fifo_words": {
-      "meaning": "Device IN 专用 FIFO 深度，以 32 位字计",
-      "alternatives": {
-        "device_tx_words": "缺少 IN 和 FIFO，容易理解成总发送量。",
-        "device_in_tx_fifo_depth_words": null
-      }
-    },
-    "channel": {
-      "meaning": "Host 通道编号",
-      "alternatives": {
-        "ch": "可误解为任意索引。",
-        "host_channel_number": null
-      }
-    },
-    "endpoint": {
-      "meaning": "USB 端点编号，方向另填",
-      "alternatives": {
-        "ep": "endpoint 可直接读懂，ep 只保留给固定名 EP0。",
-        "endpoint_number": null
-      }
-    },
-    "device_addr": {
-      "meaning": "Host 访问的目标地址或设置的设备地址",
-      "alternatives": {
-        "addr": "传输结构也包含 DMA 地址。"
-      }
-    },
-    "direction": {
-      "meaning": "以 Host 为参照的端点方向",
-      "alternatives": {
-        "dir": "完整词更易懂。",
-        "endpoint_direction": null
-      }
-    },
-    "transfer_type": {
-      "meaning": "端点的传输类型",
-      "alternatives": {
-        "type": "SystemVerilog 保留字，语义也过泛。",
-        "endpoint_transfer_type": null
-      }
-    },
-    "pid": {
-      "meaning": "USB PID 选择",
-      "alternatives": {
-        "id": "省略 PID 的协议语义。",
-        "transaction_pid": null
-      }
-    },
-    "max_packet_bytes": {
-      "meaning": "端点最大包长，单位字节",
-      "alternatives": {
-        "max_packet": "缺少单位，可能填写寄存器编码。",
-        "max_packet_size_bytes": null
-      }
-    },
-    "tx_fifo": {
-      "meaning": "Device IN 的发送 FIFO 编号",
-      "alternatives": {
-        "fifo": "丢失发送方向。",
-        "tx_fifo_number": null
-      }
-    },
-    "length_bytes": {
-      "meaning": "本次请求传输的字节数",
-      "alternatives": {
-        "bytes": "和缓冲区容量混淆。",
-        "transfer_length_bytes": null
-      }
-    },
-    "dma_bus_addr": {
-      "meaning": "控制器可见的 DMA 总线地址",
-      "alternatives": {
-        "dma_addr": "看不出使用总线地址还是 CPU 地址。",
-        "dma_buffer_bus_address": null
-      }
-    },
-    "capacity_bytes": {
-      "meaning": "DMA 缓冲区可用字节数",
-      "alternatives": {
-        "capacity": "缺少单位。",
-        "dma_buffer_capacity_bytes": null
+        "if": "SystemVerilog 保留字，且缺少 virtual 含义。"
       }
     },
     "status": {
@@ -562,120 +90,72 @@
         "intr": "无法区分期望与采样。"
       }
     },
-    "cfg": {
-      "meaning": "调用者填入的控制器配置",
+    "max_packet_bytes": {
+      "meaning": "端点最大包长，单位字节",
       "alternatives": {
-        "c": "过于抽象，cfg 是生成模板中常用的配置变量。",
-        "controller_config": null
+        "max_packet": "缺少单位，可能填写寄存器编码。",
+        "max_packet_size_bytes": null
       }
     },
-    "phy_clock_hz": {
-      "meaning": "实际 PHY 时钟频率，以 Hz 计",
+    "length_bytes": {
+      "meaning": "本次请求传输的字节数",
       "alternatives": {
-        "clock": "缺少时钟对象和量纲。"
+        "bytes": "和缓冲区容量混淆。",
+        "transfer_length_bytes": null
       }
     },
-    "connected": {
-      "meaning": "请求的设备软连接状态",
+    "regmodel": {
+      "meaning": "Injected UVM register model.",
       "alternatives": {
-        "conn": "词义不完整，可能指连接对象。"
+        "bus": "Would confuse the model with a transport."
       }
     },
-    "fs_max_packet_bytes": {
-      "meaning": "EP0 在全速下的最大包长，以字节计",
+    "id_reg": {
+      "meaning": "Register selected for the Core ID read.",
       "alternatives": {
-        "max_packet_bytes": "遗漏仅在全速时采用的条件。",
-        "full_speed_ep0_max_packet_size_bytes": null
+        "id": "Would confuse the register handle with its value."
       }
     },
-    "transfer": {
-      "meaning": "一笔待提交的 DMA 传输描述",
+    "map": {
+      "meaning": "RAL frontdoor map.",
       "alternatives": {
-        "xfer": "节省字符有限，完整词更易读。"
+        "m": "Does not identify a map."
       }
     },
-    "dma_irq_status": {
-      "meaning": "DMA 对应通道或端点的原始中断状态",
+    "id_mask": {
+      "meaning": "Core ID comparison bits.",
       "alternatives": {
-        "irq_status": "容易当作全局 GINTSTS 状态。",
-        "transfer_interrupt_status": null
+        "mask": "Does not identify the value being filtered."
       }
     },
-    "transferred_bytes": {
-      "meaning": "传输完成后报告的实际字节数",
+    "expected_id": {
+      "meaning": "Expected Core ID bits.",
       "alternatives": {
-        "bytes": "没有实际与请求长度的区别。"
+        "id": "Does not distinguish expected from observed."
       }
     },
-    "irq_mask": {
-      "meaning": "等待的全局中断掩码",
+    "actual_id": {
+      "meaning": "Core ID read through RAL.",
       "alternatives": {
-        "mask": "缺少掩码对象。",
-        "global_interrupt_event_mask": null
+        "id": "Does not distinguish expected from observed."
       }
     },
-    "poll_limit": {
-      "meaning": "最多轮询次数",
+    "reset_us": {
+      "meaning": "Asserted reset duration.",
       "alternatives": {
-        "timeout_us": "错误地暗示微秒超时。"
+        "reset": "Does not identify a duration."
       }
     },
-    "irq_status": {
-      "meaning": "来自 GINTSTS 的原始中断状态",
+    "recovery_us": {
+      "meaning": "Delay after deasserting reset.",
       "alternatives": {
-        "irq": "无法区分状态与信号。",
-        "global_interrupt_status": null
+        "wait": "Does not identify the point at which the wait begins."
       }
     },
-    "global_irq_mask": {
-      "meaning": "确认 GINTSTS 事件所用的掩码",
+    "endpoint_addr": {
+      "meaning": "Endpoint address including direction.",
       "alternatives": {
-        "irq_mask": "确认任务同时接收多个事件掩码。",
-        "global_interrupt_ack_mask": null
-      }
-    },
-    "otg_irq_mask": {
-      "meaning": "确认 GOTGINT 事件所用的掩码",
-      "alternatives": {
-        "otg_mask": "可能被理解为 OTG 配置掩码。",
-        "otg_interrupt_ack_mask": null
-      }
-    },
-    "port_change_mask": {
-      "meaning": "确认 HPRT 端口变化所用的掩码",
-      "alternatives": {
-        "port_mask": "无法区分事件与端口选择。",
-        "host_port_change_ack_mask": null
-      }
-    },
-    "setup_transfer": {
-      "meaning": "Host SETUP 阶段传输描述",
-      "alternatives": {
-        "transfer": "在 smoke 调用签名中省略了 SETUP 阶段要求。"
-      }
-    },
-    "passed": {
-      "meaning": "场景最终通过标志",
-      "alternatives": {
-        "ok": "难与 UVM 执行状态区分。"
-      }
-    },
-    "class_prefix": {
-      "meaning": "Python 生成的 SV 类名前缀",
-      "alternatives": {
-        "prefix": "Python 配置中缺少前缀的对象。"
-      }
-    },
-    "vif": {
-      "meaning": "接线用虚接口句柄",
-      "alternatives": {
-        "if": "SystemVerilog 保留字，且缺少 virtual 含义。"
-      }
-    },
-    "reg_bus": {
-      "meaning": "控制器的寄存器访问总线适配器",
-      "alternatives": {
-        "bus": "可能被误读为 USB 协议总线。"
+        "endpoint": "May mean the endpoint number without direction."
       }
     }
   }

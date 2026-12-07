@@ -1,2 +1,0 @@
-{% from "sequence/declarations.jinja" import packet with context -%}
-{{ packet("wait_device_events_req", ["logic [31:0] irq_mask", "int unsigned poll_limit"], "Creates the request for the device interrupt wait.") -}}

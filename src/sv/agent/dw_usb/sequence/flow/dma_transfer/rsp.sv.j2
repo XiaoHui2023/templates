@@ -1,2 +1,0 @@
-{% from "sequence/declarations.jinja" import packet with context -%}
-{{ packet("dma_transfer_rsp", ["uvm_status_e status", "logic [31:0] dma_irq_status", "int unsigned transferred_bytes"], "Creates the result for dma transfer.") -}}

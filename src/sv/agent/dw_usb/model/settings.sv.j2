@@ -5,7 +5,7 @@ class {{ class_prefix }}settings extends uvm_object;
     `uvm_object_utils({{ class_prefix }}settings)
 
     virtual {{ class_prefix }}interface vif;
-    {{ class_prefix }}reg_bus reg_bus;
+    uvm_reg_block regmodel;
 
     // Creates the settings object for one controller instance.
     function new(string name = "{{ class_prefix }}settings");

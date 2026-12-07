@@ -1,2 +1,32 @@
-{% from "sequence/declarations.jinja" import operation with context -%}
-{{ operation("reset_host_port", "req.phy_clock_hz,rsp.status", "Powers and resets the host port and sets its frame interval.") -}}
+class {{ class_prefix }}reset_host_port_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}reset_host_port_req, {{ class_prefix }}reset_host_port_rsp);
+    `uvm_object_utils({{ class_prefix }}reset_host_port_seq)
+
+    // Creates the sequence.
+    function new(string name = "{{ class_prefix }}reset_host_port_seq");
+        super.new(name);
+    endfunction
+
+    // Applies the requested reset hold and recovery durations.
+    extern virtual task body();
+
+    // Drives the selected host-port reset through the target register model.
+    // asserted — Requested reset state.
+    // status — Result returned by the target implementation.
+    virtual task set_port_reset(input bit asserted, output uvm_status_e status);
+        status = UVM_NOT_OK;
+    endtask
+endclass
+
+task {{ class_prefix }}reset_host_port_seq::body();
+    rsp = {{ class_prefix }}reset_host_port_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (req == null || req.reset_us == 0)
+        return;
+    set_port_reset(1, rsp.status);
+    if (rsp.status != UVM_IS_OK)
+        return;
+    #(req.reset_us * 1us);
+    set_port_reset(0, rsp.status);
+    if (rsp.status == UVM_IS_OK)
+        #(req.recovery_us * 1us);
+endtask

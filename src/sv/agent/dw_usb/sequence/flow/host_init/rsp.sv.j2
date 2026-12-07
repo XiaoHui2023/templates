@@ -1,2 +1,10 @@
-{% from "sequence/declarations.jinja" import packet with context -%}
-{{ packet("host_init_rsp", ["uvm_status_e status"], "Creates the result for host init.") -}}
+class {{ class_prefix }}host_init_rsp extends uvm_sequence_item;
+    uvm_reg_data_t actual_id;
+    uvm_status_e status;
+    `uvm_object_utils({{ class_prefix }}host_init_rsp)
+
+    // Creates the sequence response.
+    function new(string name = "{{ class_prefix }}host_init_rsp");
+        super.new(name);
+    endfunction
+endclass

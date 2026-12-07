@@ -1,2 +1,14 @@
-{% from "sequence/declarations.jinja" import packet with context -%}
-{{ packet("host_init_req", [class_prefix ~ "controller_types::config_t cfg", "int unsigned phy_clock_hz"], "Creates the request for host init.") -}}
+class {{ class_prefix }}host_init_req extends uvm_sequence_item;
+    uvm_reg id_reg;
+    uvm_reg_map map;
+    uvm_reg_data_t id_mask;
+    uvm_reg_data_t expected_id;
+    int unsigned reset_us;
+    int unsigned recovery_us;
+    `uvm_object_utils({{ class_prefix }}host_init_req)
+
+    // Creates the sequence request.
+    function new(string name = "{{ class_prefix }}host_init_req");
+        super.new(name);
+    endfunction
+endclass

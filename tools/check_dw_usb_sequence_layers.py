@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FAMILY = "src/sv/agent/dw_usb"
 CONTRACT = "sequence.contract.json"
 KIT = "component/kit_sequencer.sv"
-CONTROLLER_TYPES = "model/controller_types.sv"
+SETTINGS = "model/settings.sv"
 SEQUENCER = "component/sequencer.sv"
 TEST_PREFIX = "gate_dw_usb_"
 LAYER_FILES = {"operation": "op", "flow": "flow", "test": "test"}
@@ -95,7 +95,7 @@ def verify_sequence(source: str, prefix: str, name: str, record: dict, layers: d
     require(not re.search(r"\bkit_sequencer\b|\w+_kit_sequencer\b|\$cast\s*\(", code),
             f"{name}: sequence cannot depend on kit")
     stage = record["layer"]
-    base = "operation_base_seq" if stage == "operation" and name != "check_status" else "base_seq"
+    base = "base_seq"
     require(re.search(rf"\bclass\s+{prefix}{name}_seq\s+extends\s+{prefix}{base}\s*#\(", code) is not None,
             f"{name}: unexpected sequence base")
     require(re.search(r"\buvm_config_db\b", code) is None, f"{name}: sequence cannot acquire its own core")
@@ -106,16 +106,7 @@ def verify_sequence(source: str, prefix: str, name: str, record: dict, layers: d
     require(scope_calls <= {("type_id", "create"), (f"{prefix}{name}_seq", "body")},
             f"{name}: disallowed scope-qualified call")
     if stage == "operation":
-        want = [] if name == "check_status" else [("controller", name)]
-        require(member_calls == want, f"{name}: operation can only call its registered core action")
-        if name not in {"check_status", "after_reset"}:
-            fields = re.compile(r"^[ \t]+[A-Za-z_]\w*(?:::\w+)?(?: +unsigned)?(?: *\[[0-9:]+\])* +(\w+);$", re.M)
-            args = [f"req.{field}" for field in fields.findall(without_comments(request))]
-            args += [f"rsp.{field}" for field in fields.findall(without_comments(response)) if field != "status"]
-            args.append("rsp.status")
-            call = re.search(rf"controller\.{name}\(([^()]*)\)", code)
-            require(call is not None and [arg.strip() for arg in call.group(1).split(",")] == args,
-                    f"{name}: core arguments must come from req and rsp")
+        verify_operation(code, name)
         return
     require(not re.search(r"\b(controller|reg_bus|read32|write32)\b|\bp_sequencer\s*\.", code),
             f"{name}: flow/test crossed the core boundary")
@@ -137,36 +128,27 @@ def verify_sequence(source: str, prefix: str, name: str, record: dict, layers: d
 
 
 
-def verify_controller_types(source: str, contract: dict) -> None:
-    """Require the normative field order, widths, and enum encodings."""
-    source = without_comments(source)
-    records = re.findall(r"typedef struct packed\s*\{([^{}]*)\}\s*(\w+)\s*;", source, re.S)
-    structs = {}
-    for body, name in records:
-        fields = []
-        for declaration in statements(body):
-            field_type, field_name = declaration.rsplit(" ", 1)
-            fields.append([field_name, field_type])
-        structs[name] = fields
-    require(structs == contract["structs"] and len(records) == len(structs),
-            "controller config or transfer field names, order, or types differ from contract")
-    declarations = re.findall(r"typedef enum\s+([^{}]+)\{([^{}]+)\}\s*(\w+)\s*;", source)
-    enums = {name: [" ".join(base.split()), re.sub(r"\s+", "", values)]
-             for base, values, name in declarations}
-    require(enums == contract["enums"] and len(declarations) == len(enums),
-            "controller enum names or encodings differ from contract")
+def verify_operation(code: str, name: str) -> None:
+    """Require target inputs to reach the operation without fixed platform values."""
+    required = {
+        "check_status": ("p_sequencer.settings.vif",),
+        "check_core_id": (
+            "p_sequencer.settings.regmodel",
+            "req.id_reg.read(rsp.status, rsp.actual_id, UVM_FRONTDOOR, req.map, this)",
+            "(rsp.actual_id & req.id_mask) !== (req.expected_id & req.id_mask)",
+        ),
+        "reset_host_port": ("#(req.reset_us * 1us)", "#(req.recovery_us * 1us)", "set_port_reset(1,", "set_port_reset(0,"),
+        "transfer": ("run_transfer(req, rsp.status)", "req.max_packet_bytes == 0"),
+    }
+    require(all(fragment in code for fragment in required[name]), f"{name}: caller-provided inputs must reach the operation")
+    require(re.search(r"\bread32\b|\bwrite32\b|\b512\b|#\s*\(?\s*\d", code) is None,
+            f"{name}: raw access or fixed target value")
 
 
 def verify_naming_review(profile: dict, documentation: str) -> None:
     """Require a usage review for every documented field, type, and named argument."""
-    types = profile["controller_types"]
     signatures = profile["sequences"]
-    names = set(types["structs"]) | set(types["enums"]) | {"class_prefix", "vif", "reg_bus"}
-    for type_name, fields in types["structs"].items():
-        section = re.search(rf"(?ms)^### [^\n]*\b{type_name}\b[^\n]*\n(.*?)(?=^##|\Z)", documentation)
-        documented = re.findall(r"(?m)^\| `(\w+)` \| `([^`]+)` \|", section[1]) if section else []
-        require(documented == [tuple(field) for field in fields], f"{type_name}: documented field names or types drifted")
-        names.update(field for field, _ in fields)
+    names = {"class_prefix", "vif", "regmodel"}
     for name, entry in signatures.items():
         parameters = entry["parameters"]
         signature = f"`{name}({', '.join(parameters)})`"
@@ -192,10 +174,10 @@ def verify_naming_review(profile: dict, documentation: str) -> None:
 def naming_negative_controls(profile: dict, documentation: str) -> int:
     """Reject incomplete reviews, missed shorter equivalents, and stale documentation."""
     missing_review = deepcopy(profile)
-    del missing_review["naming_review"]["poll_limit"]
+    del missing_review["naming_review"]["id_mask"]
     shorter_name = deepcopy(profile)
-    shorter_name["naming_review"]["poll_limit"]["alternatives"]["polls"] = None
-    stale_documentation = documentation.replace("poll_limit", "timeout_us")
+    shorter_name["naming_review"]["id_mask"]["alternatives"]["m"] = None
+    stale_documentation = documentation.replace("id_mask", "core_mask")
     controls = (
         (missing_review, documentation, "naming review coverage"),
         (shorter_name, documentation, "shorter equivalent name"),
@@ -230,8 +212,6 @@ def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
         require({req, rsp, body}.issubset(files), f"{name}: req/rsp/body inventory incomplete")
         require(position["sequence/base.sv"] < position[req] < position[rsp] < position[body] < position[KIT],
                 f"{name}: filelist must order base, req, rsp, body, and kit")
-        if stage == "operation" and name != "check_status":
-            require(position["sequence/operation_base.sv"] < position[body], f"{name}: operation base must precede body")
         sequences_files.update((req, rsp, body))
         endpoints[name] = body
         verify_sequence(files[body], prefix, name, record, layers, files[req], files[rsp])
@@ -240,37 +220,34 @@ def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
                 f"{name}: child sequence must be compiled first")
     actual = {path for path in entries if re.match(r"sequence/(operation|flow|test)/", path)}
     require(actual == sequences_files, "sequence files must be registered in the contract")
-    verify_controller_types(files[CONTROLLER_TYPES], profile["controller_types"])
     verify_kit(files[KIT], prefix, sequences)
-    seq = without_comments(files[SEQUENCER])
-    class_code = seq.split("endclass", 1)[0]
-    require(not re.search(rf"\b{prefix}controller\b", class_code), "base sequencer exposes a bypass handle")
-    bindings = re.findall(r'uvm_config_db\s*#\s*\(\s*'+prefix+r'controller\s*\)::set\(this, "", "controller", \w+\);', seq)
-    require(len(bindings) == 1, "base sequencer must bind one operation controller")
+    settings = without_comments(files[SETTINGS])
+    require(re.search(r"\buvm_reg_block\s+regmodel\s*;", settings) is not None, "settings must expose the injected RAL model")
+    require(not any(path.startswith("core/") for path in files), "target register definitions do not belong in the skeleton")
+    require(not any(re.search(r"\b\w*reg_bus\b|\bCORE_ID(?:_MASK)?\b", without_comments(code))
+                    for path, code in files.items() if path.endswith(".sv")),
+            "custom register bus or fixed core ID")
 
 
 def negative_controls(files: dict[str, str], profile: dict, prefix: str) -> int:
-    """Prove the guard rejects bypass, wrong layer, wrong behavior route, and omitted sources."""
-    flow = "sequence/flow/dma_transfer/flow.sv"
-    op = "sequence/operation/start_dma/op.sv"
-    body = files[KIT]
-    type_source = files[CONTROLLER_TYPES]
+    """Prove the generator gate rejects target assumptions and layer bypass."""
+    core_id = "sequence/operation/check_core_id/op.sv"
+    reset = "sequence/operation/reset_host_port/op.sv"
+    transfer = "sequence/operation/transfer/op.sv"
+    flow = "sequence/flow/host_init/flow.sv"
     controls = (
-        ({CONTROLLER_TYPES: type_source.replace("rx_fifo_words", "rx_fifo_bytes", 1)}, "field names"),
-        ({CONTROLLER_TYPES: type_source.replace("OUT = 0, IN = 1", "OUT = 1, IN = 0", 1)}, "enum names"),
-        ({KIT: body.replace("poll_limit", "timeout_us")}, "named task parameters"),
-        ({KIT: body.replace("seq.start(this);", "seq.start(this);\n    controller.after_reset();", 1)}, "only forward"),
-        ({flow: files[flow].replace("arm_seq.start(p_sequencer, this);",
-                                    "controller.after_reset();", 1)}, "crossed the core boundary"),
-        ({op: files[op].replace("controller.start_dma(", "controller.finish_dma(", 1)}, "registered core action"),
-        ({op: files[op].replace("req.transfer", "'0", 1)}, "core arguments"),
-        ({flow: files[flow].replace("if (rsp.status != UVM_IS_OK)\n        return;", "", 1)}, "stop before"),
-        ({SEQUENCER: files[SEQUENCER].replace("endclass", f"    {prefix}controller exposed;\nendclass", 1)}, "bypass handle"),
-        ({"all.f": files["all.f"].replace(f"{op}\n", "", 1)}, "exactly once"),
+        (SETTINGS, "uvm_reg_block regmodel;", "int regmodel;", "injected RAL model"),
+        (core_id, "req.expected_id & req.id_mask", "'h4f542000", "caller-provided inputs"),
+        (reset, "#(req.reset_us * 1us)", "#(50ms)", "caller-provided inputs"),
+        (transfer, "req.max_packet_bytes == 0", "req.max_packet_bytes != 512", "caller-provided inputs"),
+        (KIT, "seq.start(this);", "seq.start(this);\n    controller.reset();", "only forward"),
+        (flow, "reset_port.start(p_sequencer, this);", "reset_port.start(p_sequencer);", "parented starts"),
+        ("all.f", f"{reset}\n", "", "exactly once"),
     )
-    for replacements, expected_error in controls:
+    for path, old, new, expected_error in controls:
+        require(old in files[path], f"negative control cannot mutate {path}")
         try:
-            verify(files | replacements, profile, prefix)
+            verify(files | {path: files[path].replace(old, new, 1)}, profile, prefix)
         except LayerError as exc:
             require(expected_error in str(exc), f"negative control triggered the wrong rule: {exc}")
         else:
@@ -308,7 +285,7 @@ def run_gate(staged: bool) -> None:
         root = Path(tmp)
         source = staged_family(root / "index") if staged else ROOT / FAMILY
         profile = json.loads((source / CONTRACT).read_text(encoding="utf-8"))
-        require(profile["version"] == 3 and "check_status" in profile["sequences"], "unsupported sequence contract")
+        require(profile["version"] == 4 and "check_status" in profile["sequences"], "unsupported sequence contract")
         documentation = (source / "agent_structure.md").read_text(encoding="utf-8")
         verify_naming_review(profile, documentation)
         naming_rejected = naming_negative_controls(profile, documentation)

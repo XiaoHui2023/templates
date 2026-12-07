@@ -1,2 +1,10 @@
-{% from "sequence/declarations.jinja" import packet with context -%}
-{{ packet("reset_host_port_req", ["int unsigned phy_clock_hz"], "Creates the request for reset host port.") -}}
+class {{ class_prefix }}reset_host_port_req extends uvm_sequence_item;
+    int unsigned reset_us;
+    int unsigned recovery_us;
+    `uvm_object_utils({{ class_prefix }}reset_host_port_req)
+
+    // Creates the sequence request.
+    function new(string name = "{{ class_prefix }}reset_host_port_req");
+        super.new(name);
+    endfunction
+endclass

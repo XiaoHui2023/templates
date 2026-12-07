@@ -1,2 +1,9 @@
-{% from "sequence/declarations.jinja" import packet with context -%}
-{{ packet("reset_host_port_rsp", ["uvm_status_e status"], "Creates the result for reset host port.") -}}
+class {{ class_prefix }}reset_host_port_rsp extends uvm_sequence_item;
+    uvm_status_e status;
+    `uvm_object_utils({{ class_prefix }}reset_host_port_rsp)
+
+    // Creates the sequence response.
+    function new(string name = "{{ class_prefix }}reset_host_port_rsp");
+        super.new(name);
+    endfunction
+endclass
