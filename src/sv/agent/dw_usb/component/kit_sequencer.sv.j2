@@ -9,13 +9,6 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
         super.new(name, parent);
     endfunction
 
-    // Returns the current reset and interrupt levels and their match status.
-    extern task check_status(
-        output {{ class_prefix }}check_status_rsp status,
-        input bit expected_reset_n,
-        input bit expected_intr
-    );
-
     // Reads the selected RAL register and compares only the selected bits.
     // id_reg — Core ID register from the bound model.
     // map — Frontdoor map for the register.
@@ -74,21 +67,6 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
         output uvm_status_e status
     );
 endclass
-
-task {{ class_prefix }}kit_sequencer::check_status(
-    output {{ class_prefix }}check_status_rsp status,
-    input bit expected_reset_n,
-    input bit expected_intr
-);
-    {{ class_prefix }}check_status_seq seq;
-
-    seq = {{ class_prefix }}check_status_seq::type_id::create("seq");
-    seq.req = {{ class_prefix }}check_status_req::type_id::create("req");
-    seq.req.expected_reset_n = expected_reset_n;
-    seq.req.expected_intr = expected_intr;
-    seq.start(this);
-    status = seq.rsp;
-endtask
 
 task {{ class_prefix }}kit_sequencer::check_core_id(
     input uvm_reg id_reg,

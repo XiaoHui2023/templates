@@ -1,15 +1,6 @@
 {
-  "version": 4,
+  "version": 5,
   "sequences": {
-    "check_status": {
-      "layer": "operation",
-      "children": [],
-      "parameters": [
-        "status",
-        "expected_reset_n",
-        "expected_intr"
-      ]
-    },
     "check_core_id": {
       "layer": "operation",
       "children": [],
@@ -66,28 +57,10 @@
         "prefix": "Python 配置中缺少前缀的对象。"
       }
     },
-    "vif": {
-      "meaning": "接线用虚接口句柄",
-      "alternatives": {
-        "if": "SystemVerilog 保留字，且缺少 virtual 含义。"
-      }
-    },
     "status": {
       "meaning": "状态检查对象或操作状态输出，类型由签名区分",
       "alternatives": {
         "st": "与 IRQ 状态并列时不易读。"
-      }
-    },
-    "expected_reset_n": {
-      "meaning": "预期复位电平，低有效",
-      "alternatives": {
-        "expected_reset": "丢失低有效约定。"
-      }
-    },
-    "expected_intr": {
-      "meaning": "预期中断信号电平",
-      "alternatives": {
-        "intr": "无法区分期望与采样。"
       }
     },
     "max_packet_bytes": {

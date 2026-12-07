@@ -82,14 +82,11 @@ def verify_kit(source: str, prefix: str, sequences: dict) -> None:
                 and set(parts[3:launch_at]) == {f"{var}.req.{key} = {key}" for key in inputs},
                 f"{name}: kit can only copy inputs to req")
         copies = {f"{key} = {var}.rsp.{key}" for key in outputs}
-        if name == "check_status":
-            copies = {f"status = {var}.rsp"}
         require(len(parts[launch_at + 1:]) == len(outputs) and set(parts[launch_at + 1:]) == copies,
                 f"{name}: kit can only forward outputs from rsp")
 
 
-def verify_sequence(source: str, prefix: str, name: str, record: dict, layers: dict[str, str],
-                    request: str, response: str) -> None:
+def verify_sequence(source: str, prefix: str, name: str, record: dict, layers: dict[str, str]) -> None:
     """Constrain a sequence to its own behavior or to declared lower-level sequences."""
     code = without_comments(source)
     require(not re.search(r"\bkit_sequencer\b|\w+_kit_sequencer\b|\$cast\s*\(", code),
@@ -131,7 +128,6 @@ def verify_sequence(source: str, prefix: str, name: str, record: dict, layers: d
 def verify_operation(code: str, name: str) -> None:
     """Require target inputs to reach the operation without fixed platform values."""
     required = {
-        "check_status": ("p_sequencer.settings.vif",),
         "check_core_id": (
             "p_sequencer.settings.regmodel",
             "req.id_reg.read(rsp.status, rsp.actual_id, UVM_FRONTDOOR, req.map, this)",
@@ -148,7 +144,7 @@ def verify_operation(code: str, name: str) -> None:
 def verify_naming_review(profile: dict, documentation: str) -> None:
     """Require a usage review for every documented field, type, and named argument."""
     signatures = profile["sequences"]
-    names = {"class_prefix", "vif", "regmodel"}
+    names = {"class_prefix", "regmodel"}
     for name, entry in signatures.items():
         parameters = entry["parameters"]
         signature = f"`{name}({', '.join(parameters)})`"
@@ -214,7 +210,7 @@ def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
                 f"{name}: filelist must order base, req, rsp, body, and kit")
         sequences_files.update((req, rsp, body))
         endpoints[name] = body
-        verify_sequence(files[body], prefix, name, record, layers, files[req], files[rsp])
+        verify_sequence(files[body], prefix, name, record, layers)
     for name, record in sequences.items():
         require(all(position[endpoints[child]] < position[endpoints[name]] for child in record["children"]),
                 f"{name}: child sequence must be compiled first")
@@ -223,7 +219,12 @@ def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
     verify_kit(files[KIT], prefix, sequences)
     settings = without_comments(files[SETTINGS])
     require(re.search(r"\buvm_reg_block\s+regmodel\s*;", settings) is not None, "settings must expose the injected RAL model")
-    require(not any(path.startswith("core/") for path in files), "target register definitions do not belong in the skeleton")
+    topology = [without_comments(files[path]) for path in (SETTINGS, SEQUENCER)]
+    require(not any(path.startswith("top/") for path in files)
+            and all(re.search(r"\b(?:virtual\s+\w*interface|vif|reset_n)\b", code) is None for code in topology),
+            "RAL-only agent must not require DUT signal bindings")
+    infrastructure = {"import.sv", SETTINGS, SEQUENCER, "sequence/base.sv", KIT, "component/agent.sv"}
+    require(set(entries) == infrastructure | sequences_files, "filelist contains an unowned source")
     require(not any(re.search(r"\b\w*reg_bus\b|\bCORE_ID(?:_MASK)?\b", without_comments(code))
                     for path, code in files.items() if path.endswith(".sv")),
             "custom register bus or fixed core ID")
@@ -236,6 +237,7 @@ def negative_controls(files: dict[str, str], profile: dict, prefix: str) -> int:
     transfer = "sequence/operation/transfer/op.sv"
     flow = "sequence/flow/host_init/flow.sv"
     controls = (
+        (SETTINGS, "uvm_reg_block regmodel;", "uvm_reg_block regmodel; bit reset_n;", "DUT signal bindings"),
         (SETTINGS, "uvm_reg_block regmodel;", "int regmodel;", "injected RAL model"),
         (core_id, "req.expected_id & req.id_mask", "'h4f542000", "caller-provided inputs"),
         (reset, "#(req.reset_us * 1us)", "#(50ms)", "caller-provided inputs"),
@@ -252,7 +254,15 @@ def negative_controls(files: dict[str, str], profile: dict, prefix: str) -> int:
             require(expected_error in str(exc), f"negative control triggered the wrong rule: {exc}")
         else:
             raise LayerError(f"negative control escaped: {expected_error}")
-    return len(controls)
+    orphan = "unused_helper.sv"
+    try:
+        verify(files | {orphan: "class unused_helper; endclass", "all.f": files["all.f"].rstrip() + "\n" + orphan + "\n"},
+               profile, prefix)
+    except LayerError as exc:
+        require("unowned source" in str(exc), f"unowned source triggered the wrong rule: {exc}")
+    else:
+        raise LayerError("unowned source escaped")
+    return len(controls) + 1
 
 
 def renderer() -> str:
@@ -285,7 +295,7 @@ def run_gate(staged: bool) -> None:
         root = Path(tmp)
         source = staged_family(root / "index") if staged else ROOT / FAMILY
         profile = json.loads((source / CONTRACT).read_text(encoding="utf-8"))
-        require(profile["version"] == 4 and "check_status" in profile["sequences"], "unsupported sequence contract")
+        require(profile["version"] == 5 and "check_core_id" in profile["sequences"], "unsupported sequence contract")
         documentation = (source / "agent_structure.md").read_text(encoding="utf-8")
         verify_naming_review(profile, documentation)
         naming_rejected = naming_negative_controls(profile, documentation)

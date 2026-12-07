@@ -11,15 +11,15 @@ class {{ class_prefix }}sequencer extends uvm_sequencer;
         super.new(name, parent);
     endfunction
 
-    // Resolves the settings and requires a bound controller interface.
+    // Resolves the settings supplied by the agent.
     extern function void build_phase(uvm_phase phase);
 endclass
 
 function void {{ class_prefix }}sequencer::build_phase(uvm_phase phase);
     super.build_phase(phase);
     if (!uvm_config_db #({{ class_prefix }}settings)::get(this, "", "settings", settings)
-            || settings == null || settings.vif == null) begin
-        `uvm_fatal("DW_USB_SETTINGS", "Bind the controller interface to agent.settings.vif before build")
+            || settings == null) begin
+        `uvm_fatal("DW_USB_SETTINGS", "DW USB settings must be available before build")
         return;
     end
 endfunction

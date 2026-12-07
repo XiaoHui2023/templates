@@ -1,10 +1,9 @@
 # DW USB Agent 结构与配置
 
-`models.py` 的 `class_prefix` 只配置生成的 SV 类名前缀，默认 `dw_usb_`。父组件在 Agent 的构建阶段前设置 `agent.settings.vif` 和需要寄存器访问时的 `agent.settings.regmodel`。寄存器模型类型为 `uvm_reg_block`，接收环境已有模型。
+`models.py` 的 `class_prefix` 只配置生成的 SV 类名前缀，默认 `dw_usb_`。需要寄存器访问时，父组件在 Agent 构建前传入 `agent.settings.regmodel`。寄存器模型类型为 `uvm_reg_block`，接收环境已有模型。
 
 | 层 | `agent.sqr` 任务 | 用途 |
 | --- | --- | --- |
-| Operation | `check_status(status, expected_reset_n, expected_intr)` | 检查测试平台信号。 |
 | Operation | `check_core_id(id_reg, map, id_mask, expected_id, actual_id, status)` | 通过指定的 RAL map 读 Core ID 并做掩码比较。 |
 | Operation | `reset_host_port(reset_us, recovery_us, status)` | 按调用者提供的时间执行复位骨架。 |
 | Operation | `transfer(endpoint_addr, max_packet_bytes, length_bytes, status)` | 将端点地址、最大包长和请求长度交给目标 Sequence。 |
