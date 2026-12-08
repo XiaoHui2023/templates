@@ -7,11 +7,12 @@ class {{ class_prefix }}switch_bus_seq extends {{ class_prefix }}base_seq;
     rand bus_speed_mode_e bus_speed_mode; // 总线速率模式
     rand int data_width; // 数据位宽
 {%- if is_emmc %}
-    rand bit measure_link_delay;
+    rand bit apply_link_phase;
 
     localparam int transition_frequency_hz = 6000000;
 {%- endif %}
 
+    // Initializes the bus switch sequence.
     function new(string name = "{{ class_prefix }}switch_bus_seq");
         super.new(name);
     endfunction
@@ -20,16 +21,14 @@ class {{ class_prefix }}switch_bus_seq extends {{ class_prefix }}base_seq;
         soft bus_speed_mode == settings.boot_cfg.default_bus_speed_mode;
         soft data_width == settings.boot_cfg.default_data_width;
 {%- if is_emmc %}
-        soft measure_link_delay == 0;
+        soft apply_link_phase == 0;
 {%- endif %}
     }
 
     {{ class_prefix }}frequence_set_operation_seq freq_set_seq;
 
+    // Negotiates card mode before updating the target clock.
     extern task body();
-{%- if is_emmc %}
-    extern local task set_transition_frequency();
-{%- endif %}
 
     `uvm_object_utils_begin({{ class_prefix }}switch_bus_seq)
         `uvm_field_enum(bus_speed_mode_e, bus_speed_mode, UVM_ALL_ON)
@@ -52,30 +51,10 @@ task {{ class_prefix }}switch_bus_seq::body();
     */
     {{ class_prefix }}switch_hs_timing_command_seq switch_hs_timing_seq;
     {{ class_prefix }}switch_bus_width_command_seq switch_bus_width_seq;
-    longint link_delay_fs;
-    string link_measurement_problem;
 
-    link_delay_fs = -1;
-    link_measurement_problem = "";
-    if (!measure_link_delay || p_sequencer.vif == null) begin
-        if (measure_link_delay)
-            link_measurement_problem = "link CLK observation interface is not configured";
-        set_transition_frequency();
-    end else begin
-        event ready;
-
-        fork
-            begin
-                p_sequencer.vif.monitor_if.link_clock_if.measure_low_speed(
-                    transition_frequency_hz, ready, link_delay_fs, link_measurement_problem);
-                -> ready;
-            end
-            begin
-                wait (ready.triggered);
-                set_transition_frequency();
-            end
-        join
-    end
+    `uvm_do_with(freq_set_seq, {
+        freq_set_request.frequence == local::transition_frequency_hz;
+    })
 
     // 过渡状态 (仅双工需要)
     if(bus_speed_mode inside {HIGH_SPEED_DDR, HS400})
@@ -95,10 +74,7 @@ task {{ class_prefix }}switch_bus_seq::body();
     })
 
     `uvm_create(freq_set_seq)
-    if (link_measurement_problem != "")
-        `uvm_error("CLOCK_PHASE", link_measurement_problem)
-    else
-        freq_set_seq.link_delay_fs = link_delay_fs;
+    freq_set_seq.apply_link_phase = apply_link_phase;
     `uvm_rand_send(freq_set_seq)
 
     {%- elif is_sdcard %}
@@ -132,13 +108,5 @@ task {{ class_prefix }}switch_bus_seq::body();
     `uvm_do(freq_set_seq)
     {%- endif %}
 endtask
-
-{%- if is_emmc %}
-task {{ class_prefix }}switch_bus_seq::set_transition_frequency();
-    `uvm_do_with(freq_set_seq, {
-        freq_set_request.frequence == local::transition_frequency_hz;
-    })
-endtask
-{%- endif %}
 
 `endif

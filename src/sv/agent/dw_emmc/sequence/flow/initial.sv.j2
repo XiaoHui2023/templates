@@ -6,9 +6,6 @@ class {{ class_prefix }}initial_seq extends {{ class_prefix }}base_seq;
 
     {{ class_prefix }}yield pre_switch_yield; // 切换前让渡
     {{ class_prefix }}yield post_switch_yield; // 切换后让渡
-{%- if is_emmc %}
-    bit measure_link_delay;
-{%- endif %}
 
     // Initializes card setup and its switch delays.
     function new(string name = "{{ class_prefix }}initial_seq");
@@ -45,8 +42,7 @@ task {{ class_prefix }}initial_seq::body();
     // 上电 (先产生时钟)
 {%- if is_emmc %}
     `uvm_create(power_up_seq)
-    if (measure_link_delay)
-        power_up_seq.link_clock_frequency_hz = freq;
+    power_up_seq.link_clock_frequency_hz = freq;
     `uvm_rand_send(power_up_seq)
 {%- else %}
     `uvm_do(power_up_seq)

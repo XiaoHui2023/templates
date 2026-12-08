@@ -5,16 +5,20 @@ class {{ class_prefix }}frequence_set_operation_seq extends {{ class_prefix }}ba
 
     rand {{ class_prefix }}frequence_set_request freq_set_request;
 {%- if is_emmc %}
-    longint link_delay_fs = -1; // Negative means no valid measurement.
+    bit apply_link_phase;
 {%- endif %}
 
+    // Initializes the frequency operation.
     function new(string name = "{{ class_prefix }}frequence_set_operation_seq");
         super.new(name);
     endfunction
 
+    // Prepares the request before solving its constraints.
     extern function void pre_randomize();
+    // Applies a valid initialization measurement before changing frequency.
     extern task body();
 {%- if is_emmc %}
+    // Converts the cached propagation delay and invokes the platform callback.
     extern local task apply_measured_link_phase(input int frequency_hz);
 {%- endif %}
 
@@ -32,7 +36,7 @@ endfunction
 
 task {{ class_prefix }}frequence_set_operation_seq::body();
 {%- if is_emmc %}
-    if (link_delay_fs >= 0)
+    if (apply_link_phase && p_sequencer.vif != null)
         apply_measured_link_phase(freq_set_request.frequence);
 {%- endif %}
     p_sequencer.set_frequence(freq_set_request.frequence);
@@ -42,10 +46,13 @@ endtask
 task {{ class_prefix }}frequence_set_operation_seq::apply_measured_link_phase(input int frequency_hz);
     uvm_callback_iter#({{ class_prefix }}sequencer, {{ class_prefix }}callback) callbacks;
     {{ class_prefix }}callback cb;
-    longint period_fs;
+    longint period_fs, link_delay_fs;
     real one_way_deg;
     bit applied;
 
+    link_delay_fs = p_sequencer.vif.monitor_if.link_clock_if.measured_delay_fs;
+    if (link_delay_fs < 0)
+        return;
     if (frequency_hz <= 0) begin
         `uvm_error("CLOCK_PHASE", $sformatf("invalid target clock frequency %0d Hz", frequency_hz))
         return;

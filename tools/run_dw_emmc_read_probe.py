@@ -120,8 +120,8 @@ def run_inline_phase_probe(generated):
         result = subprocess.run([binary], capture_output=True, text=True, timeout=5, cwd=work)
         if result.returncode or "INLINE_PHASE_PROBE_PASS" not in result.stdout:
             raise RuntimeError(result.stdout + result.stderr)
-        print("PASS link CLK: 15 ns at 6 MHz; zero and reversed delay; "
-              "missing marker and stopped clock; reuse success and failure without resampling")
+        print("PASS link CLK: 15 ns at 400 kHz; zero and reversed delay; "
+              "unconnected and stopped taps; no retry after timeout or a zero budget")
 
 
 def run_sequence_prediction_probe(generated):

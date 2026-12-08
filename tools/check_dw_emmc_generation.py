@@ -71,22 +71,31 @@ def verify(files, controller, card, dma, clock):
     if any("max_link_delay_ps" in files[path] for path in sources):
         raise ValueError("link phase must not require a manually configured propagation bound")
     if card == "emmc" and (
-        not re.search(r"if \(link_delay_fs >= 0\)\s*"
+        any(re.search(r"\b(?:measure_low_speed|measure_target_period)\b", files[path]) for path in sources)
+        or {path for path in sources if "link_clock_if.measure_active_clock(" in files[path]}
+        != {"sequence/operation/power_up/op.sv"}
+        or power_up.count("link_clock_if.measure_active_clock(") != 1
+        or not re.search(r"`uvm_create\(power_up_seq\)\s*power_up_seq\.link_clock_frequency_hz = freq;\s*"
+                         r"`uvm_rand_send\(power_up_seq\)", initial)
+        or not re.search(r"if \(measurement_attempted\)\s*return;\s*measurement_attempted = 1;\s*"
+                         r"if \(frequency_hz <= 0 \|\| budget_ns <= 0\)", files[service_path])
+        or "longint measured_delay_fs = -1;" not in files[service_path]
+        or "remaining = deadline - $realtime;" not in power_up
+        or re.search(r"\bforce\b", files[service_path])
+    ):
+        raise ValueError("link delay must be attempted once, unconditionally during initialization only")
+    if card == "emmc" and (
+        not re.search(r"if \(apply_link_phase && p_sequencer\.vif != null\)\s*"
                       r"apply_measured_link_phase\(freq_set_request\.frequence\);\s*"
                       r"p_sequencer\.set_frequence\(freq_set_request\.frequence\);", freq_set)
+        or not re.search(r"link_delay_fs = p_sequencer\.vif\.monitor_if\.link_clock_if\.measured_delay_fs;\s*"
+                         r"if \(link_delay_fs < 0\)\s*return;", freq_set)
         or not re.search(r"one_way_deg = 360\.0 \* real'\(link_delay_fs\) \* real'\(frequency_hz\) / 1\.0e15;\s*"
                          r"cb\.apply_link_phase\([^;]*one_way_deg, 2\.0 \* one_way_deg, applied\);", freq_set)
         or freq_set.count("cb.apply_link_phase(") != 1
-        or "measure_link_delay == local::auto_clock_phase;" not in phase_flow
-        or "initial_seq.measure_link_delay = auto_clock_phase;" not in phase_flow
-        or "power_up_seq.link_clock_frequency_hz = freq;" not in initial
-        or power_up.count("link_clock_if.measure_active_clock(") != 1
-        or "remaining = deadline - $realtime;" not in power_up
+        or "apply_link_phase == local::auto_clock_phase;" not in phase_flow
         or speed_flow.count(phase_route) != 1
-        or switch_bus.count("link_clock_if.measure_low_speed(") != 1
-        or not re.search(r"freq_set_seq\.link_delay_fs = link_delay_fs;\s*`uvm_rand_send\(freq_set_seq\)", switch_bus)
-        or any("measure_target_period" in files[path] for path in sources)
-        or re.search(r"\bforce\b", files[service_path])
+        or not re.search(r"freq_set_seq\.apply_link_phase = apply_link_phase;\s*`uvm_rand_send\(freq_set_seq\)", switch_bus)
     ):
         raise ValueError("link phase must use the frequency request before applying that same frequency")
     if card != "emmc" and any(re.search(r"\b(?:auto_clock_phase|apply_link_phase|measure_link_delay|measure_active_clock|link_clock_if|link_delay_fs)\b",
@@ -159,13 +168,23 @@ def main():
                             "apply_measured_link_phase(freq_set_request.frequence);",
                             "apply_measured_link_phase(200000000);")},
                         {freq_set: files[freq_set].replace(
-                            "    if (link_delay_fs >= 0)",
+                            "    if (apply_link_phase && p_sequencer.vif != null)",
                             "    p_sequencer.set_frequence(freq_set_request.frequence);\n"
-                            "    if (link_delay_fs >= 0)", 1).replace(
+                            "    if (apply_link_phase && p_sequencer.vif != null)", 1).replace(
                             "\n    p_sequencer.set_frequence(freq_set_request.frequence);\nendtask",
                             "\nendtask", 1)},
                         {"top/link_clock_interface.sv": files["top/link_clock_interface.sv"] +
                          "\nmodule obsolete_observer; task measure_target_period(); endtask endmodule"},
+                        {"sequence/flow/initial.sv": files["sequence/flow/initial.sv"].replace(
+                            "power_up_seq.link_clock_frequency_hz = freq;",
+                            "if (measure_link_delay) power_up_seq.link_clock_frequency_hz = freq;")},
+                        {"sequence/flow/switch_bus.sv": files["sequence/flow/switch_bus.sv"].replace(
+                            "freq_set_seq.apply_link_phase = apply_link_phase;",
+                            "p_sequencer.vif.monitor_if.link_clock_if.measure_active_clock(6000000, 10000);\n"
+                            "    freq_set_seq.apply_link_phase = apply_link_phase;")},
+                        {"top/link_clock_interface.sv": files["top/link_clock_interface.sv"].replace(
+                            "measurement_attempted = 1;", "")},
+                        {freq_set: files[freq_set].replace("if (link_delay_fs < 0)", "if (link_delay_fs == 0)")},
                     )
                     for mutation in mutations:
                         try:

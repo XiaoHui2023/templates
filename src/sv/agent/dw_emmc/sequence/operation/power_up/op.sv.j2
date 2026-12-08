@@ -219,22 +219,24 @@ task {{ class_prefix }}power_up_operation_seq::wait_done();
 {%- if is_emmc %}
     realtime deadline, remaining;
 {%- endif %}
-    // 首次上电需等待
-    if (ctx.has_power_up)
-        return;
-
-    `uvm_info("", $psprintf("wait %0d ns for first power-up", settings.boot_cfg.power_up_time_ns), UVM_LOW)
 {%- if is_emmc %}
-    if (link_clock_frequency_hz > 0 && p_sequencer.vif != null && settings.boot_cfg.power_up_time_ns > 0) begin
+    if (link_clock_frequency_hz > 0 && p_sequencer.vif != null) begin
         deadline = $realtime + settings.boot_cfg.power_up_time_ns * 1ns;
         p_sequencer.vif.monitor_if.link_clock_if.measure_active_clock(
             link_clock_frequency_hz, settings.boot_cfg.power_up_time_ns);
+        if (ctx.has_power_up)
+            return;
         remaining = deadline - $realtime;
         if (remaining > 0)
             #(remaining);
         return;
     end
 {%- endif %}
+    // 首次上电需等待
+    if (ctx.has_power_up)
+        return;
+
+    `uvm_info("", $psprintf("wait %0d ns for first power-up", settings.boot_cfg.power_up_time_ns), UVM_LOW)
     #(settings.boot_cfg.power_up_time_ns * 1ns);
 endtask
 
