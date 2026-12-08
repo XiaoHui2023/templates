@@ -6,12 +6,10 @@ class {{ class_prefix }}sequencer extends uvm_sequencer;
 
     {{ class_prefix }}settings settings;
 
-    // Creates the base sequencer.
     function new(string name = "{{ class_prefix }}sequencer", uvm_component parent = null);
         super.new(name, parent);
     endfunction
 
-    // Resolves the settings supplied by the agent.
     extern function void build_phase(uvm_phase phase);
 endclass
 

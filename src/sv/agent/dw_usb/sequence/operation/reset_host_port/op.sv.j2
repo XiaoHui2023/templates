@@ -4,17 +4,15 @@ class {{ class_prefix }}reset_host_port_seq extends {{ class_prefix }}base_seq #
     localparam int unsigned MIN_ROOT_RESET_US = 50_000;
     localparam int unsigned MIN_RESET_RECOVERY_US = 10_000;
 
-    // Creates the sequence.
     function new(string name = "{{ class_prefix }}reset_host_port_seq");
         super.new(name);
     endfunction
 
-    // Applies the requested reset hold and recovery durations.
+    // 控制连续根端口复位，时序下限见 USB 2.0 §7.1.7.5。
     extern virtual task body();
 
-    // Drives the selected host-port reset through the target register model.
-    // asserted — Requested reset state.
-    // status — Result returned by the target implementation.
+    // 目标工程覆写此任务，处理端口寄存器的写一清零位。
+    // asserted — 置 1 时发起复位，置 0 时释放。
     virtual task set_port_reset(input bit asserted, output uvm_status_e status);
         status = UVM_NOT_OK;
     endtask

@@ -1,12 +1,11 @@
 class {{ class_prefix }}check_core_id_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}check_core_id_req, {{ class_prefix }}check_core_id_rsp);
     `uvm_object_utils({{ class_prefix }}check_core_id_seq)
 
-    // Creates the sequence.
     function new(string name = "{{ class_prefix }}check_core_id_seq");
         super.new(name);
     endfunction
 
-    // Reads the selected RAL register and compares only the selected bits.
+    // 寄存器必须属于当前 Agent 的 RAL 模型，避免访问其他实例。
     extern virtual task body();
 endclass
 

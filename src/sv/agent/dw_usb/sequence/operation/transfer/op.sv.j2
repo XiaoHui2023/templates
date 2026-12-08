@@ -1,17 +1,13 @@
 class {{ class_prefix }}transfer_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}transfer_req, {{ class_prefix }}transfer_rsp);
     `uvm_object_utils({{ class_prefix }}transfer_seq)
 
-    // Creates the sequence.
     function new(string name = "{{ class_prefix }}transfer_seq");
         super.new(name);
     endfunction
 
-    // Passes an explicit packet size and length to the target sequence.
     extern virtual task body();
 
-    // Runs the target-specific transfer using the request as supplied.
-    // xfer — Endpoint, configured packet size, and requested length.
-    // status — Result returned by the target implementation.
+    // 目标工程覆写此任务，按端点速率和传输类型校验包长。
     virtual task run_transfer(input {{ class_prefix }}transfer_req xfer, output uvm_status_e status);
         status = UVM_NOT_OK;
     endtask

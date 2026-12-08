@@ -5,9 +5,8 @@ class {{ class_prefix }}settings extends uvm_object;
     `uvm_object_utils({{ class_prefix }}settings)
 
     uvm_reg_block regmodel;
-    bit allow_short_reset = 0; // Enables reduced root-port timing in simulation.
+    bit allow_short_reset = 0; // 仅供缩短仿真时序。
 
-    // Creates the settings object for one controller instance.
     function new(string name = "{{ class_prefix }}settings");
         super.new(name);
     endfunction

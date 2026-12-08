@@ -4,18 +4,11 @@
 class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
     `uvm_component_utils({{ class_prefix }}kit_sequencer)
 
-    // Creates the sequencer with controller operations.
     function new(string name = "{{ class_prefix }}kit_sequencer", uvm_component parent = null);
         super.new(name, parent);
     endfunction
 
-    // Reads the selected RAL register and compares only the selected bits.
-    // id_reg — Core ID register from the bound model.
-    // map — Frontdoor map for the register.
-    // id_mask — Bits participating in the comparison.
-    // expected_id — Expected Core ID value.
-    // actual_id — Word returned by the register read.
-    // status — Operation or flow result.
+    // 前门读回实际值，掩码同时用于读值和期望值。
     extern task check_core_id(
         input uvm_reg id_reg,
         input uvm_reg_map map,
@@ -25,21 +18,14 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
         output uvm_status_e status
     );
 
-    // Applies the requested reset hold and recovery durations.
-    // reset_us — Reset hold time in microseconds.
-    // recovery_us — Recovery time in microseconds.
-    // status — Operation or flow result.
+    // 低于根端口标准时序时，需显式开启加速复位。
     extern task reset_host_port(
         input int unsigned reset_us,
         input int unsigned recovery_us,
         output uvm_status_e status
     );
 
-    // Passes an explicit packet size and length to the target sequence.
-    // endpoint_addr — USB endpoint address, including direction.
-    // max_packet_bytes — Maximum packet size in bytes for the selected endpoint.
-    // length_bytes — Requested transfer length in bytes.
-    // status — Operation or flow result.
+    // endpoint_addr — 位 7 表示方向，其余有效位为端点号。
     extern task transfer(
         input bit [7:0] endpoint_addr,
         input int unsigned max_packet_bytes,
@@ -47,15 +33,7 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
         output uvm_status_e status
     );
 
-    // Checks the selected ID before starting host port reset.
-    // id_reg — Core ID register from the bound model.
-    // map — Frontdoor map for the register.
-    // id_mask — Bits participating in the comparison.
-    // expected_id — Expected Core ID value.
-    // reset_us — Reset hold time in microseconds.
-    // recovery_us — Recovery time in microseconds.
-    // actual_id — Word returned by the register read.
-    // status — Operation or flow result.
+    // ID 校验失败时停止，端口保持原状态。
     extern task host_init(
         input uvm_reg id_reg,
         input uvm_reg_map map,

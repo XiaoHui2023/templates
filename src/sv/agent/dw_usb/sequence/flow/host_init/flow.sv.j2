@@ -1,12 +1,10 @@
 class {{ class_prefix }}host_init_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}host_init_req, {{ class_prefix }}host_init_rsp);
     `uvm_object_utils({{ class_prefix }}host_init_seq)
 
-    // Creates the sequence.
     function new(string name = "{{ class_prefix }}host_init_seq");
         super.new(name);
     endfunction
 
-    // Checks the selected ID before starting host port reset.
     extern virtual task body();
 endclass
 

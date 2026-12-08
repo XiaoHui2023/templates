@@ -12,6 +12,9 @@ import subprocess
 import tempfile
 
 
+from check_sv_comments import comment_issues
+
+
 ROOT = Path(__file__).resolve().parents[1]
 FAMILY = "src/sv/agent/dw_usb"
 CONTRACT = "sequence.contract.json"
@@ -196,6 +199,10 @@ def naming_negative_controls(profile: dict, documentation: str) -> int:
 
 def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
     """Check the generated set, filelist order, shortcut routing, and allowed dependencies."""
+    for path, source in files.items():
+        if path.endswith(".sv"):
+            issues = comment_issues(source)
+            require(not issues, f"{path}: generated comment violates style: {issues}")
     sequences = profile["sequences"]
     layers = {name: item["layer"] for name, item in sequences.items()}
     entries = files["all.f"].splitlines()
@@ -243,6 +250,7 @@ def negative_controls(files: dict[str, str], profile: dict, prefix: str) -> int:
     transfer = "sequence/operation/transfer/op.sv"
     flow = "sequence/flow/host_init/flow.sv"
     controls = (
+        (SETTINGS, "uvm_reg_block regmodel;", "uvm_reg_block regmodel; // The register model.", "generated comment"),
         (SETTINGS, "allow_short_reset = 0", "allow_short_reset = 1", "short reset must be opt-in"),
         (reset, "req.recovery_us < MIN_RESET_RECOVERY_US", "0", "caller-provided inputs"),
         (SETTINGS, "uvm_reg_block regmodel;", "uvm_reg_block regmodel; bit reset_n;", "DUT signal bindings"),
