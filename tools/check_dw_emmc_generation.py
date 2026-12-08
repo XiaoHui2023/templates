@@ -57,9 +57,12 @@ def verify(files, controller, card, dma, clock):
     phase_argument = re.search(r"extern task rw_test\([^\n]*, bit auto_clock_phase = 0\);", kit)
     phase_route = "auto_clock_phase == local::auto_clock_phase;"
     if (bool(phase_argument) != (card == "emmc")
-        or kit.count(phase_route) != int(card == "emmc")):
+        or kit.count(phase_route) != 2 * int(card == "emmc")):
         raise ValueError("incorrect rw_test phase switch default or route")
     phase_flow = files["sequence/test/rw.sv"]
+    speed_flow = files["sequence/test/speed_mode.sv"]
+    initial = files["sequence/flow/initial.sv"]
+    power_up = files["sequence/operation/power_up/op.sv"]
     switch_bus = files["sequence/flow/switch_bus.sv"]
     freq_set = files["sequence/operation/frequence_set/op.sv"]
     service_path = "top/link_clock_interface.sv"
@@ -75,13 +78,18 @@ def verify(files, controller, card, dma, clock):
                          r"cb\.apply_link_phase\([^;]*one_way_deg, 2\.0 \* one_way_deg, applied\);", freq_set)
         or freq_set.count("cb.apply_link_phase(") != 1
         or "measure_link_delay == local::auto_clock_phase;" not in phase_flow
+        or "initial_seq.measure_link_delay = auto_clock_phase;" not in phase_flow
+        or "power_up_seq.link_clock_frequency_hz = freq;" not in initial
+        or power_up.count("link_clock_if.measure_active_clock(") != 1
+        or "remaining = deadline - $realtime;" not in power_up
+        or speed_flow.count(phase_route) != 1
         or switch_bus.count("link_clock_if.measure_low_speed(") != 1
         or not re.search(r"freq_set_seq\.link_delay_fs = link_delay_fs;\s*`uvm_rand_send\(freq_set_seq\)", switch_bus)
         or any("measure_target_period" in files[path] for path in sources)
         or re.search(r"\bforce\b", files[service_path])
     ):
         raise ValueError("link phase must use the frequency request before applying that same frequency")
-    if card != "emmc" and any(re.search(r"\b(?:auto_clock_phase|apply_link_phase|measure_link_delay|link_clock_if|link_delay_fs)\b",
+    if card != "emmc" and any(re.search(r"\b(?:auto_clock_phase|apply_link_phase|measure_link_delay|measure_active_clock|link_clock_if|link_delay_fs)\b",
                                        files[path]) for path in sources):
         raise ValueError("phase code leaked outside eMMC")
 
@@ -137,6 +145,13 @@ def main():
                     freq_set = "sequence/operation/frequence_set/op.sv"
                     mutations = (
                         {kit: files[kit].replace("bit auto_clock_phase = 0", "bit auto_clock_phase = 1")},
+                        {kit: files[kit].replace(
+                            "\n        auto_clock_phase == local::auto_clock_phase;", "", 1)},
+                        {"sequence/test/speed_mode.sv": files["sequence/test/speed_mode.sv"].replace(
+                            "auto_clock_phase == local::auto_clock_phase;", "auto_clock_phase == 0;")},
+                        {"sequence/operation/power_up/op.sv": files["sequence/operation/power_up/op.sv"].replace(
+                            "remaining = deadline - $realtime;",
+                            "remaining = settings.boot_cfg.power_up_time_ns * 1ns;")},
                         {"sequence/base.sv": files["sequence/base.sv"].replace(
                             "root_map.set_auto_predict(1);", "root_map.set_auto_predict(0);")},
                         {freq_set: files[freq_set].replace("2.0 * one_way_deg", "one_way_deg")},

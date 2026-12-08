@@ -19,7 +19,7 @@
 
 ## Kit 调用
 
-`kit_sequencer.speed_mode_test()` 开放同名开关参数。默认值与 `speed_mode_test_seq` 一致：每种速度只打开最大支持位宽，其他支持位宽默认关闭。
+`kit_sequencer.speed_mode_test()` 开放同名开关参数。eMMC 可传入 `.auto_clock_phase(1)` 为每轮读写启用调相，默认关闭。各轮共用有效链路延迟，在设置本轮目标频率前调用调相回调。
 
 ```systemverilog
 env.emmc_agent.sqr.speed_mode_test(
@@ -39,6 +39,5 @@ SD/SDIO 按电压和能力位选择 `DS`、`HS`、`SDR12`、`SDR25`、`SDR50`、
 ## 关键点
 
 - 该测试是速度模式覆盖测试，不随机选择读写路径。
-- 每个速度点都执行同一类多块写读主路径，避免不同速度点覆盖面不一致。
 - 默认每种速度只打开最大数据位宽；其他支持位宽默认关闭，但可以单独打开。
 - scoreboard 比较由 `rw_test_seq` 内部完成。

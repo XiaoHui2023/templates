@@ -188,8 +188,16 @@ function void {{ class_prefix }}rw_test_seq::post_randomize();
 endfunction
 
 task {{ class_prefix }}rw_test_seq::body();
+{%- if is_emmc %}
+    if (!ctx.has_initialized) begin
+        `uvm_create(initial_seq)
+        initial_seq.measure_link_delay = auto_clock_phase;
+        `uvm_rand_send(initial_seq)
+    end
+{%- else %}
     if(!ctx.has_initialized)
         `uvm_do(initial_seq)
+{%- endif %}
 
     `uvm_do_with(switch_bus_seq,{
         bus_speed_mode == local::bus_speed_mode;

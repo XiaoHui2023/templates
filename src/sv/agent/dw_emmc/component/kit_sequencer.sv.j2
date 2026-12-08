@@ -44,7 +44,8 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
         bit enable_high_speed_ddr_8bit = 1,
         bit enable_hs200_4bit = 0,
         bit enable_hs200_8bit = 1,
-        bit enable_hs400_8bit = 1
+        bit enable_hs400_8bit = 1,
+        bit auto_clock_phase = 0
     );
 {%- elif is_sd %}
     extern task speed_mode_test(
@@ -267,7 +268,8 @@ task {{ class_prefix }}kit_sequencer::speed_mode_test(
     bit enable_high_speed_ddr_8bit = 1,
     bit enable_hs200_4bit = 0,
     bit enable_hs200_8bit = 1,
-    bit enable_hs400_8bit = 1
+    bit enable_hs400_8bit = 1,
+    bit auto_clock_phase = 0
 );
     {{ class_prefix }}speed_mode_test_seq seq;
 
@@ -285,6 +287,7 @@ task {{ class_prefix }}kit_sequencer::speed_mode_test(
         enable_hs200_4bit == local::enable_hs200_4bit;
         enable_hs200_8bit == local::enable_hs200_8bit;
         enable_hs400_8bit == local::enable_hs400_8bit;
+        auto_clock_phase == local::auto_clock_phase;
     })
         `uvm_fatal("KIT", "speed_mode_test_seq randomize failed")
     seq.start(this);

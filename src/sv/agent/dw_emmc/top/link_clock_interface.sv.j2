@@ -13,13 +13,14 @@ interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire
     longint measured_delay_fs;
     string measurement_problem;
 
-    // Anchor each tap to the change of cadence caused by the low-speed switch.
+    // Captures running-clock edges or aligns both taps to the low-speed switch.
     task automatic collect_low_speed(
         input longint nominal_period_fs,
         input event ready,
         output longint samples[2][sample_count],
         output longint marker_interval_fs[2],
-        output string problem
+        output string problem,
+        input bit running_clock
     );
         logic [1:0] previous, current;
         longint now_fs, interval_fs;
@@ -50,7 +51,10 @@ interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire
             foreach (count[i]) begin
                 if (current[i] && !previous[i] && count[i] < sample_count) begin
                     interval_fs = now_fs - last_rise_fs[i];
-                    if (last_rise_fs[i] >= 0) begin
+                    if (running_clock) begin
+                        samples[i][count[i]] = now_fs;
+                        count[i]++;
+                    end else if (last_rise_fs[i] >= 0) begin
                         have_interval[i] = 1;
                         if (armed) begin
                             if (interval_fs < nominal_period_fs * 4 / 5 ||
@@ -67,13 +71,14 @@ interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire
                 end
             end
             previous = current;
-            if (!armed && have_interval[0] && have_interval[1]) begin
+            if (!running_clock && !armed && have_interval[0] && have_interval[1]) begin
                 armed = 1;
                 -> ready;
             end
         end
     endtask
 
+    // Checks every sampled interval against the reference period.
     function automatic longint stable_period(
         input longint samples[sample_count],
         input longint reference_fs = 0
@@ -93,6 +98,7 @@ interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire
         return period_fs;
     endfunction
 
+    // Returns the cached delay or measures the next low-speed switch.
     task automatic measure_low_speed(
         input int frequency_hz,
         input event ready,
@@ -110,25 +116,54 @@ interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire
         problem = measurement_problem;
     endtask
 
-    // Match the same low-speed transition at both taps before pairing their edges.
+    // Saves a valid slow-clock delay without making a failed observation permanent.
+    task automatic measure_active_clock(input int frequency_hz, input int budget_ns);
+        longint delay_fs;
+        string problem;
+
+        if (measurement_started || frequency_hz <= 0 || budget_ns <= 0)
+            return;
+        begin
+            event unused_ready;
+            sample_low_speed(frequency_hz, unused_ready, delay_fs, problem, budget_ns);
+        end
+        if (problem == "") begin
+            measured_delay_fs = delay_fs;
+            measurement_started = 1;
+            measurement_complete = 1;
+        end
+    endtask
+
+    // Match corresponding rising edges and validate their cadence and delay.
     task automatic sample_low_speed(
         input int frequency_hz,
         input event ready,
         output longint propagation_fs,
-        output string problem
+        output string problem,
+        input int active_clock_budget_ns = 0
     );
         longint samples[2][sample_count];
         longint marker_interval_fs[2];
         longint period_fs, delay_fs, deviation_fs, tolerance_fs, sum_fs;
         bit finished;
+        bit running_clock;
+        time timeout;
+        longint nominal_period_fs;
 
         propagation_fs = 0;
+        running_clock = active_clock_budget_ns > 0;
+        nominal_period_fs = 64'sd1_000_000_000_000_000 / longint'(frequency_hz);
+        timeout = observation_timeout;
+        if (running_clock) begin
+            timeout = 8 * nominal_period_fs;
+            if (active_clock_budget_ns * 1ns < timeout)
+                timeout = active_clock_budget_ns * 1ns;
+        end
         fork begin
             fork
-                #(observation_timeout);
+                #(timeout);
                 begin
-                    collect_low_speed(64'sd1_000_000_000_000_000 / longint'(frequency_hz),
-                                      ready, samples, marker_interval_fs, problem);
+                    collect_low_speed(nominal_period_fs, ready, samples, marker_interval_fs, problem, running_clock);
                     finished = 1;
                 end
             join_any
@@ -140,21 +175,31 @@ interface {{ class_prefix }}link_clock_interface(input wire chip_clk, input wire
             return;
 
         period_fs = stable_period(samples[0]);
-        if (period_fs == 0 || stable_period(samples[1], period_fs) == 0) begin
+        if (period_fs == 0 || stable_period(samples[1], period_fs) == 0 ||
+            (running_clock && stable_period(samples[0], nominal_period_fs) == 0)) begin
             problem = "low-speed link CLK periods differ or are unstable";
             return;
         end
         tolerance_fs = period_fs / 100 + 1;
         deviation_fs = marker_interval_fs[1] - marker_interval_fs[0];
-        if (deviation_fs < -tolerance_fs || deviation_fs > tolerance_fs) begin
+        if (!running_clock && (deviation_fs < -tolerance_fs || deviation_fs > tolerance_fs)) begin
             problem = "low-speed link CLK transition signatures differ";
             return;
         end
         sum_fs = 0;
         for (int i = 0; i < sample_count; i++) begin
             delay_fs = samples[1][i] - samples[0][i];
-            deviation_fs = delay_fs - (samples[1][0] - samples[0][0]);
-            if (delay_fs < 0 || deviation_fs < -tolerance_fs || deviation_fs > tolerance_fs) begin
+            // The slow-clock observation assumes propagation shorter than half a period.
+            if (running_clock) begin
+                if (delay_fs > period_fs / 2)
+                    delay_fs -= period_fs;
+                else if (delay_fs < -period_fs / 2)
+                    delay_fs += period_fs;
+            end
+            if (i == 0)
+                deviation_fs = delay_fs;
+            if (delay_fs < 0 || (running_clock && delay_fs >= period_fs / 2) ||
+                delay_fs - deviation_fs < -tolerance_fs || delay_fs - deviation_fs > tolerance_fs) begin
                 problem = "low-speed link CLK transitions do not match in the chip-to-card direction";
                 return;
             end

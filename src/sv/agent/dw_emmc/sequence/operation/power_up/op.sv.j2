@@ -6,7 +6,11 @@ class {{ class_prefix }}power_up_operation_seq extends {{ class_prefix }}base_op
 
     rand {{ class_prefix }}power_up_request power_up_request;
     rand {{ class_prefix }}reset_request rst_request;
+{%- if is_emmc %}
+    int link_clock_frequency_hz;
+{%- endif %}
 
+    // Initializes the power-up operation.
     function new(string name = "{{ class_prefix }}power_up_operation_seq");
         super.new(name);
     endfunction
@@ -23,7 +27,9 @@ class {{ class_prefix }}power_up_operation_seq extends {{ class_prefix }}base_op
         }
     }
 
+    // Prepares the power-up and optional reset requests.
     extern function void pre_randomize();
+    // Configures power and waits for the first power-up to settle.
     extern task body();
     // 配置上电
     extern task power_up();
@@ -210,11 +216,25 @@ endtask
 {%- endif %}
 
 task {{ class_prefix }}power_up_operation_seq::wait_done();
+{%- if is_emmc %}
+    realtime deadline, remaining;
+{%- endif %}
     // 首次上电需等待
     if (ctx.has_power_up)
         return;
 
     `uvm_info("", $psprintf("wait %0d ns for first power-up", settings.boot_cfg.power_up_time_ns), UVM_LOW)
+{%- if is_emmc %}
+    if (link_clock_frequency_hz > 0 && p_sequencer.vif != null && settings.boot_cfg.power_up_time_ns > 0) begin
+        deadline = $realtime + settings.boot_cfg.power_up_time_ns * 1ns;
+        p_sequencer.vif.monitor_if.link_clock_if.measure_active_clock(
+            link_clock_frequency_hz, settings.boot_cfg.power_up_time_ns);
+        remaining = deadline - $realtime;
+        if (remaining > 0)
+            #(remaining);
+        return;
+    end
+{%- endif %}
     #(settings.boot_cfg.power_up_time_ns * 1ns);
 endtask
 
