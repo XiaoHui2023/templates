@@ -3,8 +3,6 @@ class {{ class_prefix }}host_init_req extends uvm_sequence_item;
     uvm_reg_map map;
     uvm_reg_data_t id_mask;
     uvm_reg_data_t expected_id;
-    int unsigned reset_us;
-    int unsigned recovery_us;
     `uvm_object_utils({{ class_prefix }}host_init_req)
 
     function new(string name = "{{ class_prefix }}host_init_req");

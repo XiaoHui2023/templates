@@ -5,7 +5,8 @@ class {{ class_prefix }}settings extends uvm_object;
     `uvm_object_utils({{ class_prefix }}settings)
 
     uvm_reg_block regmodel;
-    bit allow_short_reset = 0; // 仅供缩短仿真时序。
+    int unsigned reset_us = {{ reset_us }};
+    int unsigned recovery_us = {{ recovery_us }};
 
     function new(string name = "{{ class_prefix }}settings");
         super.new(name);

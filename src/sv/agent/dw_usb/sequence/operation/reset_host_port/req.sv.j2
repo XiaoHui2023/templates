@@ -1,9 +1,0 @@
-class {{ class_prefix }}reset_host_port_req extends uvm_sequence_item;
-    int unsigned reset_us;
-    int unsigned recovery_us;
-    `uvm_object_utils({{ class_prefix }}reset_host_port_req)
-
-    function new(string name = "{{ class_prefix }}reset_host_port_req");
-        super.new(name);
-    endfunction
-endclass

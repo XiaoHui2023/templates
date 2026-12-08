@@ -1,1 +1,3 @@
 class_prefix: dw_usb_
+reset_us: 50
+recovery_us: 10

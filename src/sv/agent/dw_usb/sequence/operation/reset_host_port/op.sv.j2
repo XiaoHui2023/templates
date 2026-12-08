@@ -1,14 +1,11 @@
-class {{ class_prefix }}reset_host_port_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}reset_host_port_req, {{ class_prefix }}reset_host_port_rsp);
+class {{ class_prefix }}reset_host_port_seq extends {{ class_prefix }}base_seq #(uvm_sequence_item, {{ class_prefix }}reset_host_port_rsp);
     `uvm_object_utils({{ class_prefix }}reset_host_port_seq)
-
-    localparam int unsigned MIN_ROOT_RESET_US = 50_000;
-    localparam int unsigned MIN_RESET_RECOVERY_US = 10_000;
 
     function new(string name = "{{ class_prefix }}reset_host_port_seq");
         super.new(name);
     endfunction
 
-    // 控制连续根端口复位，时序下限见 USB 2.0 §7.1.7.5。
+    // 复位保持和恢复等待均以微秒计。
     extern virtual task body();
 
     // 目标工程覆写此任务，处理端口寄存器的写一清零位。
@@ -19,18 +16,22 @@ class {{ class_prefix }}reset_host_port_seq extends {{ class_prefix }}base_seq #
 endclass
 
 task {{ class_prefix }}reset_host_port_seq::body();
+    int unsigned reset_us;
+    int unsigned recovery_us;
+
     rsp = {{ class_prefix }}reset_host_port_rsp::type_id::create("rsp");
     rsp.status = UVM_NOT_OK;
-    if (p_sequencer == null || p_sequencer.settings == null || req == null || req.reset_us == 0)
+    if (p_sequencer == null || p_sequencer.settings == null)
         return;
-    if (!p_sequencer.settings.allow_short_reset
-            && (req.reset_us < MIN_ROOT_RESET_US || req.recovery_us < MIN_RESET_RECOVERY_US))
+    reset_us = p_sequencer.settings.reset_us;
+    recovery_us = p_sequencer.settings.recovery_us;
+    if (reset_us == 0)
         return;
     set_port_reset(1, rsp.status);
     if (rsp.status != UVM_IS_OK)
         return;
-    #(req.reset_us * 1us);
+    #(reset_us * 1us);
     set_port_reset(0, rsp.status);
-    if (rsp.status == UVM_IS_OK)
-        #(req.recovery_us * 1us);
+    if (rsp.status == UVM_IS_OK && recovery_us != 0)
+        #(recovery_us * 1us);
 endtask

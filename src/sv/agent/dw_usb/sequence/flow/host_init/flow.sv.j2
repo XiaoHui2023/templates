@@ -28,9 +28,6 @@ task {{ class_prefix }}host_init_seq::body();
     if (rsp.status != UVM_IS_OK)
         return;
     reset_port = {{ class_prefix }}reset_host_port_seq::type_id::create("reset_port");
-    reset_port.req = {{ class_prefix }}reset_host_port_req::type_id::create("req");
-    reset_port.req.reset_us = req.reset_us;
-    reset_port.req.recovery_us = req.recovery_us;
     reset_port.start(p_sequencer, this);
     rsp.status = reset_port.rsp.status;
 endtask

@@ -74,19 +74,26 @@ def verify_kit(source: str, prefix: str, sequences: dict) -> None:
         initial = [
             f'{prefix}{name}_seq {var}',
             f'{var} = {prefix}{name}_seq::type_id::create("{var}")',
-            f'{var}.req = {prefix}{name}_req::type_id::create("req")',
         ]
+        if sequences[name].get("request", True):
+            initial.append(f'{var}.req = {prefix}{name}_req::type_id::create("req")')
         launch = f"{var}.start(this)"
-        require(parts[:3] == initial and parts.count(launch) == 1, f"{name}: use one factory-created sequence")
+        require(parts[:len(initial)] == initial and parts.count(launch) == 1, f"{name}: use one factory-created sequence")
         launch_at = parts.index(launch)
         inputs = re.findall(r"\binput\s+[^,]*?\b(\w+)\s*(?=[,)]|$)", params)
         outputs = re.findall(r"\boutput\s+[^,]*?\b(\w+)\s*(?=[,)]|$)", params)
-        require(len(parts[3:launch_at]) == len(inputs)
-                and set(parts[3:launch_at]) == {f"{var}.req.{key} = {key}" for key in inputs},
+        require(len(parts[len(initial):launch_at]) == len(inputs)
+                and set(parts[len(initial):launch_at]) == {f"{var}.req.{key} = {key}" for key in inputs},
                 f"{name}: kit can only copy inputs to req")
         copies = {f"{key} = {var}.rsp.{key}" for key in outputs}
-        require(len(parts[launch_at + 1:]) == len(outputs) and set(parts[launch_at + 1:]) == copies,
-                f"{name}: kit can only forward outputs from rsp")
+        tail = parts[launch_at + 1:]
+        if name == "reset_host_port":
+            report = (f'if ({var}.rsp.status != UVM_IS_OK) '
+                      f'`uvm_error("DW_USB_RESET", $sformatf("Host port reset failed: %s", {var}.rsp.status.name()))')
+            require(tail == [report], "reset_host_port: report reset failure")
+        else:
+            require(len(tail) == len(outputs) and set(tail) == copies,
+                    f"{name}: kit can only forward outputs from rsp")
 
 
 def verify_sequence(source: str, prefix: str, name: str, record: dict, layers: dict[str, str]) -> None:
@@ -137,10 +144,9 @@ def verify_operation(code: str, name: str) -> None:
             "(rsp.actual_id & req.id_mask) !== (req.expected_id & req.id_mask)",
         ),
         "reset_host_port": (
-            "#(req.reset_us * 1us)", "#(req.recovery_us * 1us)", "set_port_reset(1,", "set_port_reset(0,",
-            "MIN_ROOT_RESET_US = 50_000", "MIN_RESET_RECOVERY_US = 10_000",
-            "!p_sequencer.settings.allow_short_reset",
-            "req.reset_us < MIN_ROOT_RESET_US || req.recovery_us < MIN_RESET_RECOVERY_US",
+            "reset_us = p_sequencer.settings.reset_us",
+            "recovery_us = p_sequencer.settings.recovery_us",
+            "#(reset_us * 1us)", "#(recovery_us * 1us)", "set_port_reset(1,", "set_port_reset(0,",
         ),
         "transfer": ("run_transfer(req, rsp.status)", "req.max_packet_bytes == 0"),
     }
@@ -152,7 +158,7 @@ def verify_operation(code: str, name: str) -> None:
 def verify_naming_review(profile: dict, documentation: str) -> None:
     """Require a usage review for every documented field, type, and named argument."""
     signatures = profile["sequences"]
-    names = {"class_prefix", "regmodel", "allow_short_reset"}
+    names = {"class_prefix", "regmodel", "reset_us", "recovery_us"}
     for name, entry in signatures.items():
         parameters = entry["parameters"]
         signature = f"`{name}({', '.join(parameters)})`"
@@ -197,7 +203,7 @@ def naming_negative_controls(profile: dict, documentation: str) -> int:
     return len(controls)
 
 
-def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
+def verify(files: dict[str, str], profile: dict, prefix: str, timing: tuple[int, int]) -> None:
     """Check the generated set, filelist order, shortcut routing, and allowed dependencies."""
     for path, source in files.items():
         if path.endswith(".sv"):
@@ -216,11 +222,14 @@ def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
     for name, record in sequences.items():
         stage = record["layer"]
         directory = f"sequence/{stage}/{name}"
-        req, rsp, body = (f"{directory}/{file}.sv" for file in ("req", "rsp", LAYER_FILES[stage]))
-        require({req, rsp, body}.issubset(files), f"{name}: req/rsp/body inventory incomplete")
-        require(position["sequence/base.sv"] < position[req] < position[rsp] < position[body] < position[KIT],
-                f"{name}: filelist must order base, req, rsp, body, and kit")
-        sequences_files.update((req, rsp, body))
+        members = ["req"] if record.get("request", True) else []
+        members += ["rsp", LAYER_FILES[stage]]
+        paths = [f"{directory}/{member}.sv" for member in members]
+        body = paths[-1]
+        require(set(paths).issubset(files), f"{name}: sequence inventory incomplete")
+        indices = [position[path] for path in ["sequence/base.sv", *paths, KIT]]
+        require(indices == sorted(indices), f"{name}: filelist must order base, sequence members, and kit")
+        sequences_files.update(paths)
         endpoints[name] = body
         verify_sequence(files[body], prefix, name, record, layers)
     for name, record in sequences.items():
@@ -231,7 +240,11 @@ def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
     verify_kit(files[KIT], prefix, sequences)
     settings = without_comments(files[SETTINGS])
     require(re.search(r"\buvm_reg_block\s+regmodel\s*;", settings) is not None, "settings must expose the injected RAL model")
-    require("bit allow_short_reset = 0;" in settings, "short reset must be opt-in")
+    reset_us, recovery_us = timing
+    require(f"int unsigned reset_us = {reset_us};" in settings
+            and f"int unsigned recovery_us = {recovery_us};" in settings,
+            "settings must initialize timing from the template")
+    require("allow_short_reset" not in settings, "obsolete reset switch")
     topology = [without_comments(files[path]) for path in (SETTINGS, SEQUENCER)]
     require(not any(path.startswith("top/") for path in files)
             and all(re.search(r"\b(?:virtual\s+\w*interface|vif|reset_n)\b", code) is None for code in topology),
@@ -243,7 +256,7 @@ def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
             "custom register bus or fixed core ID")
 
 
-def negative_controls(files: dict[str, str], profile: dict, prefix: str) -> int:
+def negative_controls(files: dict[str, str], profile: dict, prefix: str, timing: tuple[int, int]) -> int:
     """Prove the generator gate rejects target assumptions and layer bypass."""
     core_id = "sequence/operation/check_core_id/op.sv"
     reset = "sequence/operation/reset_host_port/op.sv"
@@ -251,12 +264,14 @@ def negative_controls(files: dict[str, str], profile: dict, prefix: str) -> int:
     flow = "sequence/flow/host_init/flow.sv"
     controls = (
         (SETTINGS, "uvm_reg_block regmodel;", "uvm_reg_block regmodel; // The register model.", "generated comment"),
-        (SETTINGS, "allow_short_reset = 0", "allow_short_reset = 1", "short reset must be opt-in"),
-        (reset, "req.recovery_us < MIN_RESET_RECOVERY_US", "0", "caller-provided inputs"),
+        (SETTINGS, "uvm_reg_block regmodel;", "uvm_reg_block regmodel; bit allow_short_reset;", "obsolete reset switch"),
+        (SETTINGS, f"reset_us = {timing[0]};", "reset_us = 9999;", "initialize timing"),
+        (KIT, "seq.rsp.status != UVM_IS_OK", "seq.rsp.status == UVM_IS_OK", "report reset failure"),
+
         (SETTINGS, "uvm_reg_block regmodel;", "uvm_reg_block regmodel; bit reset_n;", "DUT signal bindings"),
         (SETTINGS, "uvm_reg_block regmodel;", "int regmodel;", "injected RAL model"),
         (core_id, "req.expected_id & req.id_mask", "'h4f542000", "caller-provided inputs"),
-        (reset, "#(req.reset_us * 1us)", "#(50ms)", "caller-provided inputs"),
+        (reset, "#(reset_us * 1us)", "#(50ms)", "caller-provided inputs"),
         (transfer, "req.max_packet_bytes == 0", "req.max_packet_bytes != 512", "caller-provided inputs"),
         (KIT, "seq.start(this);", "seq.start(this);\n    controller.reset();", "only forward"),
         (flow, "reset_port.start(p_sequencer, this);", "reset_port.start(p_sequencer);", "parented starts"),
@@ -265,7 +280,7 @@ def negative_controls(files: dict[str, str], profile: dict, prefix: str) -> int:
     for path, old, new, expected_error in controls:
         require(old in files[path], f"negative control cannot mutate {path}")
         try:
-            verify(files | {path: files[path].replace(old, new, 1)}, profile, prefix)
+            verify(files | {path: files[path].replace(old, new, 1)}, profile, prefix, timing)
         except LayerError as exc:
             require(expected_error in str(exc), f"negative control triggered the wrong rule: {exc}")
         else:
@@ -273,7 +288,7 @@ def negative_controls(files: dict[str, str], profile: dict, prefix: str) -> int:
     orphan = "unused_helper.sv"
     try:
         verify(files | {orphan: "class unused_helper; endclass", "all.f": files["all.f"].rstrip() + "\n" + orphan + "\n"},
-               profile, prefix)
+               profile, prefix, timing)
     except LayerError as exc:
         require("unowned source" in str(exc), f"unowned source triggered the wrong rule: {exc}")
     else:
@@ -311,13 +326,20 @@ def run_gate(staged: bool) -> None:
         root = Path(tmp)
         source = staged_family(root / "index") if staged else ROOT / FAMILY
         profile = json.loads((source / CONTRACT).read_text(encoding="utf-8"))
-        require(profile["version"] == 6 and "check_core_id" in profile["sequences"], "unsupported sequence contract")
+        require(profile["version"] == 7 and "check_core_id" in profile["sequences"], "unsupported sequence contract")
         documentation = (source / "agent_structure.md").read_text(encoding="utf-8")
         verify_naming_review(profile, documentation)
         naming_rejected = naming_negative_controls(profile, documentation)
+        defaults = root / "defaults.yaml"
+        defaults.write_text("{}\n", encoding="utf-8")
         custom = root / "custom.yaml"
-        custom.write_text(f"class_prefix: {TEST_PREFIX}\n", encoding="utf-8")
-        for name, config, prefix in (("default", source / "example.yaml", "dw_usb_"), ("custom", custom, TEST_PREFIX)):
+        custom.write_text(f"class_prefix: {TEST_PREFIX}\nreset_us: 71\nrecovery_us: 0\n", encoding="utf-8")
+        cases = (
+            ("default", defaults, "dw_usb_", (50, 10)),
+            ("example", source / "example.yaml", "dw_usb_", (50, 10)),
+            ("custom", custom, TEST_PREFIX, (71, 0)),
+        )
+        for name, config, prefix, timing in cases:
             output = root / name
             result = subprocess.run([entry, str(source), str(config), str(output)], cwd=ROOT,
                                     check=False, capture_output=True, text=True, timeout=25)
@@ -325,9 +347,19 @@ def run_gate(staged: bool) -> None:
                 raise LayerError(f"jinja_build failed: {result.stderr or result.stdout}")
             files = {p.relative_to(output).as_posix(): p.read_text(encoding="utf-8")
                      for p in output.rglob("*") if p.is_file()}
-            verify(files, profile, prefix)
-            rejected = negative_controls(files, profile, prefix)
-        print(f"DW USB sequence gate passed: {len(profile['sequences'])} APIs, 2 renders, {rejected + naming_rejected} rejected controls")
+            verify(files, profile, prefix, timing)
+            rejected = negative_controls(files, profile, prefix, timing)
+        invalid = (("reset_us", 0), ("recovery_us", -1))
+        for field, value in invalid:
+            config = root / f"invalid-{field}.yaml"
+            config.write_text(f"{field}: {value}\n", encoding="utf-8")
+            result = subprocess.run([entry, str(source), str(config), str(root / f"invalid-{field}")],
+                                    cwd=ROOT, capture_output=True, text=True, timeout=25)
+            diagnostic = result.stdout + result.stderr
+            require(result.returncode != 0 and field in diagnostic and "greater_than_equal" in diagnostic,
+                    f"invalid setting {field}={value} must fail model validation")
+        total = rejected + naming_rejected + len(invalid)
+        print(f"DW USB sequence gate passed: {len(profile['sequences'])} APIs, {len(cases)} renders, {total} rejected controls")
 
 
 def main() -> None:

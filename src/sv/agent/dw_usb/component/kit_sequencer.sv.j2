@@ -18,12 +18,7 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
         output uvm_status_e status
     );
 
-    // 低于根端口标准时序时，需显式开启加速复位。
-    extern task reset_host_port(
-        input int unsigned reset_us,
-        input int unsigned recovery_us,
-        output uvm_status_e status
-    );
+    extern task reset_host_port();
 
     // endpoint_addr — 位 7 表示方向，其余有效位为端点号。
     extern task transfer(
@@ -39,8 +34,6 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
         input uvm_reg_map map,
         input uvm_reg_data_t id_mask,
         input uvm_reg_data_t expected_id,
-        input int unsigned reset_us,
-        input int unsigned recovery_us,
         output uvm_reg_data_t actual_id,
         output uvm_status_e status
     );
@@ -66,18 +59,12 @@ task {{ class_prefix }}kit_sequencer::check_core_id(
     status = seq.rsp.status;
 endtask
 
-task {{ class_prefix }}kit_sequencer::reset_host_port(
-    input int unsigned reset_us,
-        input int unsigned recovery_us,
-        output uvm_status_e status
-);
+task {{ class_prefix }}kit_sequencer::reset_host_port();
     {{ class_prefix }}reset_host_port_seq seq;
     seq = {{ class_prefix }}reset_host_port_seq::type_id::create("seq");
-    seq.req = {{ class_prefix }}reset_host_port_req::type_id::create("req");
-    seq.req.reset_us = reset_us;
-    seq.req.recovery_us = recovery_us;
     seq.start(this);
-    status = seq.rsp.status;
+    if (seq.rsp.status != UVM_IS_OK)
+        `uvm_error("DW_USB_RESET", $sformatf("Host port reset failed: %s", seq.rsp.status.name()))
 endtask
 
 task {{ class_prefix }}kit_sequencer::transfer(
@@ -101,8 +88,6 @@ task {{ class_prefix }}kit_sequencer::host_init(
         input uvm_reg_map map,
         input uvm_reg_data_t id_mask,
         input uvm_reg_data_t expected_id,
-        input int unsigned reset_us,
-        input int unsigned recovery_us,
         output uvm_reg_data_t actual_id,
         output uvm_status_e status
 );
@@ -113,8 +98,6 @@ task {{ class_prefix }}kit_sequencer::host_init(
     seq.req.map = map;
     seq.req.id_mask = id_mask;
     seq.req.expected_id = expected_id;
-    seq.req.reset_us = reset_us;
-    seq.req.recovery_us = recovery_us;
     seq.start(this);
     actual_id = seq.rsp.actual_id;
     status = seq.rsp.status;

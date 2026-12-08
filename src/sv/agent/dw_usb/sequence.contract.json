@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "sequences": {
     "check_core_id": {
       "layer": "operation",
@@ -16,11 +16,8 @@
     "reset_host_port": {
       "layer": "operation",
       "children": [],
-      "parameters": [
-        "reset_us",
-        "recovery_us",
-        "status"
-      ]
+      "parameters": [],
+      "request": false
     },
     "transfer": {
       "layer": "operation",
@@ -43,8 +40,6 @@
         "map",
         "id_mask",
         "expected_id",
-        "reset_us",
-        "recovery_us",
         "actual_id",
         "status"
       ]
@@ -129,13 +124,6 @@
       "meaning": "Endpoint address including direction.",
       "alternatives": {
         "endpoint": "May mean the endpoint number without direction."
-      }
-    },
-    "allow_short_reset": {
-      "meaning": "Opt in to timing below the USB root-port minima for accelerated simulation.",
-      "alternatives": {
-        "fast": "Does not identify which behavior changes.",
-        "allow_short_reset_in_simulation": null
       }
     }
   }
