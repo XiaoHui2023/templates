@@ -133,7 +133,12 @@ def verify_operation(code: str, name: str) -> None:
             "req.id_reg.read(rsp.status, rsp.actual_id, UVM_FRONTDOOR, req.map, this)",
             "(rsp.actual_id & req.id_mask) !== (req.expected_id & req.id_mask)",
         ),
-        "reset_host_port": ("#(req.reset_us * 1us)", "#(req.recovery_us * 1us)", "set_port_reset(1,", "set_port_reset(0,"),
+        "reset_host_port": (
+            "#(req.reset_us * 1us)", "#(req.recovery_us * 1us)", "set_port_reset(1,", "set_port_reset(0,",
+            "MIN_ROOT_RESET_US = 50_000", "MIN_RESET_RECOVERY_US = 10_000",
+            "!p_sequencer.settings.allow_short_reset",
+            "req.reset_us < MIN_ROOT_RESET_US || req.recovery_us < MIN_RESET_RECOVERY_US",
+        ),
         "transfer": ("run_transfer(req, rsp.status)", "req.max_packet_bytes == 0"),
     }
     require(all(fragment in code for fragment in required[name]), f"{name}: caller-provided inputs must reach the operation")
@@ -144,7 +149,7 @@ def verify_operation(code: str, name: str) -> None:
 def verify_naming_review(profile: dict, documentation: str) -> None:
     """Require a usage review for every documented field, type, and named argument."""
     signatures = profile["sequences"]
-    names = {"class_prefix", "regmodel"}
+    names = {"class_prefix", "regmodel", "allow_short_reset"}
     for name, entry in signatures.items():
         parameters = entry["parameters"]
         signature = f"`{name}({', '.join(parameters)})`"
@@ -219,6 +224,7 @@ def verify(files: dict[str, str], profile: dict, prefix: str) -> None:
     verify_kit(files[KIT], prefix, sequences)
     settings = without_comments(files[SETTINGS])
     require(re.search(r"\buvm_reg_block\s+regmodel\s*;", settings) is not None, "settings must expose the injected RAL model")
+    require("bit allow_short_reset = 0;" in settings, "short reset must be opt-in")
     topology = [without_comments(files[path]) for path in (SETTINGS, SEQUENCER)]
     require(not any(path.startswith("top/") for path in files)
             and all(re.search(r"\b(?:virtual\s+\w*interface|vif|reset_n)\b", code) is None for code in topology),
@@ -237,6 +243,8 @@ def negative_controls(files: dict[str, str], profile: dict, prefix: str) -> int:
     transfer = "sequence/operation/transfer/op.sv"
     flow = "sequence/flow/host_init/flow.sv"
     controls = (
+        (SETTINGS, "allow_short_reset = 0", "allow_short_reset = 1", "short reset must be opt-in"),
+        (reset, "req.recovery_us < MIN_RESET_RECOVERY_US", "0", "caller-provided inputs"),
         (SETTINGS, "uvm_reg_block regmodel;", "uvm_reg_block regmodel; bit reset_n;", "DUT signal bindings"),
         (SETTINGS, "uvm_reg_block regmodel;", "int regmodel;", "injected RAL model"),
         (core_id, "req.expected_id & req.id_mask", "'h4f542000", "caller-provided inputs"),
@@ -295,7 +303,7 @@ def run_gate(staged: bool) -> None:
         root = Path(tmp)
         source = staged_family(root / "index") if staged else ROOT / FAMILY
         profile = json.loads((source / CONTRACT).read_text(encoding="utf-8"))
-        require(profile["version"] == 5 and "check_core_id" in profile["sequences"], "unsupported sequence contract")
+        require(profile["version"] == 6 and "check_core_id" in profile["sequences"], "unsupported sequence contract")
         documentation = (source / "agent_structure.md").read_text(encoding="utf-8")
         verify_naming_review(profile, documentation)
         naming_rejected = naming_negative_controls(profile, documentation)

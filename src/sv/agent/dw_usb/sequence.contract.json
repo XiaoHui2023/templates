@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "sequences": {
     "check_core_id": {
       "layer": "operation",
@@ -129,6 +129,13 @@
       "meaning": "Endpoint address including direction.",
       "alternatives": {
         "endpoint": "May mean the endpoint number without direction."
+      }
+    },
+    "allow_short_reset": {
+      "meaning": "Opt in to timing below the USB root-port minima for accelerated simulation.",
+      "alternatives": {
+        "fast": "Does not identify which behavior changes.",
+        "allow_short_reset_in_simulation": null
       }
     }
   }

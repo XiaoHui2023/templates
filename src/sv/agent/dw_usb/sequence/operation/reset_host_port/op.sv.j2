@@ -1,6 +1,9 @@
 class {{ class_prefix }}reset_host_port_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}reset_host_port_req, {{ class_prefix }}reset_host_port_rsp);
     `uvm_object_utils({{ class_prefix }}reset_host_port_seq)
 
+    localparam int unsigned MIN_ROOT_RESET_US = 50_000;
+    localparam int unsigned MIN_RESET_RECOVERY_US = 10_000;
+
     // Creates the sequence.
     function new(string name = "{{ class_prefix }}reset_host_port_seq");
         super.new(name);
@@ -20,7 +23,10 @@ endclass
 task {{ class_prefix }}reset_host_port_seq::body();
     rsp = {{ class_prefix }}reset_host_port_rsp::type_id::create("rsp");
     rsp.status = UVM_NOT_OK;
-    if (req == null || req.reset_us == 0)
+    if (p_sequencer == null || p_sequencer.settings == null || req == null || req.reset_us == 0)
+        return;
+    if (!p_sequencer.settings.allow_short_reset
+            && (req.reset_us < MIN_ROOT_RESET_US || req.recovery_us < MIN_RESET_RECOVERY_US))
         return;
     set_port_reset(1, rsp.status);
     if (rsp.status != UVM_IS_OK)
