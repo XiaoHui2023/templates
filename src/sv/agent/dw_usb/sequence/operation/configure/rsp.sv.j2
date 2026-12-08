@@ -1,0 +1,8 @@
+class {{ class_prefix }}configure_rsp extends uvm_sequence_item;
+    uvm_status_e status;
+    `uvm_object_utils({{ class_prefix }}configure_rsp)
+
+    function new(string name = "{{ class_prefix }}configure_rsp");
+        super.new(name);
+    endfunction
+endclass

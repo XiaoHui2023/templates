@@ -1,0 +1,11 @@
+class {{ class_prefix }}device_enum_dma_rsp extends uvm_sequence_item;
+    `uvm_object_utils({{ class_prefix }}device_enum_dma_rsp)
+
+    uvm_status_e status;
+    int unsigned transferred_bytes;
+    int mismatch_index = -1;
+
+    function new(string name = "{{ class_prefix }}device_enum_dma_rsp");
+        super.new(name);
+    endfunction
+endclass

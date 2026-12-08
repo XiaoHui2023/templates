@@ -1,5 +1,7 @@
 class {{ class_prefix }}transfer_rsp extends uvm_sequence_item;
     uvm_status_e status;
+    logic [31:0] irq_status;
+    int unsigned transferred_bytes;
     `uvm_object_utils({{ class_prefix }}transfer_rsp)
 
     function new(string name = "{{ class_prefix }}transfer_rsp");

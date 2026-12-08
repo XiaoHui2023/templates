@@ -1,4 +1,4 @@
-class {{ class_prefix }}host_init_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}host_init_req, {{ class_prefix }}host_init_rsp);
+class {{ class_prefix }}host_init_seq extends {{ class_prefix }}base_seq #(uvm_sequence_item, {{ class_prefix }}host_init_rsp);
     `uvm_object_utils({{ class_prefix }}host_init_seq)
 
     function new(string name = "{{ class_prefix }}host_init_seq");
@@ -10,21 +10,22 @@ endclass
 
 task {{ class_prefix }}host_init_seq::body();
     {{ class_prefix }}check_core_id_seq identify;
+    {{ class_prefix }}configure_seq setup;
     {{ class_prefix }}reset_host_port_seq reset_port;
 
     rsp = {{ class_prefix }}host_init_rsp::type_id::create("rsp");
     rsp.status = UVM_NOT_OK;
-    if (req == null)
+    if (p_sequencer == null || p_sequencer.settings == null || p_sequencer.settings.cfg.role != {{ class_prefix }}controller_types::HOST)
         return;
     identify = {{ class_prefix }}check_core_id_seq::type_id::create("identify");
-    identify.req = {{ class_prefix }}check_core_id_req::type_id::create("req");
-    identify.req.id_reg = req.id_reg;
-    identify.req.map = req.map;
-    identify.req.id_mask = req.id_mask;
-    identify.req.expected_id = req.expected_id;
     identify.start(p_sequencer, this);
     rsp.actual_id = identify.rsp.actual_id;
     rsp.status = identify.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    setup = {{ class_prefix }}configure_seq::type_id::create("setup");
+    setup.start(p_sequencer, this);
+    rsp.status = setup.rsp.status;
     if (rsp.status != UVM_IS_OK)
         return;
     reset_port = {{ class_prefix }}reset_host_port_seq::type_id::create("reset_port");

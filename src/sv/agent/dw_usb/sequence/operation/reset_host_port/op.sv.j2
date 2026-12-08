@@ -5,33 +5,13 @@ class {{ class_prefix }}reset_host_port_seq extends {{ class_prefix }}base_seq #
         super.new(name);
     endfunction
 
-    // 复位保持和恢复等待均以微秒计。
     extern virtual task body();
-
-    // 目标工程覆写此任务，处理端口寄存器的写一清零位。
-    // asserted — 置 1 时发起复位，置 0 时释放。
-    virtual task set_port_reset(input bit asserted, output uvm_status_e status);
-        status = UVM_NOT_OK;
-    endtask
 endclass
 
 task {{ class_prefix }}reset_host_port_seq::body();
-    int unsigned reset_us;
-    int unsigned recovery_us;
-
     rsp = {{ class_prefix }}reset_host_port_rsp::type_id::create("rsp");
     rsp.status = UVM_NOT_OK;
-    if (p_sequencer == null || p_sequencer.settings == null)
+    if (p_sequencer == null || p_sequencer.controller == null)
         return;
-    reset_us = p_sequencer.settings.reset_us;
-    recovery_us = p_sequencer.settings.recovery_us;
-    if (reset_us == 0)
-        return;
-    set_port_reset(1, rsp.status);
-    if (rsp.status != UVM_IS_OK)
-        return;
-    #(reset_us * 1us);
-    set_port_reset(0, rsp.status);
-    if (rsp.status == UVM_IS_OK && recovery_us != 0)
-        #(recovery_us * 1us);
+    p_sequencer.controller.reset_host_port(rsp.status);
 endtask

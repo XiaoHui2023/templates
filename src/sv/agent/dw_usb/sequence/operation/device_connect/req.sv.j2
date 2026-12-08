@@ -1,0 +1,8 @@
+class {{ class_prefix }}device_connect_req extends uvm_sequence_item;
+    rand bit connected;
+    `uvm_object_utils({{ class_prefix }}device_connect_req)
+
+    function new(string name = "{{ class_prefix }}device_connect_req");
+        super.new(name);
+    endfunction
+endclass

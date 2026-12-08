@@ -1,0 +1,77 @@
+`ifndef {{ (class_prefix ~ "registers") | upper }}
+`define {{ (class_prefix ~ "registers") | upper }}
+
+class {{ class_prefix }}registers;
+    typedef logic [31:0] word_t;
+    typedef struct packed {
+        int unsigned offset;
+        word_t value;
+    } write_t;
+
+    localparam int unsigned GOTGINT = 'h004, GAHBCFG = 'h008, GUSBCFG = 'h00c,
+        GRSTCTL = 'h010, GINTSTS = 'h014, GINTMSK = 'h018, GRXFSIZ = 'h024, GNPTXFSIZ = 'h028,
+        GSNPSID = 'h040, GHWCFG1 = 'h044, GHWCFG2 = 'h048, GHWCFG3 = 'h04c, GHWCFG4 = 'h050,
+        HPTXFSIZ = 'h100, DPTXFSIZ1 = 'h104,
+        HCFG = 'h400, HFIR = 'h404, HAINTMSK = 'h418, HPRT = 'h440,
+        HCCHAR0 = 'h500, HCSPLT0 = 'h504, HCINT0 = 'h508, HCINTMSK0 = 'h50c,
+        HCTSIZ0 = 'h510, HCDMA0 = 'h514,
+        DCFG = 'h800, DCTL = 'h804, DSTS = 'h808, DIEPMSK = 'h810, DOEPMSK = 'h814, DAINTMSK = 'h81c,
+        DIEPCTL0 = 'h900, DIEPINT0 = 'h908, DIEPTSIZ0 = 'h910, DIEPDMA0 = 'h914,
+        OUT_EP_OFFSET = 'h200, EP_CH_STRIDE = 'h20;
+
+    localparam word_t GAHBCFG_DMAEN = 'h20, GAHBCFG_GLBLINTRMSK = 'h1,
+        GAHBCFG_PTXFEMPLVL = 'h100, GAHBCFG_NPTXFEMPLVL = 'h80,
+        GAHBCFG_HBSTLEN_MASK = 'h1e, GAHBCFG_HBSTLEN_INCR = 'h2;
+    localparam word_t GUSBCFG_HNPCAP = 'h200, GUSBCFG_SRPCAP = 'h100,
+        GUSBCFG_PHYSEL = 'h40, GUSBCFG_USBTRDTIM_MASK = 'h3c00;
+    localparam int unsigned GUSBCFG_USBTRDTIM_SHIFT = 10;
+    localparam word_t GRSTCTL_AHBIDLE = 'h80000000, GRSTCTL_TXFFLSH = 'h20, GRSTCTL_RXFFLSH = 'h10;
+    localparam word_t GRSTCTL_TX_FLUSH_ALL = 'h400 | GRSTCTL_TXFFLSH;
+    localparam word_t GINT_CURMODE = 'h1, GINT_MODEMIS = 'h2, GINT_OTGINT = 'h4, GINT_SOF = 'h8,
+        GINT_ERLYSUSP = 'h400, GINT_USBSUSP = 'h800, GINT_USBRST = 'h1000, GINT_ENUMDONE = 'h2000,
+        GINT_IEPINT = 'h40000, GINT_OEPINT = 'h80000, GINT_PRTINT = 'h1000000, GINT_HCHINT = 'h2000000;
+    localparam word_t GINT_DEVICE_EVENTS = GINT_ERLYSUSP | GINT_USBSUSP | GINT_USBRST | GINT_ENUMDONE;
+    localparam word_t GINT_W1C = GINT_MODEMIS | GINT_SOF | GINT_DEVICE_EVENTS;
+    localparam word_t GOTGINT_W1C = 'h000e0304;
+
+    localparam word_t HCFG_FSLSSUPP = 'h4, HCFG_DESCDMA = 'h800000, HCFG_FSLSPCLKSEL_MASK = 'h3;
+    localparam word_t HPRT_CONN_STS = 'h1, HPRT_CONN_DET = 'h2, HPRT_ENA = 'h4, HPRT_ENA_CHG = 'h8,
+        HPRT_OVRCURR_ACT = 'h10, HPRT_OVRCURR_CHG = 'h20, HPRT_RES = 'h40, HPRT_SUSP = 'h80,
+        HPRT_RST = 'h100, HPRT_PWR = 'h1000, HPRT_TSTCTL = 'h1e000;
+    localparam word_t HPRT_RW = HPRT_RES | HPRT_SUSP | HPRT_RST | HPRT_PWR | HPRT_TSTCTL;
+    localparam word_t HPRT_EVENTS = HPRT_CONN_DET | HPRT_ENA_CHG | HPRT_OVRCURR_CHG;
+    localparam word_t HCCHAR_CHENA = 'h80000000, HCCHAR_EPDIR = 'h8000, HCCHAR_LSPDDEV = 'h20000;
+    localparam int unsigned HCCHAR_DEVADDR_SHIFT = 22, HCCHAR_MULTICNT_SHIFT = 20,
+        HCCHAR_EPTYPE_SHIFT = 18, HCCHAR_EPNUM_SHIFT = 11;
+    localparam word_t HCINT_XFERCOMPL = 'h1, HCINT_CHHLTD = 'h2;
+    localparam word_t HCINT_ERRORS = 'h788;
+    localparam word_t HCINT_AHBERR = 'h4;
+    localparam word_t HCINT_W1C = 'h7ff;
+
+    localparam word_t DCFG_DESCDMA = 'h800000, DCFG_DEVSPD_MASK = 'h3,
+        DCFG_DEVADDR_MASK = 'h7f0, DCFG_PERFRINT_MASK = 'h1800;
+    localparam int unsigned DCFG_DEVADDR_SHIFT = 4, DCFG_PERFRINT_SHIFT = 11;
+    localparam word_t DCTL_SFTDISCON = 'h2, DCTL_NAK_CMDS = 'h780;
+    localparam word_t DEPCTL_EPENA = 'h80000000, DEPCTL_CNAK = 'h4000000, DEPCTL_USBACTEP = 'h8000,
+        DEPCTL_SETD0PID = 'h10000000, DEPCTL_EPTYPE_MASK = 'hc0000,
+        DEPCTL_TXFNUM_MASK = 'h3c00000, DEPCTL_MPS_MASK = 'h7ff;
+    localparam int unsigned DEPCTL_EPTYPE_SHIFT = 18, DEPCTL_TXFNUM_SHIFT = 22;
+    localparam word_t DEPINT_XFERCOMPL = 'h1, DEPINT_EPDISBLD = 'h2, DEPINT_AHBERR = 'h4,
+        DEPINT_SETUP = 'h8, DEPINT_TIMEOUT = 'h8, DEPINT_INEPNAKEFF = 'h40, DEPINT_NAK = 'h2000,
+        DEPINT_SETUP_RCVD = 'h8000;
+    localparam word_t DIEP_EVENTS = DEPINT_XFERCOMPL | DEPINT_EPDISBLD | DEPINT_AHBERR | DEPINT_TIMEOUT
+        | DEPINT_INEPNAKEFF | DEPINT_NAK;
+    localparam word_t DOEP_EVENTS = DEPINT_XFERCOMPL | DEPINT_EPDISBLD | DEPINT_AHBERR | DEPINT_SETUP;
+    localparam int unsigned TSIZ_PID_SHIFT = 29, TSIZ_PKTCNT_SHIFT = 19,
+        TSIZ_XFERSIZE_MAX = 'h7ffff, TSIZ_PKTCNT_MAX = 'h3ff, EP0_XFERSIZE_MAX = 'h7f;
+
+    static function int unsigned slot(int unsigned first_offset, int unsigned index);
+        return first_offset + index * EP_CH_STRIDE;
+    endfunction
+
+    static function word_t fifo_size(int unsigned start_word, int unsigned depth_words);
+        return (depth_words << 16) | start_word;
+    endfunction
+endclass
+
+`endif

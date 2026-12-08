@@ -1,0 +1,10 @@
+class {{ class_prefix }}access_buffer_rsp extends uvm_sequence_item;
+    `uvm_object_utils({{ class_prefix }}access_buffer_rsp)
+
+    uvm_status_e status;
+    byte unsigned data[];
+
+    function new(string name = "{{ class_prefix }}access_buffer_rsp");
+        super.new(name);
+    endfunction
+endclass

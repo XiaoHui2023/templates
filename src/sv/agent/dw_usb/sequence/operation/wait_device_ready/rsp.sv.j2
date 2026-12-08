@@ -1,0 +1,9 @@
+class {{ class_prefix }}wait_device_ready_rsp extends uvm_sequence_item;
+    uvm_status_e status;
+    logic [31:0] irq_status;
+    `uvm_object_utils({{ class_prefix }}wait_device_ready_rsp)
+
+    function new(string name = "{{ class_prefix }}wait_device_ready_rsp");
+        super.new(name);
+    endfunction
+endclass

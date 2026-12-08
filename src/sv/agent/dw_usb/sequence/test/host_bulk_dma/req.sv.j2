@@ -1,0 +1,20 @@
+class {{ class_prefix }}receive_test_req extends uvm_sequence_item;
+    `uvm_object_utils({{ class_prefix }}receive_test_req)
+
+    {{ class_prefix }}transfer_req transfer;
+    rand byte unsigned expected[];
+    int unsigned seed;
+
+    function bit sample(int unsigned seed);
+        if (transfer == null || transfer.length_bytes == 0 || transfer.length_bytes > transfer.max_transfer_bytes)
+            return 0;
+        expected = new[transfer.length_bytes];
+        this.seed = seed;
+        srandom(seed);
+        return randomize() != 0;
+    endfunction
+
+    function new(string name = "{{ class_prefix }}receive_test_req");
+        super.new(name);
+    endfunction
+endclass

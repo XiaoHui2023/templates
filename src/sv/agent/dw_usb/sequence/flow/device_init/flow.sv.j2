@@ -1,0 +1,48 @@
+class {{ class_prefix }}device_init_seq extends {{ class_prefix }}base_seq #(uvm_sequence_item, {{ class_prefix }}device_init_rsp);
+    `uvm_object_utils({{ class_prefix }}device_init_seq)
+
+    function new(string name = "{{ class_prefix }}device_init_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}device_init_seq::body();
+    {{ class_prefix }}check_core_id_seq identify;
+    {{ class_prefix }}configure_seq setup;
+    {{ class_prefix }}device_connect_seq connect_dev;
+    {{ class_prefix }}wait_device_ready_seq ready;
+    {{ class_prefix }}configure_ep0_seq ep0;
+
+    rsp = {{ class_prefix }}device_init_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || p_sequencer.settings == null || p_sequencer.settings.cfg.role != {{ class_prefix }}controller_types::DEVICE)
+        return;
+    identify = {{ class_prefix }}check_core_id_seq::type_id::create("identify");
+    identify.start(p_sequencer, this);
+    rsp.actual_id = identify.rsp.actual_id;
+    rsp.status = identify.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    setup = {{ class_prefix }}configure_seq::type_id::create("setup");
+    setup.start(p_sequencer, this);
+    rsp.status = setup.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    connect_dev = {{ class_prefix }}device_connect_seq::type_id::create("connect_dev");
+    connect_dev.req = {{ class_prefix }}device_connect_req::type_id::create("req");
+    connect_dev.req.connected = 1;
+    connect_dev.start(p_sequencer, this);
+    rsp.status = connect_dev.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    ready = {{ class_prefix }}wait_device_ready_seq::type_id::create("ready");
+    ready.start(p_sequencer, this);
+    rsp.status = ready.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    ep0 = {{ class_prefix }}configure_ep0_seq::type_id::create("ep0");
+    ep0.start(p_sequencer, this);
+    rsp.status = ep0.rsp.status;
+endtask

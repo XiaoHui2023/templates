@@ -1,0 +1,17 @@
+class {{ class_prefix }}configure_seq extends {{ class_prefix }}base_seq #(uvm_sequence_item, {{ class_prefix }}configure_rsp);
+    `uvm_object_utils({{ class_prefix }}configure_seq)
+
+    function new(string name = "{{ class_prefix }}configure_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}configure_seq::body();
+    rsp = {{ class_prefix }}configure_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || p_sequencer.controller == null)
+        return;
+    p_sequencer.controller.configure(p_sequencer.settings.cfg, rsp.status);
+endtask

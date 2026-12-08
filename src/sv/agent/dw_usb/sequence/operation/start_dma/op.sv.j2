@@ -1,0 +1,19 @@
+class {{ class_prefix }}start_dma_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}transfer_req, {{ class_prefix }}start_dma_rsp);
+    `uvm_object_utils({{ class_prefix }}start_dma_seq)
+
+    function new(string name = "{{ class_prefix }}start_dma_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}start_dma_seq::body();
+    rsp = {{ class_prefix }}start_dma_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || p_sequencer.controller == null || req == null)
+        return;
+    if (req.endpoint_addr[6:4] != 0 || req.length_bytes > req.max_transfer_bytes)
+        return;
+    p_sequencer.controller.start_dma(req.dma(), rsp.status);
+endtask

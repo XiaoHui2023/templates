@@ -1,48 +1,186 @@
 {
-  "version": 7,
+  "version": 8,
   "sequences": {
     "check_core_id": {
       "layer": "operation",
       "children": [],
       "parameters": [
-        "id_reg",
-        "map",
-        "id_mask",
-        "expected_id",
-        "actual_id",
-        "status"
-      ]
+        "rsp"
+      ],
+      "action": "check_core_id"
+    },
+    "configure": {
+      "layer": "operation",
+      "children": [],
+      "parameters": [
+        "rsp"
+      ],
+      "action": "configure"
     },
     "reset_host_port": {
       "layer": "operation",
       "children": [],
       "parameters": [],
-      "request": false
+      "action": "reset_host_port"
     },
-    "transfer": {
+    "device_connect": {
       "layer": "operation",
       "children": [],
       "parameters": [
-        "endpoint_addr",
-        "max_packet_bytes",
-        "length_bytes",
-        "status"
-      ]
+        "req",
+        "rsp"
+      ],
+      "request": "device_connect_req",
+      "owns_request": true,
+      "action": "set_device_connected"
+    },
+    "configure_ep0": {
+      "layer": "operation",
+      "children": [],
+      "parameters": [
+        "rsp"
+      ],
+      "action": "configure_ep0"
+    },
+    "device_set_address": {
+      "layer": "operation",
+      "children": [],
+      "parameters": [
+        "req",
+        "rsp"
+      ],
+      "request": "device_set_address_req",
+      "owns_request": true,
+      "action": "set_device_address"
+    },
+    "wait_device_ready": {
+      "layer": "operation",
+      "children": [],
+      "parameters": [
+        "rsp"
+      ],
+      "action": "wait_device_ready"
+    },
+    "start_dma": {
+      "layer": "operation",
+      "children": [],
+      "parameters": [
+        "req",
+        "rsp"
+      ],
+      "request": "transfer_req",
+      "owns_request": true,
+      "action": "start_dma"
+    },
+    "finish_dma": {
+      "layer": "operation",
+      "children": [],
+      "parameters": [
+        "rsp"
+      ],
+      "action": "finish_dma"
+    },
+    "access_buffer": {
+      "layer": "operation",
+      "children": [],
+      "parameters": [
+        "req",
+        "rsp"
+      ],
+      "request": "access_buffer_req",
+      "owns_request": true,
+      "action": "access_buffer"
     },
     "host_init": {
       "layer": "flow",
       "children": [
         "check_core_id",
+        "configure",
         "reset_host_port"
       ],
       "parameters": [
-        "id_reg",
-        "map",
-        "id_mask",
-        "expected_id",
-        "actual_id",
-        "status"
+        "rsp"
       ]
+    },
+    "device_init": {
+      "layer": "flow",
+      "children": [
+        "check_core_id",
+        "configure",
+        "device_connect",
+        "wait_device_ready",
+        "configure_ep0"
+      ],
+      "parameters": [
+        "rsp"
+      ]
+    },
+    "transfer": {
+      "layer": "flow",
+      "children": [
+        "start_dma",
+        "finish_dma"
+      ],
+      "parameters": [
+        "req",
+        "rsp"
+      ],
+      "request": "transfer_req",
+      "owns_request": false
+    },
+    "host_set_address": {
+      "layer": "flow",
+      "children": [
+        "access_buffer",
+        "transfer",
+        "transfer"
+      ],
+      "parameters": [
+        "req",
+        "rsp"
+      ],
+      "request": "host_set_address_req",
+      "owns_request": true
+    },
+    "host_setup_smoke": {
+      "layer": "test",
+      "children": [
+        "host_init",
+        "host_set_address"
+      ],
+      "parameters": [
+        "req",
+        "rsp"
+      ],
+      "request": "host_set_address_req",
+      "owns_request": false
+    },
+    "host_bulk_dma": {
+      "layer": "test",
+      "children": [
+        "transfer",
+        "access_buffer"
+      ],
+      "parameters": [
+        "req",
+        "rsp"
+      ],
+      "request": "receive_test_req",
+      "owns_request": true
+    },
+    "device_enum_dma": {
+      "layer": "test",
+      "children": [
+        "device_init",
+        "transfer",
+        "access_buffer"
+      ],
+      "parameters": [
+        "req",
+        "rsp"
+      ],
+      "request": "receive_test_req",
+      "owns_request": false
     }
   },
   "naming_review": {
@@ -76,12 +214,6 @@
       "meaning": "Injected UVM register model.",
       "alternatives": {
         "bus": "Would confuse the model with a transport."
-      }
-    },
-    "id_reg": {
-      "meaning": "Register selected for the Core ID read.",
-      "alternatives": {
-        "id": "Would confuse the register handle with its value."
       }
     },
     "map": {
@@ -125,6 +257,109 @@
       "alternatives": {
         "endpoint": "May mean the endpoint number without direction."
       }
+    },
+    "req": {
+      "meaning": "传入本次动作的请求",
+      "alternatives": {
+        "args": "不体现序列事务。"
+      }
+    },
+    "rsp": {
+      "meaning": "返回本次动作的结果",
+      "alternatives": {
+        "out": "不体现序列事务。"
+      }
+    },
+    "dma_memory": {
+      "meaning": "用于 DMA 缓冲访问的 UVM 内存模型",
+      "alternatives": {
+        "memory": "没有说明内存用途。"
+      }
+    },
+    "dma_map": {
+      "meaning": "DMA 缓冲前门所用的 RAL 映射",
+      "alternatives": {
+        "map": "容易和控制器寄存器映射混淆。"
+      }
+    },
+    "dma_memory_base": {
+      "meaning": "DMA 看到的缓冲区起始地址",
+      "alternatives": {
+        "dma_base": "可能指 DMA 控制寄存器基址。"
+      }
+    },
+    "poll_limit": {
+      "meaning": "最多轮询次数",
+      "alternatives": {
+        "limit": "没有说明限制的对象。"
+      }
+    },
+    "poll_us": {
+      "meaning": "两次轮询间隔，单位微秒",
+      "alternatives": {
+        "delay": "缺少对象和单位。"
+      }
+    },
+    "max_transfer_bytes": {
+      "meaning": "单次传输的软件字节上限",
+      "alternatives": {
+        "max_bytes": "缺少限制对象。"
+      }
+    },
+    "fs_ep0_packet_bytes": {
+      "meaning": "全速控制端点最大包长，单位字节",
+      "alternatives": {
+        "ep0_bytes": "缺少速率与包长语义。"
+      }
+    },
+    "phy_clock_hz": {
+      "meaning": "当前 PHY 时钟频率，单位 Hz",
+      "alternatives": {
+        "clock": "缺少时钟域和单位。"
+      }
+    },
+    "capacity_bytes": {
+      "meaning": "DMA 缓冲区容量，单位字节",
+      "alternatives": {
+        "capacity": "缺少单位。"
+      }
+    },
+    "dma_bus_addr": {
+      "meaning": "控制器 DMA 端口看到的地址",
+      "alternatives": {
+        "addr": "与 USB 设备地址混淆。"
+      }
+    },
+    "cfg": {
+      "meaning": "控制器配置结构",
+      "alternatives": {
+        "config": null
+      }
     }
+  },
+  "random_fields": {
+    "transfer_req": [
+      "endpoint_addr",
+      "transfer_type",
+      "pid",
+      "channel",
+      "device_addr",
+      "tx_fifo",
+      "max_packet_bytes",
+      "length_bytes"
+    ],
+    "host_set_address_req": [
+      "device_addr",
+      "channel"
+    ],
+    "receive_test_req": [
+      "expected"
+    ],
+    "device_set_address_req": [
+      "device_addr"
+    ],
+    "device_connect_req": [
+      "connected"
+    ]
   }
 }

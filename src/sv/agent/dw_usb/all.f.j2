@@ -1,17 +1,23 @@
+{% from "sequence/layout.jinja" import entries -%}
 import.sv
+model/controller_types.sv
 model/settings.sv
+core/registers.sv
+core/controller.sv
+core/register_access.sv
+core/configure.sv
+core/port.sv
+core/transfer.sv
 component/sequencer.sv
 sequence/base.sv
-sequence/operation/check_core_id/req.sv
-sequence/operation/check_core_id/rsp.sv
-sequence/operation/check_core_id/op.sv
-sequence/operation/reset_host_port/rsp.sv
-sequence/operation/reset_host_port/op.sv
-sequence/operation/transfer/req.sv
-sequence/operation/transfer/rsp.sv
-sequence/operation/transfer/op.sv
-sequence/flow/host_init/req.sv
-sequence/flow/host_init/rsp.sv
-sequence/flow/host_init/flow.sv
+{% set layout = namespace(requests=[]) -%}
+{% for layer, name, request in entries -%}
+{% if request and request not in layout.requests -%}
+{% set layout.requests = layout.requests + [request] -%}
+sequence/{{ layer }}/{{ name }}/req.sv
+{% endif -%}
+sequence/{{ layer }}/{{ name }}/rsp.sv
+sequence/{{ layer }}/{{ name }}/{{ 'op' if layer == 'operation' else layer }}.sv
+{% endfor -%}
 component/kit_sequencer.sv
 component/agent.sv

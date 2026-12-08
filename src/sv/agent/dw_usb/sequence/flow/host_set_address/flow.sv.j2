@@ -1,0 +1,64 @@
+class {{ class_prefix }}host_set_address_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}host_set_address_req, {{ class_prefix }}host_set_address_rsp);
+    `uvm_object_utils({{ class_prefix }}host_set_address_seq)
+
+    function new(string name = "{{ class_prefix }}host_set_address_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}host_set_address_seq::body();
+    typedef {{ class_prefix }}controller_types t;
+    {{ class_prefix }}access_buffer_seq setup_buffer;
+    {{ class_prefix }}transfer_seq setup_stage;
+    {{ class_prefix }}transfer_seq status_stage;
+    {{ class_prefix }}transfer_req stage_req;
+    localparam byte unsigned SET_ADDRESS = 5;
+
+    rsp = {{ class_prefix }}host_set_address_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || p_sequencer.settings == null || req == null
+        || req.device_addr == 0 || p_sequencer.settings.cfg.role != t::HOST
+        || req.capacity_bytes < 8 || req.capacity_bytes < req.max_packet_bytes
+        || p_sequencer.settings.max_transfer_bytes < 8 || req.dma_bus_addr[1:0] != 0)
+        return;
+    setup_buffer = {{ class_prefix }}access_buffer_seq::type_id::create("setup_buffer");
+    setup_buffer.req = {{ class_prefix }}access_buffer_req::type_id::create("req");
+    setup_buffer.req.write_data = 1;
+    setup_buffer.req.bus_addr = req.dma_bus_addr;
+    setup_buffer.req.data = '{0, SET_ADDRESS, byte'(req.device_addr), 0, 0, 0, 0, 0};
+    setup_buffer.start(p_sequencer, this);
+    rsp.status = setup_buffer.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    stage_req = {{ class_prefix }}transfer_req::type_id::create("stage_req");
+    stage_req.channel = req.channel;
+    stage_req.speed = req.speed;
+    stage_req.max_packet_bytes = req.max_packet_bytes;
+    stage_req.dma_bus_addr = req.dma_bus_addr;
+    stage_req.capacity_bytes = req.capacity_bytes;
+    stage_req.max_transfer_bytes = p_sequencer.settings.max_transfer_bytes;
+    stage_req.length_bytes = setup_buffer.req.data.size();
+    stage_req.transfer_type = t::CONTROL;
+    stage_req.pid = t::SETUP;
+    setup_stage = {{ class_prefix }}transfer_seq::type_id::create("setup_stage");
+    setup_stage.req = stage_req;
+    setup_stage.start(p_sequencer, this);
+    rsp.status = setup_stage.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    if (setup_stage.rsp.transferred_bytes != stage_req.length_bytes) begin
+        rsp.status = UVM_NOT_OK;
+        return;
+    end
+    stage_req.endpoint_addr = 'h80;
+    stage_req.pid = t::DATA1;
+    stage_req.length_bytes = 0;
+    status_stage = {{ class_prefix }}transfer_seq::type_id::create("status_stage");
+    status_stage.req = stage_req;
+    status_stage.start(p_sequencer, this);
+    rsp.status = status_stage.rsp.status;
+    if (rsp.status == UVM_IS_OK)
+        rsp.device_addr = req.device_addr;
+endtask

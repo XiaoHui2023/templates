@@ -1,0 +1,18 @@
+class {{ class_prefix }}access_buffer_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}access_buffer_req, {{ class_prefix }}access_buffer_rsp);
+    `uvm_object_utils({{ class_prefix }}access_buffer_seq)
+
+    function new(string name = "{{ class_prefix }}access_buffer_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}access_buffer_seq::body();
+    rsp = {{ class_prefix }}access_buffer_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || p_sequencer.controller == null || req == null)
+        return;
+    rsp.data = req.data;
+    p_sequencer.controller.access_buffer(req.write_data, req.bus_addr, rsp.data, rsp.status);
+endtask

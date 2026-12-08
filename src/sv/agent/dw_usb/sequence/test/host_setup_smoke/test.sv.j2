@@ -1,0 +1,31 @@
+class {{ class_prefix }}host_setup_smoke_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}host_set_address_req, {{ class_prefix }}host_setup_smoke_rsp);
+    `uvm_object_utils({{ class_prefix }}host_setup_smoke_seq)
+
+    function new(string name = "{{ class_prefix }}host_setup_smoke_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}host_setup_smoke_seq::body();
+    {{ class_prefix }}host_init_seq init;
+    {{ class_prefix }}host_set_address_seq address;
+
+    rsp = {{ class_prefix }}host_setup_smoke_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || req == null)
+        return;
+    `uvm_info("DW_USB_TEST", $sformatf("seed=%0d device_addr=%0d channel=%0d",
+        req.seed, req.device_addr, req.channel), UVM_LOW)
+    init = {{ class_prefix }}host_init_seq::type_id::create("init");
+    init.start(p_sequencer, this);
+    rsp.status = init.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    address = {{ class_prefix }}host_set_address_seq::type_id::create("address");
+    address.req = req;
+    address.start(p_sequencer, this);
+    rsp.status = address.rsp.status;
+    rsp.device_addr = address.rsp.device_addr;
+endtask

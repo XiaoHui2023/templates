@@ -1,0 +1,17 @@
+class {{ class_prefix }}device_connect_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}device_connect_req, {{ class_prefix }}device_connect_rsp);
+    `uvm_object_utils({{ class_prefix }}device_connect_seq)
+
+    function new(string name = "{{ class_prefix }}device_connect_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}device_connect_seq::body();
+    rsp = {{ class_prefix }}device_connect_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || p_sequencer.controller == null || req == null)
+        return;
+    p_sequencer.controller.set_device_connected(req.connected, rsp.status);
+endtask

@@ -18,6 +18,13 @@ endclass
 
 function void {{ class_prefix }}agent::build_phase(uvm_phase phase);
     super.build_phase(phase);
+    if (settings.regmodel == null || settings.map == null || !settings.regmodel.is_locked()
+        || settings.map.get_parent() != settings.regmodel || settings.map.get_addr_unit_bytes() != 1
+        || settings.id_mask == 0 || (settings.id_mask >> 32) != 0) begin
+        `uvm_fatal("DW_USB_SETTINGS", "Bind a locked 32-bit DWC2 RAL block, byte-addressed map and Core ID mask")
+        return;
+    end
+    sqr.controller = new(settings);
     uvm_config_db #({{ class_prefix }}settings)::set(this, "sqr", "settings", settings);
 endfunction
 

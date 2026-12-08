@@ -1,0 +1,10 @@
+class {{ class_prefix }}device_set_address_req extends uvm_sequence_item;
+    rand bit [6:0] device_addr;
+
+    constraint cst_base { device_addr inside {[1:127]}; }
+    `uvm_object_utils({{ class_prefix }}device_set_address_req)
+
+    function new(string name = "{{ class_prefix }}device_set_address_req");
+        super.new(name);
+    endfunction
+endclass

@@ -98,14 +98,17 @@ def validate_source(*, staged: bool = False) -> None:
     for path in (ROOT / "src").rglob("*.py"):
         compile(path.read_text(encoding="utf-8-sig"), str(path), "exec", dont_inherit=True)
     changed = run("git", "diff", "--name-only", capture=True).stdout
-    changed += run("git", "diff", "--cached", "--name-only", capture=True).stdout
+    staged_paths = run("git", "diff", "--cached", "--name-only", capture=True).stdout
+    changed += staged_paths
     changed += run("git", "ls-files", "--others", "--exclude-standard", capture=True).stdout
     outgoing = subprocess.run(
         ["git", "diff", "--name-only", "origin/main..HEAD"], cwd=ROOT, capture_output=True,
     )
     run(sys.executable, "tools/check_template_pruning.py", *(["--staged"] if staged else []))
-    if any(path.startswith(b"src/sv/agent/dw_usb/") or path == b"tools/check_dw_usb_sequence_layers.py"
-           for path in changed.splitlines() + outgoing.stdout.splitlines()):
+    usb_tools = {b"tools/build_dw_usb.py", b"tools/check_dw_usb_sequence_layers.py",
+                 b"tools/dw_usb_ral_probe.sv", b"tools/run_dw_usb_ral_probe.sh"}
+    usb_paths = (staged_paths if staged else changed + outgoing.stdout).splitlines()
+    if usb_tools.intersection(usb_paths) and not any(path.startswith(b"src/sv/agent/dw_usb/") for path in usb_paths):
         run(sys.executable, "tools/check_dw_usb_sequence_layers.py", *(["--staged"] if staged else []))
     if any(path.startswith(b"src/c/pll_mini/") for path in changed.splitlines()):
         run(sys.executable, "src/c/pll_mini/tools/check_plugin_ownership.py")

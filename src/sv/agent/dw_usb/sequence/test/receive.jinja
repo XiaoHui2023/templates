@@ -1,0 +1,61 @@
+class {{ class_prefix }}{{ name }}_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}receive_test_req, {{ class_prefix }}{{ name }}_rsp);
+    `uvm_object_utils({{ class_prefix }}{{ name }}_seq)
+
+    function new(string name = "{{ class_prefix }}{{ name }}_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}{{ name }}_seq::body();
+{% if init_device -%}
+    {{ class_prefix }}device_init_seq init;
+{% endif -%}
+    {{ class_prefix }}transfer_seq transfer;
+    {{ class_prefix }}access_buffer_seq read_buffer;
+
+    rsp = {{ class_prefix }}{{ name }}_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || p_sequencer.settings == null || req == null || req.transfer == null
+        || req.transfer.endpoint_addr[7] != {{ 0 if init_device else 1 }} || req.expected.size() == 0
+        || req.expected.size() != req.transfer.length_bytes
+        || req.transfer.transfer_type != {{ class_prefix }}controller_types::BULK
+        || p_sequencer.settings.cfg.role != {{ class_prefix }}controller_types::{{ 'DEVICE' if init_device else 'HOST' }})
+        return;
+    `uvm_info("DW_USB_TEST", $sformatf("seed=%0d endpoint=%h length=%0d",
+        req.seed, req.transfer.endpoint_addr, req.transfer.length_bytes), UVM_LOW)
+{% if init_device %}
+    init = {{ class_prefix }}device_init_seq::type_id::create("init");
+    init.start(p_sequencer, this);
+    rsp.status = init.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+{% endif %}
+    transfer = {{ class_prefix }}transfer_seq::type_id::create("transfer");
+    transfer.req = req.transfer;
+    transfer.start(p_sequencer, this);
+    rsp.status = transfer.rsp.status;
+    rsp.transferred_bytes = transfer.rsp.transferred_bytes;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    if (rsp.transferred_bytes != req.expected.size()) begin
+        rsp.status = UVM_NOT_OK;
+        return;
+    end
+    read_buffer = {{ class_prefix }}access_buffer_seq::type_id::create("read_buffer");
+    read_buffer.req = {{ class_prefix }}access_buffer_req::type_id::create("req");
+    read_buffer.req.bus_addr = req.transfer.dma_bus_addr;
+    read_buffer.req.data = new[rsp.transferred_bytes];
+    read_buffer.start(p_sequencer, this);
+    rsp.status = read_buffer.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    foreach (req.expected[index]) begin
+        if (read_buffer.rsp.data[index] !== req.expected[index]) begin
+            rsp.mismatch_index = index;
+            rsp.status = UVM_NOT_OK;
+            return;
+        end
+    end
+endtask

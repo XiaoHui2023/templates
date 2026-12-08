@@ -1,0 +1,10 @@
+class {{ class_prefix }}host_set_address_rsp extends uvm_sequence_item;
+    `uvm_object_utils({{ class_prefix }}host_set_address_rsp)
+
+    uvm_status_e status;
+    bit [6:0] device_addr;
+
+    function new(string name = "{{ class_prefix }}host_set_address_rsp");
+        super.new(name);
+    endfunction
+endclass

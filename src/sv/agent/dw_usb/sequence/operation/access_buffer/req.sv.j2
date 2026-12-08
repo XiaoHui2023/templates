@@ -1,0 +1,11 @@
+class {{ class_prefix }}access_buffer_req extends uvm_sequence_item;
+    `uvm_object_utils({{ class_prefix }}access_buffer_req)
+
+    bit write_data;
+    bit [31:0] bus_addr;
+    byte unsigned data[];
+
+    function new(string name = "{{ class_prefix }}access_buffer_req");
+        super.new(name);
+    endfunction
+endclass

@@ -1,0 +1,52 @@
+class {{ class_prefix }}transfer_req extends uvm_sequence_item;
+    typedef {{ class_prefix }}controller_types t;
+    rand bit [7:0] endpoint_addr;
+    rand t::transfer_type_e transfer_type;
+    rand t::pid_e pid;
+    rand bit [3:0] channel;
+    rand bit [6:0] device_addr;
+    rand bit [3:0] tx_fifo;
+    rand bit [10:0] max_packet_bytes;
+    rand int unsigned length_bytes;
+    t::speed_e speed;
+    bit [31:0] dma_bus_addr;
+    int unsigned capacity_bytes;
+    int unsigned max_transfer_bytes;
+
+    constraint cst_base {
+        endpoint_addr[6:4] == 0;
+        speed inside {t::HIGH_SPEED, t::FULL_SPEED, t::LOW_SPEED};
+        transfer_type inside {t::CONTROL, t::BULK};
+        (endpoint_addr[3:0] == 0) == (transfer_type == t::CONTROL);
+        if (transfer_type == t::BULK) {
+            speed != t::LOW_SPEED;
+            if (speed == t::HIGH_SPEED)
+                max_packet_bytes == 512;
+            else
+                max_packet_bytes inside {8, 16, 32, 64};
+        } else {
+            if (speed == t::HIGH_SPEED)
+                max_packet_bytes == 64;
+            else if (speed == t::LOW_SPEED)
+                max_packet_bytes == 8;
+            else
+                max_packet_bytes inside {8, 16, 32, 64};
+        }
+        length_bytes <= max_transfer_bytes;
+        length_bytes <= capacity_bytes;
+        if (pid == t::SETUP) {
+            endpoint_addr == 0;
+            length_bytes == 8;
+        }
+    }
+    `uvm_object_utils({{ class_prefix }}transfer_req)
+
+    function new(string name = "{{ class_prefix }}transfer_req");
+        super.new(name);
+    endfunction
+
+    function t::dma_transfer_t dma();
+        return '{channel, endpoint_addr[3:0], device_addr, t::direction_e'(endpoint_addr[7]),
+                 speed, transfer_type, pid, max_packet_bytes, tx_fifo, length_bytes, dma_bus_addr, capacity_bytes};
+    endfunction
+endclass

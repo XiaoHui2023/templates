@@ -1,0 +1,17 @@
+class {{ class_prefix }}finish_dma_seq extends {{ class_prefix }}base_seq #(uvm_sequence_item, {{ class_prefix }}finish_dma_rsp);
+    `uvm_object_utils({{ class_prefix }}finish_dma_seq)
+
+    function new(string name = "{{ class_prefix }}finish_dma_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}finish_dma_seq::body();
+    rsp = {{ class_prefix }}finish_dma_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || p_sequencer.controller == null)
+        return;
+    p_sequencer.controller.finish_dma(rsp.irq_status, rsp.transferred_bytes, rsp.status);
+endtask

@@ -1,6 +1,10 @@
-`ifndef {{ (class_prefix ~ "kit_sequencer") | upper }}
-`define {{ (class_prefix ~ "kit_sequencer") | upper }}
-
+{% from "sequence/layout.jinja" import entries -%}
+{% macro arguments(name, request) -%}
+{% if request -%}
+input {{ class_prefix }}{{ request }} req, {% endif -%}
+{% if name != 'reset_host_port' -%}
+output {{ class_prefix }}{{ name }}_rsp rsp{% endif -%}
+{% endmacro -%}
 class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
     `uvm_component_utils({{ class_prefix }}kit_sequencer)
 
@@ -8,99 +12,45 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
         super.new(name, parent);
     endfunction
 
-    // 前门读回实际值，掩码同时用于读值和期望值。
-    extern task check_core_id(
-        input uvm_reg id_reg,
-        input uvm_reg_map map,
-        input uvm_reg_data_t id_mask,
-        input uvm_reg_data_t expected_id,
-        output uvm_reg_data_t actual_id,
-        output uvm_status_e status
-    );
-
-    extern task reset_host_port();
-
-    // endpoint_addr — 位 7 表示方向，其余有效位为端点号。
-    extern task transfer(
-        input bit [7:0] endpoint_addr,
-        input int unsigned max_packet_bytes,
-        input int unsigned length_bytes,
-        output uvm_status_e status
-    );
-
-    // ID 校验失败时停止，端口保持原状态。
-    extern task host_init(
-        input uvm_reg id_reg,
-        input uvm_reg_map map,
-        input uvm_reg_data_t id_mask,
-        input uvm_reg_data_t expected_id,
-        output uvm_reg_data_t actual_id,
-        output uvm_status_e status
-    );
+{% for layer, name, request in entries -%}
+    extern task {{ name }}({{ arguments(name, request) }});
+{% endfor -%}
+    extern task run_test(input string name, input uvm_sequence_item req, output uvm_status_e status);
 endclass
 
-task {{ class_prefix }}kit_sequencer::check_core_id(
-    input uvm_reg id_reg,
-        input uvm_reg_map map,
-        input uvm_reg_data_t id_mask,
-        input uvm_reg_data_t expected_id,
-        output uvm_reg_data_t actual_id,
-        output uvm_status_e status
-);
-    {{ class_prefix }}check_core_id_seq seq;
-    seq = {{ class_prefix }}check_core_id_seq::type_id::create("seq");
-    seq.req = {{ class_prefix }}check_core_id_req::type_id::create("req");
-    seq.req.id_reg = id_reg;
-    seq.req.map = map;
-    seq.req.id_mask = id_mask;
-    seq.req.expected_id = expected_id;
-    seq.start(this);
-    actual_id = seq.rsp.actual_id;
-    status = seq.rsp.status;
-endtask
+{% for layer, name, request in entries -%}
+task {{ class_prefix }}kit_sequencer::{{ name }}({{ arguments(name, request) }});
+    {{ class_prefix }}{{ name }}_seq seq;
 
-task {{ class_prefix }}kit_sequencer::reset_host_port();
-    {{ class_prefix }}reset_host_port_seq seq;
-    seq = {{ class_prefix }}reset_host_port_seq::type_id::create("seq");
+    seq = {{ class_prefix }}{{ name }}_seq::type_id::create("seq");
+{% if request -%}
+    seq.req = req;
+{% endif -%}
     seq.start(this);
+{% if name == 'reset_host_port' -%}
     if (seq.rsp.status != UVM_IS_OK)
         `uvm_error("DW_USB_RESET", $sformatf("Host port reset failed: %s", seq.rsp.status.name()))
+{% else -%}
+    rsp = seq.rsp;
+{% endif -%}
 endtask
 
-task {{ class_prefix }}kit_sequencer::transfer(
-    input bit [7:0] endpoint_addr,
-        input int unsigned max_packet_bytes,
-        input int unsigned length_bytes,
-        output uvm_status_e status
-);
-    {{ class_prefix }}transfer_seq seq;
-    seq = {{ class_prefix }}transfer_seq::type_id::create("seq");
-    seq.req = {{ class_prefix }}transfer_req::type_id::create("req");
-    seq.req.endpoint_addr = endpoint_addr;
-    seq.req.max_packet_bytes = max_packet_bytes;
-    seq.req.length_bytes = length_bytes;
-    seq.start(this);
-    status = seq.rsp.status;
-endtask
+{% endfor -%}
 
-task {{ class_prefix }}kit_sequencer::host_init(
-    input uvm_reg id_reg,
-        input uvm_reg_map map,
-        input uvm_reg_data_t id_mask,
-        input uvm_reg_data_t expected_id,
-        output uvm_reg_data_t actual_id,
-        output uvm_status_e status
-);
-    {{ class_prefix }}host_init_seq seq;
-    seq = {{ class_prefix }}host_init_seq::type_id::create("seq");
-    seq.req = {{ class_prefix }}host_init_req::type_id::create("req");
-    seq.req.id_reg = id_reg;
-    seq.req.map = map;
-    seq.req.id_mask = id_mask;
-    seq.req.expected_id = expected_id;
-    seq.start(this);
-    actual_id = seq.rsp.actual_id;
-    status = seq.rsp.status;
-endtask
+task {{ class_prefix }}kit_sequencer::run_test(input string name, input uvm_sequence_item req, output uvm_status_e status);
+    status = UVM_NOT_OK;
+    case (name)
+{% for layer, name, request in entries if layer == 'test' %}
+        "{{ name }}": begin
+            {{ class_prefix }}{{ request }} typed_req;
+            {{ class_prefix }}{{ name }}_rsp rsp;
 
-`endif
+            if (req == null || !$cast(typed_req, req))
+                return;
+            {{ name }}(typed_req, rsp);
+            status = rsp.status;
+        end
+{% endfor %}
+        default: return;
+    endcase
+endtask

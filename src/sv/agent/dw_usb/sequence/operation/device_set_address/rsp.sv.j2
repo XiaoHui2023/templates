@@ -1,0 +1,8 @@
+class {{ class_prefix }}device_set_address_rsp extends uvm_sequence_item;
+    uvm_status_e status;
+    `uvm_object_utils({{ class_prefix }}device_set_address_rsp)
+
+    function new(string name = "{{ class_prefix }}device_set_address_rsp");
+        super.new(name);
+    endfunction
+endclass

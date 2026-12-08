@@ -1,31 +1,17 @@
-class {{ class_prefix }}check_core_id_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}check_core_id_req, {{ class_prefix }}check_core_id_rsp);
+class {{ class_prefix }}check_core_id_seq extends {{ class_prefix }}base_seq #(uvm_sequence_item, {{ class_prefix }}check_core_id_rsp);
     `uvm_object_utils({{ class_prefix }}check_core_id_seq)
 
     function new(string name = "{{ class_prefix }}check_core_id_seq");
         super.new(name);
     endfunction
 
-    // 寄存器必须属于当前 Agent 的 RAL 模型，避免访问其他实例。
     extern virtual task body();
 endclass
 
 task {{ class_prefix }}check_core_id_seq::body();
-    uvm_reg_block block_handle;
-    uvm_reg_block regmodel;
-
     rsp = {{ class_prefix }}check_core_id_rsp::type_id::create("rsp");
     rsp.status = UVM_NOT_OK;
-    if (p_sequencer == null || req == null || req.id_reg == null || req.map == null || req.id_mask == '0)
+    if (p_sequencer == null || p_sequencer.controller == null)
         return;
-    regmodel = p_sequencer.settings.regmodel;
-    if (regmodel == null || !req.id_reg.is_in_map(req.map))
-        return;
-    block_handle = req.id_reg.get_parent();
-    while (block_handle != null && block_handle != regmodel)
-        block_handle = block_handle.get_parent();
-    if (block_handle == null)
-        return;
-    req.id_reg.read(rsp.status, rsp.actual_id, UVM_FRONTDOOR, req.map, this);
-    if (rsp.status == UVM_IS_OK && (rsp.actual_id & req.id_mask) !== (req.expected_id & req.id_mask))
-        rsp.status = UVM_NOT_OK;
+    p_sequencer.controller.check_core_id(rsp.actual_id, rsp.status);
 endtask

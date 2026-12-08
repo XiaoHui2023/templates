@@ -1,0 +1,10 @@
+class {{ class_prefix }}finish_dma_rsp extends uvm_sequence_item;
+    uvm_status_e status;
+    logic [31:0] irq_status;
+    int unsigned transferred_bytes;
+    `uvm_object_utils({{ class_prefix }}finish_dma_rsp)
+
+    function new(string name = "{{ class_prefix }}finish_dma_rsp");
+        super.new(name);
+    endfunction
+endclass

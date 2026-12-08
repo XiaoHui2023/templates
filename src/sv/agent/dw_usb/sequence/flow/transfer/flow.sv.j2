@@ -1,0 +1,30 @@
+class {{ class_prefix }}transfer_seq extends {{ class_prefix }}base_seq #({{ class_prefix }}transfer_req, {{ class_prefix }}transfer_rsp);
+    `uvm_object_utils({{ class_prefix }}transfer_seq)
+
+    function new(string name = "{{ class_prefix }}transfer_seq");
+        super.new(name);
+    endfunction
+
+    extern virtual task body();
+endclass
+
+task {{ class_prefix }}transfer_seq::body();
+    {{ class_prefix }}start_dma_seq arm;
+    {{ class_prefix }}finish_dma_seq complete_dma;
+
+    rsp = {{ class_prefix }}transfer_rsp::type_id::create("rsp");
+    rsp.status = UVM_NOT_OK;
+    if (p_sequencer == null || req == null)
+        return;
+    arm = {{ class_prefix }}start_dma_seq::type_id::create("arm");
+    arm.req = req;
+    arm.start(p_sequencer, this);
+    rsp.status = arm.rsp.status;
+    if (rsp.status != UVM_IS_OK)
+        return;
+    complete_dma = {{ class_prefix }}finish_dma_seq::type_id::create("complete_dma");
+    complete_dma.start(p_sequencer, this);
+    rsp.irq_status = complete_dma.rsp.irq_status;
+    rsp.transferred_bytes = complete_dma.rsp.transferred_bytes;
+    rsp.status = complete_dma.rsp.status;
+endtask

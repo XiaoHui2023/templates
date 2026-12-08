@@ -1,0 +1,85 @@
+function uvm_reg {{ class_prefix }}controller::lookup_reg(int unsigned offset, bit reading);
+    uvm_reg candidates[$];
+    uvm_reg match_reg;
+
+    settings.map.get_registers(candidates, UVM_NO_HIER);
+    foreach (candidates[index]) begin
+        if (candidates[index].get_offset(settings.map) != uvm_reg_addr_t'(offset)
+            || candidates[index].get_n_bits() != 32
+            || (reading && candidates[index].get_rights(settings.map) == "WO")
+            || (!reading && candidates[index].get_rights(settings.map) == "RO"))
+            continue;
+        if (match_reg != null)
+            return null;
+        match_reg = candidates[index];
+    end
+    return match_reg;
+endfunction
+
+task {{ class_prefix }}controller::read_register(input int unsigned offset,
+    output word_t value, output uvm_status_e status);
+    uvm_reg candidate;
+    uvm_reg_data_t data;
+
+    status = UVM_NOT_OK;
+    value = 'x;
+    candidate = lookup_reg(offset, 1);
+    if (candidate == null)
+        return;
+    candidate.read(status, data, UVM_FRONTDOOR, settings.map);
+    if (status == UVM_IS_OK)
+        value = word_t'(data);
+endtask
+
+task {{ class_prefix }}controller::write_register(input int unsigned offset,
+    input word_t value, output uvm_status_e status);
+    uvm_reg candidate;
+
+    status = UVM_NOT_OK;
+    candidate = lookup_reg(offset, 0);
+    if (candidate != null)
+        candidate.write(status, uvm_reg_data_t'(value), UVM_FRONTDOOR, settings.map);
+endtask
+
+task {{ class_prefix }}controller::check_core_id(output uvm_reg_data_t actual_id, output uvm_status_e status);
+    word_t value;
+
+    status = UVM_NOT_OK;
+    actual_id = '0;
+    if (settings == null || settings.id_mask == 0 || (settings.id_mask >> 32) != 0)
+        return;
+    read_register(r::GSNPSID, value, status);
+    if (status != UVM_IS_OK)
+        return;
+    actual_id = uvm_reg_data_t'(value);
+    if ((actual_id & settings.id_mask) !== (settings.expected_id & settings.id_mask))
+        status = UVM_NOT_OK;
+endtask
+
+task {{ class_prefix }}controller::access_buffer(input bit write_data, input bit [31:0] bus_addr,
+    ref byte unsigned data[], output uvm_status_e status);
+    uvm_reg_addr_t offset;
+    uvm_reg_data_t value;
+
+    status = UVM_NOT_OK;
+    if (settings.dma_memory == null || settings.dma_map == null
+        || !settings.dma_memory.is_in_map(settings.dma_map)
+        || settings.dma_memory.get_n_bits() != 8 || bus_addr < settings.dma_memory_base)
+        return;
+    offset = uvm_reg_addr_t'(bus_addr) - uvm_reg_addr_t'(settings.dma_memory_base);
+    if (offset + uvm_reg_addr_t'(data.size()) > settings.dma_memory.get_size())
+        return;
+    status = UVM_IS_OK;
+    foreach (data[index]) begin
+        if (write_data)
+            settings.dma_memory.write(status, offset + uvm_reg_addr_t'(index), uvm_reg_data_t'(data[index]),
+                UVM_FRONTDOOR, settings.dma_map);
+        else begin
+            settings.dma_memory.read(status, offset + uvm_reg_addr_t'(index), value, UVM_FRONTDOOR, settings.dma_map);
+            if (status == UVM_IS_OK)
+                data[index] = byte'(value);
+        end
+        if (status != UVM_IS_OK)
+            return;
+    end
+endtask

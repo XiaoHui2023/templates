@@ -1,41 +1,64 @@
 # DW USB Agent 结构与配置
 
-`models.py` 的 `class_prefix` 配置生成的 SV 类名前缀，默认 `dw_usb_`。需要寄存器访问时，父组件在 Agent 构建前传入 `agent.settings.regmodel`。寄存器模型类型为 `uvm_reg_block`，接收环境已有模型。
+调用链为 Sequencer → Sequence → Controller → RAL 前门。Operation 调一次 controller，Flow 串联子 Sequence 和传播失败，Test 检查场景结果。Sequencer 透传 typed `req` 与 `rsp`。
 
-| 层 | `agent.sqr` 任务 | 用途 |
+## Python 生成配置
+
+| 配置 | 默认值 | 用途 |
 | --- | --- | --- |
-| Operation | `check_core_id(id_reg, map, id_mask, expected_id, actual_id, status)` | 通过指定的 RAL map 读 Core ID 并做掩码比较。 |
-| Operation | `reset_host_port()` | 使用模板时序执行端口复位。失败通过 UVM 报告。 |
-| Operation | `transfer(endpoint_addr, max_packet_bytes, length_bytes, status)` | 将端点地址、最大包长和请求长度交给目标 Sequence。 |
-| Flow | `host_init(id_reg, map, id_mask, expected_id, actual_id, status)` | Core ID 检查成功后调用端口复位 Sequence。 |
+| `class_prefix` | `dw_usb_` | SV 类型名前缀 |
+| `reset_us` | 50 | 根端口复位保持，µs |
+| `recovery_us` | 10 | 释放复位后的恢复，µs |
+| `poll_limit` | 1000 | 每次状态等待的最多读次数 |
+| `poll_us` | 1 | 轮询间隔，µs |
+| `max_transfer_bytes` | 65535 | 单次 DMA 的软件字节上限 |
+| `fs_ep0_packet_bytes` | 64 | FS EP0 包长，可用 8、16、32、64 字节 |
 
-`id_mask` 必须非零。模板 YAML 的 `reset_us` 和 `recovery_us` 默认分别为 50 和 10，单位为微秒，用于快速仿真。两项初始化到 `agent.settings`，环境可在执行前覆盖实例值。`reset_host_port()` 和 `host_init` 从同一 settings 取值。标准时序用例设置至少 50,000 和 10,000 微秒。
+## SV settings
 
-端点地址包含方向位。最大包长和请求长度均以字节计。最大包长取自目标端点配置，应符合实际速度和传输类型对应的 USB 规范。初版自带的 DMA、FIFO 和中断编程接口已移除，目标环境通过扩展 Operation 接入。
+六个运行参数由同名模板默认值初始化，环境可在执行 Sequence 前赋值。
 
-| 归属 | 当前内容 |
+| 字段 | 用途 |
 | --- | --- |
-| 生成配置 | `class_prefix` 控制 SV 类型名，`reset_us` 和 `recovery_us` 提供实例初值。 |
-| SV 实例设置 | `regmodel` 由环境绑定，复位时序可按实例覆盖。 |
-| 寄存器检查入参 | `check_core_id` 和 `host_init` 明确接收本次使用的寄存器、map、掩码和期望值。 |
-| 传输入参 | `transfer` 接收本次端点地址、端点包长和请求长度。 |
-| 运行结果 | ID 检查返回读回值与状态，传输返回状态。独立复位失败由 UVM 报告，`host_init` 保留流程状态。 |
+| `regmodel`、`map` | 已锁定的 DWC2 RAL block 与所属的字节寻址 map |
+| `id_mask`、`expected_id` | 对实际读值 `actual_id` 应用掩码后与期望值比较 |
+| `cfg` | 角色、Device 速度、PHY 转向周期、Host FS/LS 时钟选择、HNP/SRP、SOF、发送阈值和 FIFO 布局 |
+| `phy_clock_hz` | Host 实际 PHY 时钟频率，Hz |
+| `dma_memory`、`dma_map`、`dma_memory_base` | 用于数据检查的 8 位 UVM 内存模型、前门 map 和 DMA 总线侧起始地址 |
 
-## 使用示范
-
-默认时序下直接调用 `agent.sqr.reset_host_port()`。同一份生成代码可供多个 Agent 使用，各实例可在复位前设置自己的时间。
-
-```systemverilog
-agent.settings.reset_us = 100;
-agent.settings.recovery_us = 20;
-agent.sqr.reset_host_port();
-```
-
-## 旧复位接口迁移
-
-| 旧代码位置 | 改动 |
+| `cfg` 字段 | 用途 |
 | --- | --- |
-| settings 的 `allow_short_reset`，Operation 的 `MIN_ROOT_RESET_US` 和 `MIN_RESET_RECOVERY_US` | 删除开关与分支，实例 settings 持有要执行的时间。 |
-| `reset_host_port` 和 `host_init` 的两个时序参数及请求字段 | 删除逐层透传。Flow 仍调用同一个复位 Operation。 |
-| `reset_host_port_req` 及 filelist 条目 | 删除空请求类。复位 Operation 保留内部应答供 Flow 判断。 |
-| 独立复位原有 `status` 输出 | 改为直接报告 UVM 错误。目标工程的 `set_port_reset(asserted, status)` 继续把访问结果交给 Operation。 |
+| `role`、`device_speed` | 目标当前角色，以及 Device 的请求速率 |
+| `enable_hnp`、`enable_srp`、`sof_irq` | OTG 能力位和 SOF 中断 |
+| `set_tx_levels`、`periodic_tx_level`、`nonperiodic_tx_level` | 发送 FIFO 中断阈值与写入使能 |
+| `set_turnaround`、`turnaround_code` | GUSBCFG USBTRDTIM 的写入使能与编码 |
+| `frame_interval_code` | Device DCFG PERFRINT 编码 |
+| `host_fs_ls_only`、`fs_ls_clock_code` | Host 的 FS/LS 限制与 PHY 时钟编码 |
+| `rx_fifo_words`、`nonperiodic_tx_words`、`host_periodic_tx_words`、`device_in_fifo_words` | 动态 FIFO 分区，深度单位为 32 位字 |
+
+`cfg` 的 FIFO 容量以 32 位字计，深度全部为零时沿用硬件布局。控制器在操作前检查硬件公布的 DMA 架构、FIFO、通道数和端点能力。请求的 `endpoint_addr` 包含方向位，`max_packet_bytes` 是端点 MPS，`length_bytes` 是本次请求长度。`capacity_bytes` 是已分配容量，`dma_bus_addr` 是控制器可访的 DMA 地址。响应中的 `status` 用于传播失败。
+
+## Sequencer 入口
+
+| 层级 | 入口 | 行为 |
+| --- | --- | --- |
+| Operation | `check_core_id(rsp)` | 读取并比较 Core ID |
+| Operation | `configure(rsp)` | 配置当前角色 |
+| Operation | `reset_host_port()` | 上电、等待连接、复位、确认使能，失败报告 UVM error |
+| Operation | `device_connect(req, rsp)` | 软连接或断开 |
+| Operation | `configure_ep0(rsp)` | 根据枚举速度配置 EP0 |
+| Operation | `device_set_address(req, rsp)` | 修改本端 DCFG 地址 |
+| Operation | `wait_device_ready(rsp)` | 等待并应答 USB reset 和 enumeration done |
+| Operation | `start_dma(req, rsp)` | 启动 Host 通道或 Device 端点 DMA |
+| Operation | `finish_dma(rsp)` | 等待完成、获取长度、应答终止事件 |
+| Operation | `access_buffer(req, rsp)` | 访问 DMA 缓冲 |
+| Flow | `host_init(rsp)` | 检查 ID、配置、复位 |
+| Flow | `device_init(rsp)` | 检查 ID、配置、软连接、等事件、配置 EP0 |
+| Flow | `transfer(req, rsp)` | 启动与完成一笔 DMA |
+| Flow | `host_set_address(req, rsp)` | 在地址 0 执行 SETUP OUT 和 DATA1 IN 状态阶段 |
+| Test | `host_setup_smoke(req, rsp)` | 主机初始化和地址分配 |
+| Test | `host_bulk_dma(req, rsp)` | 校验 Host Bulk IN 接收数据 |
+| Test | `device_enum_dma(req, rsp)` | 初始化 Device 后校验 Bulk OUT 接收数据 |
+| Test | `run_test(name, req, status)` | 用例名分发并检查请求类型 |
+
+同一 Agent 的管理操作和传输在测试环境中串行执行。DMA 超时或启动结果未知时，先完成未决传输或复位环境再复用通道及缓冲。

@@ -5,6 +5,7 @@ class {{ class_prefix }}sequencer extends uvm_sequencer;
     `uvm_component_utils({{ class_prefix }}sequencer)
 
     {{ class_prefix }}settings settings;
+    {{ class_prefix }}controller controller;
 
     function new(string name = "{{ class_prefix }}sequencer", uvm_component parent = null);
         super.new(name, parent);

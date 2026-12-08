@@ -5,6 +5,18 @@ class {{ class_prefix }}settings extends uvm_object;
     `uvm_object_utils({{ class_prefix }}settings)
 
     uvm_reg_block regmodel;
+    uvm_reg_map map;
+    uvm_mem dma_memory;
+    uvm_reg_map dma_map;
+    bit [31:0] dma_memory_base;
+    uvm_reg_data_t id_mask;
+    uvm_reg_data_t expected_id;
+    {{ class_prefix }}controller_types::config_t cfg;
+    int unsigned phy_clock_hz;
+    int unsigned fs_ep0_packet_bytes = {{ fs_ep0_packet_bytes }};
+    int unsigned poll_limit = {{ poll_limit }};
+    int unsigned poll_us = {{ poll_us }};
+    int unsigned max_transfer_bytes = {{ max_transfer_bytes }};
     int unsigned reset_us = {{ reset_us }};
     int unsigned recovery_us = {{ recovery_us }};
 
