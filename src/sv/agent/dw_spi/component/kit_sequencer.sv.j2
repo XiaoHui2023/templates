@@ -34,19 +34,20 @@ class {{ class_prefix }}kit_sequencer extends {{ class_prefix }}sequencer;
     // Runs one flash write flow.
     extern task flash_write(bit [31:0] address,
         bit [7:0] data[$],
-        {{ host_args() }}, int dr_index = 0);
+        {{ host_args() }}, int dr_index = 0, bit control_on_dr0 = 1'b0);
     // Runs one flash read flow.
     extern task flash_read(bit [31:0] address,
         int length,
         {{ host_args() }}, int dr_index = 0,
-        output bit [7:0] data[$]);
+        output bit [7:0] data[$], input bit control_on_dr0 = 1'b0);
     // Checks all connected controller clocks.
     extern task check_clocks();
     // Runs one flash write/readback scenario.
     extern task rw_test(
         bit [31:0] address = '0,
         bit [7:0] write_data[$] = '{},
-        {{ host_args() }}, bit check_scoreboard = 1'b1);
+        {{ host_args() }}, bit check_scoreboard = 1'b1, int dr_index = 0,
+        bit control_on_dr0 = 1'b0);
     // Runs all generated read/write speeds.
     extern task speed_test(
         bit [31:0] address = '0,
@@ -135,7 +136,7 @@ endtask
 task {{ class_prefix }}kit_sequencer::flash_write(
         bit [31:0] address,
         bit [7:0] data[$],
-        {{ host_args() }}, int dr_index = 0);
+        {{ host_args() }}, int dr_index = 0, bit control_on_dr0 = 1'b0);
     {{ class_prefix }}flash_write_seq seq;
 
     seq = {{ class_prefix }}flash_write_seq::type_id::create("flash_write");
@@ -143,6 +144,7 @@ task {{ class_prefix }}kit_sequencer::flash_write(
     seq.data = data;
     seq.configuration = create_host_configuration({{ host_values() }});
     seq.configuration.dr_index = dr_index;
+    seq.configuration.control_on_dr0 = control_on_dr0;
     seq.start(this);
     if (!seq.ok)
         `uvm_error("DW_SPI", "flash_write failed")
@@ -152,7 +154,7 @@ task {{ class_prefix }}kit_sequencer::flash_read(
         bit [31:0] address,
         int length,
         {{ host_args() }}, int dr_index = 0,
-        output bit [7:0] data[$]);
+        output bit [7:0] data[$], input bit control_on_dr0 = 1'b0);
     {{ class_prefix }}flash_read_seq seq;
 
     seq = {{ class_prefix }}flash_read_seq::type_id::create("flash_read");
@@ -160,6 +162,7 @@ task {{ class_prefix }}kit_sequencer::flash_read(
     seq.length = length;
     seq.configuration = create_host_configuration({{ host_values() }});
     seq.configuration.dr_index = dr_index;
+    seq.configuration.control_on_dr0 = control_on_dr0;
     seq.start(this);
     if (seq.ok)
         data = seq.data;
@@ -189,7 +192,8 @@ endtask
 task {{ class_prefix }}kit_sequencer::rw_test(
         bit [31:0] address = '0,
         bit [7:0] write_data[$] = '{},
-        {{ host_args() }}, bit check_scoreboard = 1'b1);
+        {{ host_args() }}, bit check_scoreboard = 1'b1, int dr_index = 0,
+        bit control_on_dr0 = 1'b0);
     {{ class_prefix }}rw_test_seq seq;
 
     seq = {{ class_prefix }}rw_test_seq::type_id::create("rw_test");
@@ -197,6 +201,8 @@ task {{ class_prefix }}kit_sequencer::rw_test(
     seq.write_data = write_data;
     seq.check_scoreboard = check_scoreboard;
     seq.configuration = create_host_configuration({{ host_values() }});
+    seq.configuration.dr_index = dr_index;
+    seq.configuration.control_on_dr0 = control_on_dr0;
     seq.start(this);
     if (!seq.ok)
         `uvm_error("DW_SPI", "rw_test failed")

@@ -38,31 +38,12 @@ class {{ class_prefix }}flash_write_seq extends {{ class_prefix }}base_seq;
 endclass
 
 task {{ class_prefix }}flash_write_seq::run_write_enable(output bit ok);
-    {{ class_prefix }}write_enable_flash_command command;
-    {{ class_prefix }}transfer_req op_req;
-    {{ class_prefix }}transfer_rsp op_rsp;
-    {{ class_prefix }}transfer_seq op_seq;
-    {{ class_prefix }}transfer_configuration cfg;
-    byte unsigned payload_data[];
+    {{ class_prefix }}flash_write_enable_seq seq;
 
-    cfg = configuration;
-    command = {{ class_prefix }}write_enable_flash_command::type_id::create("write_enable_command");
-    if (!command.randomize())
-        `uvm_fatal("DW_SPI", "flash_write: failed to randomize write-enable flash command")
-    payload_data = new[0];
-    op_req = adapter.create_transfer_req(
-        command, cfg, "write_enable_req", 32'h0, UVM_TLM_WRITE_COMMAND, payload_data, 0{% if internal_dma or external_dma %}, 1'b0{% endif %});
-    `uvm_info("DW_SPI_FLASH", "starting write-enable command before flash program", UVM_HIGH)
-    `uvm_info("DW_SPI_FLASH", {"write-enable flash command:\n", command.sprint()}, UVM_LOW)
-    `uvm_info("DW_SPI_FLASH", {"write-enable transfer req:\n", op_req.sprint()}, UVM_LOW)
-    op_seq = {{ class_prefix }}transfer_seq::type_id::create("write_enable");
-    op_seq.req = op_req;
-    op_seq.start(p_sequencer);
-    op_rsp = op_seq.rsp;
-    ok = op_rsp != null && op_rsp.ok;
-    `uvm_info("DW_SPI_FLASH", $sformatf(
-        "flash_write write-enable done: ok=%0b cs=%0d",
-        ok, cfg.cs_id), UVM_HIGH)
+    seq = {{ class_prefix }}flash_write_enable_seq::type_id::create("write_enable");
+    seq.configuration = configuration;
+    seq.start(p_sequencer);
+    ok = seq.ok;
 endtask
 
 task {{ class_prefix }}flash_write_seq::run_program(

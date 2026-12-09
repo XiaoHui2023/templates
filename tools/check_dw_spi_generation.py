@@ -14,6 +14,7 @@ FAMILY = ROOT / "src/sv/agent/dw_spi"
 KIT = "component/kit_sequencer.sv"
 OP = "sequence/operation/transfer/op.sv"
 ACCESS = "core/register_access.sv"
+FIFO_WORD = "sequence/operation/fifo_word.sv"
 ADAPTER = "sequence/flow/flash_command_adapter.sv"
 DMA_TEST = "sequence/test/dma.sv"
 RW_TEST = "sequence/test/rw.sv"
@@ -102,35 +103,62 @@ def verify_write_data_path(files: dict[str, str]) -> None:
 def verify_fifo_and_scoreboard_ownership(files: dict[str, str]) -> None:
     access = files[ACCESS]
     callers = "\n".join(text for path, text in files.items() if path != ACCESS)
-    for name in re.findall(r"^\s*task\s+(\w+)\s*\(", access, re.M):
+    for name in re.findall(r"^\s*(?:protected\s+)?task\s+(\w+)\s*\(", access, re.M):
         if not re.search(rf"\.\s*{name}\s*\(", callers) and len(re.findall(rf"\b{name}\s*\(", access)) == 1:
             raise ValueError(f"unused register-access task: {name}")
 
     if re.search(r"\.DR\d+\s*\.\s*(?:read|write)\s*\(", access) or any(
-        f"data_register.{action}(" not in subprogram(access, name)
-        for action, name in (("read", "read_dr_to_payload"), ("write", "write_items_to_dr"))
+        call not in subprogram(access, name)
+        for call, name in (("data_register.read(", "read_word_from_dr"), ("target.write(", "write_word_to_dr"))
     ):
         raise ValueError("FIFO access must use the selected DR handle")
+    raw = subprogram(files[FIFO_WORD], "body")
+    if any(text not in raw for text in (
+        "access.select_data_register(dr_index)",
+        "access.read_word_from_dr(read_data, ok, timeout_polls);",
+        "access.write_word_to_dr(write_data, ok, timeout_polls);",
+    )) or re.search(r"\.(?:scoreboard|apply_configuration|set_chip_select)\b", raw):
+        raise ValueError("raw FIFO sequence must only transfer one selected word")
+    if "data = reg_data[31:0];" not in subprogram(access, "read_word_from_dr"):
+        raise ValueError("raw FIFO read must preserve all 32 bits")
     select = subprogram(access, "select_data_register", "function")
     if not re.search(r"if \(data_register == null\)\s+report_fatal\(", select):
         raise ValueError("missing DR register must be fatal")
     transfer = subprogram(files[OP], "body")
     if ('get_reg_by_name($sformatf("DR%0d", dr_index))' not in select
             or "data_register = rm.DR0;" not in select
-            or not re.search(r"!register_access\.select_data_register\(rq\.dr_index\)\) begin"
+            or not re.search(r"!register_access\.select_data_register\(rq\.dr_index, rq\.control_on_dr0\)\) begin"
                              r"\s*rs\.ok = 1'b0;\s*rsp = rs;\s*return;.*?\.apply_configuration\(", transfer, re.S)
             or "op_req.dr_index = cfg.dr_index;" not in files[ADAPTER]):
         raise ValueError("transfer must resolve the requested DR before programming hardware")
+    pio = subprogram(files[OP], "write_pio_stream_under_cs")
+    if any(text not in source for text, source in (
+        ("control_register = control_on_dr0 ? rm.DR0 : data_register;", select),
+        ("target = is_control ? control_register : data_register;", subprogram(access, "write_word_to_dr")),
+        ("i < control_count", subprogram(access, "write_items_to_dr")),
+        ("control_count = dr_items.size();\n    if (include_payload)", files[OP]),
+        ('prefill_items, "pio_prefill_before_cs", ok, control_count);', pio),
+        ('remaining_items, "pio_remaining_under_cs", ok, control_count - prefill_count);', pio),
+    )) or pio.count("activate_transfer_cs(") != 1:
+        raise ValueError("control window must remain distinct across one CS transaction")
 
     if any(re.search(r"\.\s*scoreboard\b", files[path]) for path in (
         KIT, OP, "sequence/flow/flash_read.sv", "sequence/flow/flash_write.sv",
         "sequence/flow/flash_enable_qe.sv",
     )):
         raise ValueError("ordinary flash transfers must not access the scoreboard")
-    for name in ("flash_read", "flash_write"):
+    for name in ("flash_read", "flash_write", "rw_test"):
         kit = subprogram(files[KIT], name)
         if "int dr_index = 0" not in kit or "seq.configuration.dr_index = dr_index;" not in kit:
             raise ValueError(f"{name} must expose and forward the DR index")
+        if "bit control_on_dr0 = 1'b0" not in kit or "seq.configuration.control_on_dr0 = control_on_dr0;" not in kit:
+            raise ValueError(f"{name} must forward the opt-in control window")
+    wren = files["sequence/flow/flash_write_enable.sv"]
+    qe = files["sequence/flow/flash_enable_qe.sv"]
+    if ("write_enable_flash_command::type_id::create(" not in wren or "super.body();" not in qe
+            or "flash_write_enable_seq::type_id::create(" not in files["sequence/flow/flash_write.sv"]
+            or "write_enable_flash_command::type_id::create(" in qe):
+        raise ValueError("WREN and QE must reuse the independent write-enable sequence")
     read = subprogram(files[KIT], "flash_read")
     if "output bit [7:0] data[$]" not in read or not re.search(r"if \(seq\.ok\)\s+data = seq\.data;", read):
         raise ValueError("flash_read must return actual data after success")
@@ -248,9 +276,18 @@ def main() -> None:
                 for path, old, new, expected in (
                     (ACCESS, "    task write_items_to_dr(", "    task dead_helper(); endtask\n    task write_items_to_dr(",
                      "unused register-access task: dead_helper"),
-                    (ACCESS, "data_register.write(", "rm.DR0.write(", "FIFO access must use the selected DR handle"),
-                    (OP, "select_data_register(rq.dr_index)", "select_data_register(0)",
+                    (ACCESS, "target.write(", "rm.DR0.write(", "FIFO access must use the selected DR handle"),
+                    (ACCESS, "data = reg_data[31:0];", "data = reg_data[7:0];", "raw FIFO read must preserve all 32 bits"),
+                    (FIFO_WORD, "access.select_data_register(dr_index)", "access.select_data_register(0)",
+                     "raw FIFO sequence must only transfer one selected word"),
+                    (OP, "select_data_register(rq.dr_index, rq.control_on_dr0)", "select_data_register(0)",
                      "resolve the requested DR before programming hardware"),
+                    (OP, "ok, control_count - prefill_count);", "ok, 0);",
+                     "control window must remain distinct across one CS transaction"),
+                    (KIT, "seq.configuration.control_on_dr0 = control_on_dr0;", "seq.configuration.control_on_dr0 = 0;",
+                     "must forward the opt-in control window"),
+                    ("sequence/flow/flash_enable_qe.sv", "super.body();", "ok = 1'b1;",
+                     "WREN and QE must reuse the independent write-enable sequence"),
                     (ACCESS, 'report_fatal("DW_SPI_REG", $sformatf("dr_index=',
                      'report_error("DW_SPI_REG", $sformatf("dr_index=', "missing DR register must be fatal"),
                     (RW_TEST, "bit check_scoreboard = 1'b1;", "bit check_scoreboard = 1'b0;",

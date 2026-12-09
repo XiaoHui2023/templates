@@ -22,6 +22,7 @@ class {{ class_prefix }}transfer_req extends {{ class_prefix }}base_item;
         `uvm_field_int(data_frame_bits, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(cs_id, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(dr_index, UVM_ALL_ON | UVM_DEC)
+        `uvm_field_int(control_on_dr0, UVM_ALL_ON)
         `uvm_field_int(inst_bytes, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(addr_bytes, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(dummy_cycles, UVM_ALL_ON | UVM_DEC)
@@ -55,6 +56,7 @@ class {{ class_prefix }}transfer_req extends {{ class_prefix }}base_item;
     rand int data_frame_bits;
     rand int cs_id;
     int dr_index = 0;
+    bit control_on_dr0 = 1'b0;
     rand int inst_bytes;
     rand int addr_bytes;
     rand int dummy_cycles;

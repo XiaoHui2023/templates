@@ -86,6 +86,15 @@ sqr.flash_read(.address(32'h1000), .length(16), .dr_index(3), .data(rx));
 ```
 
 `dr_index=0` 使用 `DR0`。其他索引在 `DR0` 所属的寄存器模型块查找同名 `DRn`，不计算总线地址；负值或找不到同块寄存器属于平台配置错误，在该 PIO transaction 配置前报告 `UVM_FATAL`。PIO 的命令、地址、补 FIFO 和读回使用同一选择；WREN/QE 等前置 transaction 沿用该选择。DMA 数据仍来自 DMA buffer；外部 DMA 读取前的 PIO 控制字使用所选 DR。
+当 `flash_write`、`flash_read` 或 `rw_test` 传入 `.control_on_dr0(1)` 时，PIO 控制项及 WREN/QE 使用 `DR0`，数据项使用 `dr_index`。发送控制项和数据项仍共用同一个片选窗口；默认值为 `0`，保留同一 DR 的原有用法。DMA 的数据搬运不经过此选择。
+
+### 单字 FIFO 与控制命令
+
+`fifo_word_seq` 在已配置的控制器上访问一个原始 32 位 FIFO 字。`is_read` 默认为 `1`；写入使用 `write_data`，读取后从 `read_data` 取值。`dr_index` 默认 `0`，`timeout_polls` 默认 `0` 表示使用 settings 的 FIFO 轮询上限。传输前等待对应的 `SR` 位，结果由 `ok` 返回。该 sequence 不设置帧宽或片选，不拆字节，不重排，也不访问 scoreboard。
+
+`flash_write_enable_seq` 发送 WREN。`flash_enable_qe_seq` 复用 WREN 后发送当前 flash profile 的 QE 状态写命令。两者接收 `transfer_configuration`，通过 `ok` 返回结果。
+
+`rw_test` 可传入 `dr_index` 和 `control_on_dr0` 验证窗口路由，仍按现有字节 API 在同一 flash 地址写后读。独立 32 位 FIFO 访问和普通 flash 字节传输是不同入口；IP 外的读写交换由平台管理。
 
 ### `check_clocks`
 
