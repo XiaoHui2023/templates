@@ -1,4 +1,3 @@
-{% from "sequence/layout.jinja" import entries -%}
 import.sv
 model/controller_types.sv
 model/settings.sv
@@ -10,14 +9,45 @@ core/port.sv
 core/transfer.sv
 component/sequencer.sv
 sequence/base.sv
-{% set layout = namespace(requests=[]) -%}
-{% for layer, name, request in entries -%}
-{% if request and request not in layout.requests -%}
-{% set layout.requests = layout.requests + [request] -%}
-sequence/{{ layer }}/{{ name }}/req.sv
-{% endif -%}
-sequence/{{ layer }}/{{ name }}/rsp.sv
-sequence/{{ layer }}/{{ name }}/{{ 'op' if layer == 'operation' else layer }}.sv
-{% endfor -%}
+sequence/operation/check_core_id/rsp.sv
+sequence/operation/check_core_id/op.sv
+sequence/operation/configure/rsp.sv
+sequence/operation/configure/op.sv
+sequence/operation/reset_host_port/rsp.sv
+sequence/operation/reset_host_port/op.sv
+sequence/operation/device_connect/req.sv
+sequence/operation/device_connect/rsp.sv
+sequence/operation/device_connect/op.sv
+sequence/operation/configure_ep0/rsp.sv
+sequence/operation/configure_ep0/op.sv
+sequence/operation/device_set_address/req.sv
+sequence/operation/device_set_address/rsp.sv
+sequence/operation/device_set_address/op.sv
+sequence/operation/wait_device_ready/rsp.sv
+sequence/operation/wait_device_ready/op.sv
+sequence/operation/start_dma/req.sv
+sequence/operation/start_dma/rsp.sv
+sequence/operation/start_dma/op.sv
+sequence/operation/finish_dma/rsp.sv
+sequence/operation/finish_dma/op.sv
+sequence/operation/access_buffer/req.sv
+sequence/operation/access_buffer/rsp.sv
+sequence/operation/access_buffer/op.sv
+sequence/flow/host_init/rsp.sv
+sequence/flow/host_init/flow.sv
+sequence/flow/device_init/rsp.sv
+sequence/flow/device_init/flow.sv
+sequence/flow/transfer/rsp.sv
+sequence/flow/transfer/flow.sv
+sequence/flow/host_set_address/req.sv
+sequence/flow/host_set_address/rsp.sv
+sequence/flow/host_set_address/flow.sv
+sequence/test/host_setup_smoke/rsp.sv
+sequence/test/host_setup_smoke/test.sv
+sequence/test/host_bulk_dma/req.sv
+sequence/test/host_bulk_dma/rsp.sv
+sequence/test/host_bulk_dma/test.sv
+sequence/test/device_enum_dma/rsp.sv
+sequence/test/device_enum_dma/test.sv
 component/kit_sequencer.sv
 component/agent.sv

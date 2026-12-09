@@ -91,6 +91,7 @@ def verify_publication(policy: dict[str, Any]) -> str:
 def validate_source(*, staged: bool = False) -> None:
     run("git", "diff", *(["--cached"] if staged else []), "--check")
     run(sys.executable, "tools/check_sv_comments.py", *(["--staged"] if staged else []))
+    run(sys.executable, "tools/check_sv_filelist_source.py", *(["--staged"] if staged else []))
     review_command = [sys.executable, "tools/check_document_reviews.py"]
     if staged:
         review_command.append("--staged")
@@ -105,7 +106,7 @@ def validate_source(*, staged: bool = False) -> None:
         ["git", "diff", "--name-only", "origin/main..HEAD"], cwd=ROOT, capture_output=True,
     )
     run(sys.executable, "tools/check_template_pruning.py", *(["--staged"] if staged else []))
-    usb_tools = {b"tools/build_dw_usb.py", b"tools/check_dw_usb_sequence_layers.py",
+    usb_tools = {b"tools/build_dw_usb.py", b"tools/check_dw_usb_sequence_layers.py", b"tools/check_sv_filelist_source.py",
                  b"tools/dw_usb_ral_probe.sv", b"tools/run_dw_usb_ral_probe.sh"}
     usb_paths = (staged_paths if staged else changed + outgoing.stdout).splitlines()
     if usb_tools.intersection(usb_paths) and not any(path.startswith(b"src/sv/agent/dw_usb/") for path in usb_paths):

@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
+from check_sv_filelist_source import check_filelist_source
+
 ROOT = Path(__file__).resolve().parents[1]
 FAMILY = ROOT / "src/sv/agent/dw_usb"
 
@@ -16,6 +18,8 @@ def generate(renderer: str, source: Path, config: Path, output: Path, *, quiet: 
     """Publish only a complete render and retain any directory it replaces."""
     source = source.resolve(strict=True)
     config = config.resolve(strict=True)
+    filelist = source / "all.f.j2"
+    check_filelist_source(filelist.read_text(encoding="utf-8"), str(filelist))
     if output.is_symlink():
         raise ValueError("the generated directory cannot be a symbolic link")
     output = output.resolve()
