@@ -25,6 +25,8 @@ from .plugins._families import DividerSettings, InverterSettings, PllSettings
 PluginConfigType: TypeAlias = type[NodePluginConfig]
 PluginSettingsType: TypeAlias = type[NodePluginSettings]
 
+_RETIRED_NODE_FIELDS = {"config", "disable", "generate", "present"}
+
 PLUGIN_CONFIGS: dict[str, PluginConfigType] = {
     "cell": CellConfig,
     "clk": ClkConfig,
@@ -58,18 +60,25 @@ PLUGIN_SETTINGS: dict[str, PluginSettingsType] = {
 }
 
 
-def parse_plugin_config(kind: str, values: dict[str, object]) -> NodePluginConfig:
+def parse_plugin_config(
+    kind: str, values: dict[str, object], overrides: dict[str, object] | None = None
+) -> NodePluginConfig:
     """按显式注册表校验一个节点配置。
 
     Args:
         kind: 节点声明的插件名
-        values: 节点配置映射
+        values: 节点属性，含自定义字段
+        overrides: 输出组的插件配置覆盖
 
     Returns:
         NodePluginConfig: 已校验的插件配置；未知插件保留不透明映射
     """
     config_type = PLUGIN_CONFIGS.get(kind, OpaqueNodePluginConfig)
-    return config_type.model_validate(values)
+    if config_type is not OpaqueNodePluginConfig:
+        fields = config_type.model_fields
+        values = {key: value for key, value in values.items()
+                  if key in fields or key in _RETIRED_NODE_FIELDS}
+    return config_type.model_validate(values | overrides if overrides else values)
 
 
 def parse_plugin_settings(scope: str, values: dict[str, object]) -> NodePluginSettings:

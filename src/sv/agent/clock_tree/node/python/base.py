@@ -178,11 +178,14 @@ class Node(BaseModel):
                 raise ValueError(f"{ERR.field('source')} 前级引用 {endpoint!r} 须为器件名或器件名[输出名]")
         return value
 
-    def _parse_plugin_values(self, values: Dict[str, object]) -> NodePluginConfig:
+    def _parse_plugin_values(
+        self, values: Dict[str, object], overrides: Dict[str, object] | None = None
+    ) -> NodePluginConfig:
         """校验插件属性，避免覆盖公共成员。
 
         Args:
-            values: 节点属性或合并后的输出组属性
+            values: 节点属性
+            overrides: 输出组的插件配置覆盖
 
         Returns:
             NodePluginConfig: 插件校验后的属性
@@ -190,10 +193,10 @@ class Node(BaseModel):
         Raises:
             ValueError: 属性无效或与公共成员重名
         """
-        for field in values:
+        for field in (*values, *(overrides or {})):
             if field.startswith("_") or field in type(self).model_fields or hasattr(type(self), field):
                 raise ValueError(f"{ERR.field(field)} 不能覆盖节点公共成员")
-        config = parse_plugin_config(self.kind, values)
+        config = parse_plugin_config(self.kind, values, overrides)
         for field in type(config).model_fields:
             if field in type(self).model_fields or hasattr(type(self), field):
                 raise ValueError(f"插件字段 {ERR.field(field)} 与节点公共成员重名")
@@ -210,7 +213,7 @@ class Node(BaseModel):
         if unknown_outputs:
             raise ValueError(f"输出组不存在: {sorted(unknown_outputs)!r}")
         self._output_plugin_configs = {
-            output: self._parse_plugin_values(values | overrides)
+            output: self._parse_plugin_values(values, overrides)
             for output, overrides in self.output_config.items()
         }
         return self

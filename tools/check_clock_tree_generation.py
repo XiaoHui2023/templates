@@ -57,6 +57,39 @@ def check_controls(disabled: dict[str, str], enabled: dict[str, str]) -> int:
     return len(cases)
 
 
+def render(executable: str, work: Path, name: str, data: dict) -> subprocess.CompletedProcess:
+    config = work / f"{name}.json"
+    output = work / name
+    config.write_text(json.dumps(data), encoding="utf-8")
+    return subprocess.run([executable, str(ROOT / FAMILY), str(config), str(output)],
+                          capture_output=True, timeout=25)
+
+
+def check_node_fields(executable: str, work: Path, data: dict, expected: dict[str, str]) -> int:
+    nodes = data["nodes"]
+    sink = nodes["sink"]
+    metadata = {"owner": "rtl", "notes": [{"stage": "bringup"}, None]}
+    annotated = data | {"nodes": nodes | {"sink": sink | metadata}}
+    result = render(executable, work, "node-metadata", annotated)
+    if result.returncode or read_output(work / "node-metadata") != expected:
+        raise ValueError("custom node fields changed generation: "
+                         + (result.stdout + result.stderr).decode(errors="replace"))
+
+    invalid = (
+        ("frequence", {"frequence": "invalid"}),
+        ("path", {"path": ["dut", "clk"]}),
+        ("disable", {"disable": False}),
+        ("notes", {"output_config": {"leaf": {"notes": ["bringup"]}}}),
+    )
+    for i, (field, overrides) in enumerate(invalid):
+        candidate = data | {"nodes": nodes | {"sink": sink | metadata | overrides}}
+        result = render(executable, work, f"invalid-node-{i}", candidate)
+        output = (result.stdout + result.stderr).decode(errors="replace")
+        if not result.returncode or f".{field}" not in output or "ValidationError" not in output:
+            raise ValueError(f"expected validation error for {field}: {output}")
+    return len(invalid)
+
+
 def main() -> None:
     executable = renderer()
     workspace = ROOT / ".agent-tmp"
@@ -65,23 +98,22 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="clock-tree-generation-", dir=workspace) as directory:
         work = Path(directory)
         for name, enabled in (("normal", False), ("direct_config", True)):
-            config = work / f"{name}.json"
-            output = work / name
-            config.write_text(json.dumps({
+            data = {
                 "settings": {"class_regmodel": "regmodel_t", "direct_config": enabled},
                 "nodes": {"root": {"kind": "source", "frequence": 24000000},
-                          "sink": {"kind": "clk", "source": "root", "path": "dut.clk"}},
-            }), encoding="utf-8")
-            run = subprocess.run([executable, str(ROOT / FAMILY), str(config), str(output)],
-                                 capture_output=True, timeout=25)
+                          "sink": {"kind": "clk", "source": "root", "path": "dut.clk",
+                                   "outputs": ["leaf"], "output_config": {"leaf": {"enabled": 1}}}},
+            }
+            run = render(executable, work, name, data)
             if run.returncode:
                 raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
-            results[name] = read_output(output)
+            results[name] = read_output(work / name)
+        rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)
     print(json.dumps({"passed": True, "family": FAMILY,
                       "profiles": {name: len(products) for name, products in results.items()},
-                      "rejected_controls": check_controls(disabled, enabled)}))
+                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields}))
 
 
 if __name__ == "__main__":
