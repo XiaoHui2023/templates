@@ -51,8 +51,9 @@ task {{ class_prefix }}flash_read_seq::body();
     begin
         byte unsigned empty_payload[];
         empty_payload = new[0];
-        op_req = adapter.create_transfer_req(
-            command, cfg, "read_req", address, UVM_TLM_READ_COMMAND, empty_payload, length{% if internal_dma or external_dma %}, cfg.use_dma{% endif %});
+        op_req = {{ class_prefix }}transfer_req::type_id::create("read_req");
+        adapter.populate_transfer_req(op_req,
+            command, cfg, address, UVM_TLM_READ_COMMAND, empty_payload, length{% if internal_dma or external_dma %}, cfg.use_dma{% endif %});
     end
     transfer_length = op_req.payload.get_data_length();
     `uvm_info("DW_SPI_FLASH", $sformatf(

@@ -35,12 +35,20 @@ def affected(paths: list[str]) -> set[Path]:
         path = ROOT / name
         if not path.is_relative_to(ROOT / "src"):
             continue
-        if path.suffix not in {".j2", ".py", ".yaml", ".yml"} and path.name != CONTRACT:
+        if path.suffix not in {".j2", ".py", ".yaml", ".yml", ".md"} and path.name != CONTRACT:
             continue
         if path.name.startswith("."):
             continue
         candidates = [p for p in path.parents if p.is_relative_to(ROOT / "src") and p != ROOT / "src"]
         owners = [p for p in candidates if any((p / entry).is_file() for entry in INPUTS)]
+        if path.suffix == ".md":
+            for owner in owners[:1]:
+                contract = owner / CONTRACT
+                if contract.is_file() and path.relative_to(owner).as_posix() in json.loads(
+                    contract.read_text(encoding="utf-8")
+                ).get("documentation", []):
+                    families.add(owner)
+            continue
         if owners:
             family = owners[0]
         elif path.suffix == ".j2" or path.name == CONTRACT:
@@ -54,8 +62,12 @@ def affected(paths: list[str]) -> set[Path]:
 
 def require_staged_inputs(families: set[Path]) -> None:
     """Reject a staged submission that would depend on unstaged generation inputs."""
-    dirty = affected(git_paths("diff", "--name-only") +
-                     git_paths("ls-files", "--others", "--exclude-standard"))
+    dirty_paths = git_paths("diff", "--name-only") + git_paths("ls-files", "--others", "--exclude-standard")
+    dirty = affected(dirty_paths)
+    for family in families:
+        contract = family / CONTRACT
+        if contract.is_file() and json.loads(contract.read_text(encoding="utf-8")).get("validator") in dirty_paths:
+            dirty.add(family)
     if pending := dirty & families:
         raise ValueError("stage the complete template inputs for: " +
                          ", ".join(p.relative_to(ROOT).as_posix() for p in sorted(pending)))
@@ -210,6 +222,13 @@ def check_family(family: Path) -> dict:
         raise ValueError(f"invalid contract version: {contract_path.relative_to(ROOT)}")
     if "validator" in contract:
         path = contract.pop("validator")
+        docs = contract.pop("documentation", [])
+        if not isinstance(docs, list) or any(
+            not isinstance(name, str) or not name.endswith(".md") or
+            not (family / name).resolve().is_relative_to(family) or not (family / name).is_file()
+            for name in docs
+        ):
+            raise ValueError("invalid generation documentation dependency")
         if contract or not re.fullmatch(r"tools/check_[a-z0-9_]+\.py", path) or path.endswith("/check_template_pruning.py"):
             raise ValueError("invalid validator")
         run = subprocess.run([sys.executable, str(ROOT / path)], cwd=ROOT,
@@ -272,8 +291,10 @@ def main() -> None:
                               capture_output=True).returncode == 0:
                 paths += git_paths("diff", "--name-only", "origin/main..HEAD")
         families = affected(paths)
-        if "tools/check_template_pruning.py" in paths or "tools/check_scoreboard_generation.py" in paths:
-            families.update(p.parent for p in (ROOT / "src").rglob(CONTRACT))
+        if any(path.startswith("tools/check_") for path in paths):
+            families.update(p.parent for p in (ROOT / "src").rglob(CONTRACT)
+                            if {"tools/check_template_pruning.py", "tools/check_scoreboard_generation.py"} & set(paths) or
+                            json.loads(p.read_text(encoding="utf-8")).get("validator") in paths)
         if args.staged:
             require_staged_inputs(families)
     print(json.dumps({"passed": True, "families": {

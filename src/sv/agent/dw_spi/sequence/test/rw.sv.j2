@@ -29,6 +29,7 @@ class {{ class_prefix }}rw_test_seq extends {{ class_prefix }}base_seq;
         soft write_data.size() == {{ default_rw_data_bytes }};
     }
 
+    // 写入测试数据，再读回并按配置进行校验。
     extern virtual task body();
 endclass
 

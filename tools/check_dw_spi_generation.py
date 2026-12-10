@@ -8,20 +8,139 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from check_template_pruning import ROOT, renderer
+from check_sv_declaration_ownership import TOKEN
 
 
 FAMILY = ROOT / "src/sv/agent/dw_spi"
 KIT = "component/kit_sequencer.sv"
 OP = "sequence/operation/transfer/op.sv"
 ACCESS = "core/register_access.sv"
-FIFO_WORD = "sequence/operation/fifo_word.sv"
-ADAPTER = "sequence/flow/flash_command_adapter.sv"
+FIFO_WORD = "sequence/operation/fifo_word/op.sv"
+ADAPTER = "model/flash_command_adapter.sv"
 DMA_TEST = "sequence/test/dma.sv"
 RW_TEST = "sequence/test/rw.sv"
 SPEED_TEST = "sequence/test/speed.sv"
 SOFTWARE_CS = re.compile(r"\b(?:SOFTWARE_CS|software_chip_select|set_chip_select)\b")
 SELECT = "p_sequencer.set_chip_select(rq.cs_id, 1'b1);"
 RELEASE = "p_sequencer.set_chip_select(rq.cs_id, 1'b0);"
+
+
+def verify_operation_layout(paths: set[str], *, suffix: str = ".sv") -> None:
+    """Enforce one request, response and sequence source per operation."""
+    root = "sequence/operation/"
+    operations: dict[str, set[str]] = {}
+    loose: list[str] = []
+    for path in sorted(paths):
+        if not path.startswith(root):
+            continue
+        parts = path[len(root):].split("/")
+        if len(parts) != 2:
+            loose.append(path)
+        else:
+            operations.setdefault(parts[0], set()).add(parts[1])
+    required = {f"{name}{suffix}" for name in ("req", "rsp", "op")}
+    malformed = {name: sorted(files) for name, files in operations.items() if files != required}
+    if loose or malformed or not operations:
+        raise ValueError(f"operation layout must use req/rsp/op triplets: loose={loose}, invalid={malformed}")
+
+
+CLASS = re.compile(r"\bclass\s+(\w+)\b.*?;(?P<body>.*?)\bendclass\b", re.S)
+METHOD = re.compile(
+    r"\b(?P<flags>(?:(?:extern|protected|local|static|virtual|pure)\s+)*)"
+    r"(?P<kind>function|task)\s+(?:(?![;()]).)*?\b(?P<name>\w+)\s*\(",
+    re.S,
+)
+PARAMETER = re.compile(r"\b(\w+)\s*(?:\[[^\]]*\]\s*)*$")
+
+
+def public_methods(files: dict[str, str]) -> dict[str, dict[str, set[str]]]:
+    """Validate generated class declarations and report the public surface."""
+    public: dict[str, dict[str, set[str]]] = {}
+    for path, source in files.items():
+        if not path.endswith(".sv"):
+            continue
+        # Keep offsets so documentation comments can be checked in the original text.
+        code = TOKEN.sub(
+            lambda item: re.sub(r"[^\n]", " ", item[0]) if item.lastgroup == "ignored" else item[0],
+            source,
+        )
+        for declaration in CLASS.finditer(code):
+            owner = declaration[1]
+            names = public.setdefault(owner, {})
+            start = declaration.start("body")
+            for method in METHOD.finditer(declaration["body"]):
+                name, kind = method["name"], method["kind"]
+                flags = set(method["flags"].split())
+                label = f"{path}: {owner}::{name}"
+                if name == "new":
+                    continue
+                if "extern" not in flags:
+                    raise ValueError(f"{label}: class method requires extern")
+                preceding = source[:start + method.start()].rstrip(" \t")
+                if not re.search(r"(?://[^\n]+|/\*(?:(?!\*/)[\s\S])+\*/)\n$", preceding):
+                    raise ValueError(f"{label}: prototype requires an adjacent comment")
+                if not re.search(rf"\b{kind}\s+[^;()]*?\b{owner}\s*::\s*{name}\s*\(", code):
+                    raise ValueError(f"{label}: missing external implementation")
+                if "local" in flags:
+                    raise ValueError(f"{label}: internal method must use protected")
+                if "protected" not in flags:
+                    args = declaration["body"][method.end():].split(");", 1)[0].strip()
+                    parameters = set()
+                    for argument in args.split(",") if args else ():
+                        parameter = PARAMETER.search(argument.split("=", 1)[0].strip())
+                        if parameter is None:
+                            raise ValueError(f"{label}: unrecognized parameter declaration")
+                        parameters.add(parameter[1])
+                    names[name] = parameters
+    return public
+
+
+def check_method_controls() -> int:
+    source = """class fixture;
+    // Runs one request.
+    extern task run();
+    // Builds the request before execution.
+    extern protected function void setup();
+endclass
+task fixture::run(); setup(); endtask
+function void fixture::setup(); endfunction
+"""
+    if public_methods({"fixture.sv": source}) != {"fixture": {"run": set()}}:
+        raise ValueError("method checker did not honor the public boundary")
+    for old, new, error in (
+        ("extern task run();", "task run(); endtask", "requires extern"),
+        ("// Runs one request.\n", "", "requires an adjacent comment"),
+        ("task fixture::run();", "task fixture::other();", "missing external implementation"),
+        ("extern protected function", "extern local function", "must use protected"),
+    ):
+        try:
+            public_methods({"fixture.sv": source.replace(old, new, 1)})
+        except ValueError as exc:
+            if error in str(exc):
+                continue
+            raise
+        raise ValueError(f"method checker accepted violation: {error}")
+    return 4
+
+
+def verify_api_document(source: str, compiled: dict[tuple[str, str], set[str]]) -> None:
+    """Require exact public method coverage, including conditional methods."""
+    entries = re.findall(r"^\| `(\w+)` \| `(\w+)` \| (\S[^\n]*?) \|$", source, re.M)
+    documented = {(owner, method) for owner, method, _ in entries}
+    if len(entries) != len(documented):
+        raise ValueError("duplicate public method documentation")
+    if documented != compiled.keys():
+        raise ValueError(
+            f"public API documentation mismatch: missing={sorted(compiled.keys() - documented)}, "
+            f"nonpublic={sorted(documented - compiled.keys())}"
+        )
+    host_lines = [line for line in source.splitlines() if line.startswith("`host_args` ")]
+    for owner, method, detail in entries:
+        if owner == "kit_sequencer" and "host_args" in detail:
+            detail += " " + " ".join(host_lines)
+        words = set(re.findall(r"\b\w+\b", detail))
+        if missing := compiled[owner, method] - words:
+            raise ValueError(f"{owner}::{method}: undocumented parameters {sorted(missing)}")
 
 
 def subprogram(source: str, name: str, keyword: str = "task") -> str:
@@ -52,10 +171,10 @@ def verify_configuration_only(files: dict[str, str], dma: str) -> None:
         flow = files[f"sequence/flow/{path}.sv"]
         if flow.count("adapter.create_memory_command(") != 1 or "case (cfg.speed_multiplier)" in flow:
             raise ValueError(f"{path} must use the shared memory command adapter")
-    if files[ADAPTER].count("function dw_spi_flash_command create_memory_command(") != 1:
+    if files[ADAPTER].count("extern function dw_spi_flash_command create_memory_command(") != 1:
         raise ValueError("missing shared memory command owner")
     if any(prepare.count(call) != 1 for call in (
-        "adapter.create_memory_command(cfg, is_read)", "adapter.create_transfer_req(",
+        "adapter.create_memory_command(cfg, is_read)", "adapter.populate_transfer_req(",
         "init_registers(transfer_req);",
     )):
         raise ValueError("configure_flash must build and apply exactly one request")
@@ -103,8 +222,8 @@ def verify_write_data_path(files: dict[str, str]) -> None:
 def verify_fifo_and_scoreboard_ownership(files: dict[str, str]) -> None:
     access = files[ACCESS]
     callers = "\n".join(text for path, text in files.items() if path != ACCESS)
-    for name in re.findall(r"^\s*(?:protected\s+)?task\s+(\w+)\s*\(", access, re.M):
-        if not re.search(rf"\.\s*{name}\s*\(", callers) and len(re.findall(rf"\b{name}\s*\(", access)) == 1:
+    for name in re.findall(r"^\s*extern\s+(?:protected\s+)?task\s+(\w+)\s*\(", access, re.M):
+        if not re.search(rf"\.\s*{name}\s*\(", callers) and len(re.findall(rf"\b{name}\s*\(", access)) <= 2:
             raise ValueError(f"unused register-access task: {name}")
 
     if re.search(r"\.DR\d+\s*\.\s*(?:read|write)\s*\(", access) or any(
@@ -114,9 +233,9 @@ def verify_fifo_and_scoreboard_ownership(files: dict[str, str]) -> None:
         raise ValueError("FIFO access must use the selected DR handle")
     raw = subprogram(files[FIFO_WORD], "body")
     if any(text not in raw for text in (
-        "access.select_data_register(dr_index)",
-        "access.read_word_from_dr(read_data, ok, timeout_polls);",
-        "access.write_word_to_dr(write_data, ok, timeout_polls);",
+        "access.select_data_register(req.dr_index)",
+        "access.read_word_from_dr(rsp.read_data, rsp.ok, req.timeout_polls);",
+        "access.write_word_to_dr(req.write_data, rsp.ok, req.timeout_polls);",
     )) or re.search(r"\.(?:scoreboard|apply_configuration|set_chip_select)\b", raw):
         raise ValueError("raw FIFO sequence must only transfer one selected word")
     if "data = reg_data[31:0];" not in subprogram(access, "read_word_from_dr"):
@@ -210,7 +329,7 @@ def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: st
     speed = files[SPEED_TEST]
     if "speed_value == 1 && software_chip_select ? SOFTWARE_CS : HARDWARE_CS" not in speed:
         raise ValueError("speed test must use software CS only at 1x")
-    request = files["sequence/operation/transfer/req.sv"]
+    request = files["model/transfer_request.sv"]
     if not re.search(
         r"if \(cs_control_mode == SOFTWARE_CS\)\s*\{"
         r"\s*host_mode == MASTER;\s*frame_mode == STANDARD;"
@@ -229,9 +348,23 @@ def verify(files: dict[str, str], software_cs: bool, byte_reorder: bool, dma: st
 
 def main() -> None:
     """Render all combinations and reject deliberate feature and ordering defects."""
+    templates = {p.relative_to(FAMILY).as_posix() for p in FAMILY.rglob("*") if p.is_file()}
+    verify_operation_layout(templates, suffix=".sv.j2")
+    for broken in (
+        templates | {"sequence/operation/helper.sv.j2"},
+        templates | {"sequence/operation/fifo_word/helper.sv.j2"},
+        templates | {"sequence/operation/fifo_word/extra.md"},
+        templates - {"sequence/operation/fifo_word/rsp.sv.j2"},
+    ):
+        try:
+            verify_operation_layout(broken, suffix=".sv.j2")
+        except ValueError:
+            continue
+        raise ValueError("operation layout checker accepted a malformed directory")
     render = renderer()
     reports = {}
-    rejected = 0
+    rejected = 4 + check_method_controls()
+    api: dict[tuple[str, str], set[str]] = {}
     with TemporaryDirectory(prefix="dw-spi-generation-") as directory:
         root = Path(directory)
         for software_cs, byte_reorder, dma in product((False, True), (False, True), ("off", "internal", "external")):
@@ -245,7 +378,11 @@ def main() -> None:
                            capture_output=True, check=True, timeout=25)
             files = {p.relative_to(output).as_posix(): p.read_text(encoding="utf-8")
                      for p in output.rglob("*") if p.is_file()}
+            verify_operation_layout(set(files))
             verify(files, software_cs, byte_reorder, dma)
+            for owner, methods in public_methods(files).items():
+                for method_name, parameters in methods.items():
+                    api.setdefault((owner.removeprefix("dw_spi_"), method_name), set()).update(parameters)
             reports[name] = len(files)
             if dma == "off" and not byte_reorder:
                 controls = [
@@ -274,11 +411,12 @@ def main() -> None:
                      "must compare data from the read sequence"),
                 ]
                 for path, old, new, expected in (
-                    (ACCESS, "    task write_items_to_dr(", "    task dead_helper(); endtask\n    task write_items_to_dr(",
+                    (ACCESS, "    extern task write_items_to_dr(",
+                     "    extern task dead_helper();\n    extern task write_items_to_dr(",
                      "unused register-access task: dead_helper"),
                     (ACCESS, "target.write(", "rm.DR0.write(", "FIFO access must use the selected DR handle"),
                     (ACCESS, "data = reg_data[31:0];", "data = reg_data[7:0];", "raw FIFO read must preserve all 32 bits"),
-                    (FIFO_WORD, "access.select_data_register(dr_index)", "access.select_data_register(0)",
+                    (FIFO_WORD, "access.select_data_register(req.dr_index)", "access.select_data_register(0)",
                      "raw FIFO sequence must only transfer one selected word"),
                     (OP, "select_data_register(rq.dr_index, rq.control_on_dr0)", "select_data_register(0)",
                      "resolve the requested DR before programming hardware"),
@@ -317,6 +455,19 @@ def main() -> None:
                     rejected += 1
                 else:
                     raise ValueError(f"negative control survived: {expected}")
+    reference = (FAMILY / "api.md").read_text(encoding="utf-8")
+    verify_api_document(reference, api)
+    for broken in (
+        re.sub(r"^\| `agent` \| `build_phase` \| [^\n]*\n", "", reference, count=1, flags=re.M),
+        reference + "\n| `mem` | `ensure_size` | Internal helper. |\n",
+        reference.replace("`timeout_cycles, ok`", "`ok`", 1),
+    ):
+        try:
+            verify_api_document(broken, api)
+        except ValueError:
+            rejected += 1
+            continue
+        raise ValueError("documentation checker accepted incorrect API coverage")
     print(json.dumps(dict(passed=True, family=FAMILY.relative_to(ROOT).as_posix(),
                           profiles=reports, rejected_controls=rejected)))
 

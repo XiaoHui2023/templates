@@ -1,16 +1,12 @@
 `ifndef {{ (class_prefix ~ "fifo_word_seq") | upper }}
 `define {{ (class_prefix ~ "fifo_word_seq") | upper }}
 
-class {{ class_prefix }}fifo_word_seq extends {{ class_prefix }}base_seq;
+class {{ class_prefix }}fifo_word_seq extends {{ class_prefix }}base_seq #(
+    {{ class_prefix }}fifo_word_req,
+    {{ class_prefix }}fifo_word_rsp
+);
     `uvm_object_utils({{ class_prefix }}fifo_word_seq)
     `uvm_declare_p_sequencer({{ class_prefix }}sequencer)
-
-    bit is_read = 1'b1;
-    int dr_index = 0;
-    int timeout_polls = 0;
-    bit [31:0] write_data;
-    bit [31:0] read_data;
-    bit ok;
 
     function new(string name = "{{ class_prefix }}fifo_word_seq");
         super.new(name);
@@ -23,21 +19,22 @@ endclass
 task {{ class_prefix }}fifo_word_seq::body();
     {{ class_prefix }}register_access access;
 
-    ok = 1'b0;
-    read_data = '0;
-    if (timeout_polls < 0) begin
+    rsp = {{ class_prefix }}fifo_word_rsp::type_id::create("rsp");
+    if (req == null)
+        req = {{ class_prefix }}fifo_word_req::type_id::create("req");
+    if (req.timeout_polls < 0) begin
         `uvm_fatal("DW_SPI_FIFO", "timeout_polls must be nonnegative")
         return;
     end
     access = {{ class_prefix }}register_access::type_id::create("register_access");
     access.settings = p_sequencer.settings;
     access.report_context = p_sequencer;
-    if (!access.select_data_register(dr_index))
+    if (!access.select_data_register(req.dr_index))
         return;
-    if (is_read)
-        access.read_word_from_dr(read_data, ok, timeout_polls);
+    if (req.is_read)
+        access.read_word_from_dr(rsp.read_data, rsp.ok, req.timeout_polls);
     else
-        access.write_word_to_dr(write_data, ok, timeout_polls);
+        access.write_word_to_dr(req.write_data, rsp.ok, req.timeout_polls);
 endtask
 
 `endif

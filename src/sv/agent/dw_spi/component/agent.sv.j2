@@ -15,6 +15,7 @@ class {{ class_prefix }}agent extends uvm_agent;
         sqr = {{ class_prefix }}kit_sequencer::type_id::create("sqr", this);
     endfunction
 
+    // 创建组件并连接共享资源。
     extern function void build_phase(uvm_phase phase);
 endclass
 

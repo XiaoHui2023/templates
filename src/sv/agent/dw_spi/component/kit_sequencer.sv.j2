@@ -126,8 +126,9 @@ task {{ class_prefix }}kit_sequencer::configure_flash(bit is_read = 1'b1,
     cfg = create_host_configuration({{ host_values() }});
     adapter = {{ class_prefix }}flash_command_adapter::type_id::create("flash_command_adapter");
     command = adapter.create_memory_command(cfg, is_read);
-    transfer_req = adapter.create_transfer_req(
-        command, cfg, "manual_flash_req", address,
+    transfer_req = {{ class_prefix }}transfer_req::type_id::create("manual_flash_req");
+    adapter.populate_transfer_req(transfer_req,
+        command, cfg, address,
         is_read ? UVM_TLM_READ_COMMAND : UVM_TLM_WRITE_COMMAND,
         empty_payload, length{% if internal_dma or external_dma %}, cfg.use_dma{% endif %});
     init_registers(transfer_req);

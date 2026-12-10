@@ -90,7 +90,7 @@ sqr.flash_read(.address(32'h1000), .length(16), .dr_index(3), .data(rx));
 
 ### 单字 FIFO 与控制命令
 
-`fifo_word_seq` 在已配置的控制器上访问一个原始 32 位 FIFO 字。`is_read` 默认为 `1`；写入使用 `write_data`，读取后从 `read_data` 取值。`dr_index` 默认 `0`，`timeout_polls` 默认 `0` 表示使用 settings 的 FIFO 轮询上限。传输前等待对应的 `SR` 位，结果由 `ok` 返回。该 sequence 不设置帧宽或片选，不拆字节，不重排，也不访问 scoreboard。
+`fifo_word_seq` 在已配置的控制器上访问一个原始 32 位 FIFO 字。启动前设置 `req.is_read`（默认 `1`）、`req.dr_index`（默认 `0`）、`req.timeout_polls`（默认 `0`，使用 settings 的 FIFO 轮询上限）；写入时设置 `req.write_data`。传输前等待对应的 `SR` 位，启动结束后读取 `rsp.ok` 和 `rsp.read_data`。该 sequence 不设置帧宽或片选，不拆字节，不重排，也不访问 scoreboard。
 
 `flash_write_enable_seq` 发送 WREN。`flash_enable_qe_seq` 复用 WREN 后发送当前 flash profile 的 QE 状态写命令。两者接收 `transfer_configuration`，通过 `ok` 返回结果。
 

@@ -61,7 +61,7 @@
 
 1. flow sequence 创建一个具体 `flash_command`。
 2. flow 用本次 `transfer_configuration` 约束 `addr_bytes`、`data_frame_bits` 等运行期形态；dummy cycle 由具体 read command packet 约束。
-3. flow 调用 `flash_command_adapter.create_transfer_req()`。
+3. flow 创建操作请求，再调用 `flash_command_adapter.populate_transfer_req()` 填充共享传输字段。
 4. flow 把生成的 `transfer_req` 交给 `transfer_seq`。
 
 新增指令时先加 `model/flash_command/<name>.sv.j2` 和本文档，再在 flow 中组合该指令包。

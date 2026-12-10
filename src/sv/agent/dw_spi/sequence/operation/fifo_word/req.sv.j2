@@ -1,0 +1,22 @@
+`ifndef {{ (class_prefix ~ "fifo_word_req") | upper }}
+`define {{ (class_prefix ~ "fifo_word_req") | upper }}
+
+class {{ class_prefix }}fifo_word_req extends {{ class_prefix }}base_item;
+    `uvm_object_utils_begin({{ class_prefix }}fifo_word_req)
+        `uvm_field_int(is_read, UVM_ALL_ON)
+        `uvm_field_int(dr_index, UVM_ALL_ON | UVM_DEC)
+        `uvm_field_int(timeout_polls, UVM_ALL_ON | UVM_DEC)
+        `uvm_field_int(write_data, UVM_ALL_ON | UVM_HEX)
+    `uvm_object_utils_end
+
+    bit is_read = 1'b1;
+    int dr_index = 0;
+    int timeout_polls = 0;
+    bit [31:0] write_data;
+
+    function new(string name = "{{ class_prefix }}fifo_word_req");
+        super.new(name);
+    endfunction
+endclass
+
+`endif

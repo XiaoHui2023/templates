@@ -12,7 +12,7 @@ class {{ class_prefix }}mem extends {{ class_prefix }}base_object;
     // Removes all bytes from the memory mirror.
     extern function void clear();
     // Expands the memory mirror to the requested size.
-    extern function void ensure_size(bit [63:0] size);
+    extern protected function void ensure_size(bit [63:0] size);
     // Writes sequential bytes at one address.
     extern function bit write_bytes(bit [63:0] addr, bit [7:0] data[$]);
     // Reads sequential bytes from one address.
@@ -26,13 +26,13 @@ class {{ class_prefix }}mem extends {{ class_prefix }}base_object;
     // Writes the memory mirror as memh data.
     extern function bit dump_memh(string filename);
     // Reports whether one character is hexadecimal.
-    extern local function bit is_hex_char(bit [7:0] ch);
+    extern protected function bit is_hex_char(bit [7:0] ch);
     // Converts one hexadecimal character to its integer value.
-    extern local function int hex_char_value(bit [7:0] ch);
+    extern protected function int hex_char_value(bit [7:0] ch);
     // Computes the address width needed by memh output.
-    extern local function int memh_addr_hex_digits(bit [63:0] max_addr);
+    extern protected function int memh_addr_hex_digits(bit [63:0] max_addr);
     // Formats one zero-padded memh address.
-    extern local function string memh_padded_hex_addr(bit [63:0] addr, int hex_digits);
+    extern protected function string memh_padded_hex_addr(bit [63:0] addr, int hex_digits);
 endclass
 
 function void {{ class_prefix }}mem::clear();

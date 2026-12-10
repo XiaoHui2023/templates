@@ -28,9 +28,9 @@ class {{ class_prefix }}flash_write_seq extends {{ class_prefix }}base_seq;
     // Executes write setup and one opcode-specific program transfer.
     extern virtual task body();
     // Sends one write-enable command window.
-    extern task run_write_enable(output bit ok);
+    extern protected task run_write_enable(output bit ok);
     // Sends one continuous opcode, address, and payload program window.
-    extern task run_program(
+    extern protected task run_program(
         input {{ class_prefix }}flash_command command,
         input bit [31:0] addr,
         input bit [7:0] program_data[$],
@@ -63,8 +63,9 @@ task {{ class_prefix }}flash_write_seq::run_program(
     payload_data = new[program_data.size()];
     foreach (program_data[i])
         payload_data[i] = program_data[i];
-    op_req = adapter.create_transfer_req(
-        command, cfg, "program_req", addr, UVM_TLM_WRITE_COMMAND, payload_data, program_data.size(){% if internal_dma or external_dma %}, cfg.use_dma && command.records_memory_write{% endif %});
+    op_req = {{ class_prefix }}transfer_req::type_id::create("program_req");
+    adapter.populate_transfer_req(op_req,
+        command, cfg, addr, UVM_TLM_WRITE_COMMAND, payload_data, program_data.size(){% if internal_dma or external_dma %}, cfg.use_dma && command.records_memory_write{% endif %});
     `uvm_info("DW_SPI_FLASH", "starting flash program data transfer", UVM_HIGH)
     `uvm_info("DW_SPI_FLASH", {"flash program command:\n", command.sprint()}, UVM_LOW)
     `uvm_info("DW_SPI_FLASH", {"flash program transfer req:\n", op_req.sprint()}, UVM_LOW)

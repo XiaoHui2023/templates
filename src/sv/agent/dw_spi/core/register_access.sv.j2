@@ -15,496 +15,541 @@ class {{ class_prefix }}register_access extends {{ class_prefix }}base_object;
     endfunction
 
     // Returns the injected report context or the UVM root fallback.
-    function uvm_report_object get_report_context();
-        if (report_context != null)
-            return report_context;
-        return uvm_root::get();
-    endfunction
+    extern protected function uvm_report_object get_report_context();
 
     // Emits an info message through the active report context.
-    function void report_info(string id, string message, int verbosity);
-        uvm_report_object cntxt;
-
-        cntxt = get_report_context();
-        if (cntxt.uvm_report_enabled(verbosity, UVM_INFO, id))
-            cntxt.uvm_report_info(id, message, verbosity);
-    endfunction
+    extern protected function void report_info(string id, string message, int verbosity);
 
     // Emits an error through the active report context.
-    function void report_error(string id, string message);
-        get_report_context().uvm_report_error(id, message);
-    endfunction
+    extern protected function void report_error(string id, string message);
 
     // Emits a fatal report through the active report context.
-    function void report_fatal(string id, string message);
-        get_report_context().uvm_report_fatal(id, message);
-    endfunction
+    extern protected function void report_fatal(string id, string message);
 
     // Encodes a transfer mode for CTRLR0.TMOD.
-    function bit [1:0] transfer_mode_bits(transfer_mode_e mode);
-        case (mode)
-            TX_AND_RX: return 2'h0;
-            TX_ONLY: return 2'h1;
-            RX_ONLY: return 2'h2;
-            EEPROM_READ: return 2'h3;
-            default: return 2'h0;
-        endcase
-    endfunction
+    extern protected function bit [1:0] transfer_mode_bits(transfer_mode_e mode);
 
     // 读等 RFNE，写等 TFNF。
-    protected task wait_fifo_ready(
+    extern protected task wait_fifo_ready(
             input bit is_read, input uvm_reg target, output bit ok, input int timeout_polls);
-        uvm_status_e status;
-        {{ regmodel_type }} rm;
-        uvm_reg_data_t reg_data;
-        int polls;
-        string field_name;
-
-        rm = settings.regmodel;
-        polls = timeout_polls == 0 ? settings.fifo_status_timeout_ssi_clk_cycles : timeout_polls;
-        field_name = is_read ? "SR.RFNE" : "SR.TFNF";
-        ok = 1'b0;
-        report_info("DW_SPI_REG", $sformatf("waiting %s before %s access: max_polls=%0d",
-            field_name, target.get_name(), polls), UVM_DEBUG);
-        repeat (polls) begin
-            rm.SR.read(status, reg_data);
-            report_info("DW_SPI_REG", $sformatf("poll %s: SR=0x%0h", field_name, reg_data), UVM_DEBUG);
-            if (is_read ? rm.SR.RFNE.get() : rm.SR.TFNF.get()) begin
-                ok = 1'b1;
-                return;
-            end
-        end
-        report_error("DW_SPI_REG", $sformatf(
-            "timeout waiting %s==1: register=%s max_polls=%0d last_SR=0x%0h",
-            field_name, target.get_name(), polls, reg_data));
-    endtask
 
     // Resolves one PIO register for the whole transfer, including FIFO refill.
-    function bit select_data_register(int dr_index, bit control_on_dr0 = 1'b0);
-        {{ regmodel_type }} rm;
-        uvm_reg_block block;
+    extern function bit select_data_register(int dr_index, bit control_on_dr0 = 1'b0);
 
-        data_register = null;
-        control_register = null;
-        if (settings == null || settings.regmodel == null)
-            report_fatal("DW_SPI_REG", "settings.regmodel is null");
-        rm = settings.regmodel;
-        if (rm.DR0 != null && dr_index >= 0) begin
-            if (dr_index == 0)
-                data_register = rm.DR0;
-            else begin
-                block = rm.DR0.get_parent();
-                if (block != null) begin
-                    data_register = block.get_reg_by_name($sformatf("DR%0d", dr_index));
-                    if (data_register != null && data_register.get_parent() != block)
-                        data_register = null;
-                end
-            end
-        end
-        if (data_register == null)
-            report_fatal("DW_SPI_REG", $sformatf("dr_index=%0d: no matching DR register in the DR0 RAL block", dr_index));
-        else
-            control_register = control_on_dr0 ? rm.DR0 : data_register;
-        return data_register != null;
-    endfunction
-
-    task write_word_to_dr(input bit [31:0] data, output bit ok,
+    // 等待发送 FIFO 可写并写入一个完整字。
+    extern task write_word_to_dr(input bit [31:0] data, output bit ok,
             input int timeout_polls = 0, input bit is_control = 1'b0);
-        uvm_status_e status;
-        uvm_reg target;
 
-        target = is_control ? control_register : data_register;
-        wait_fifo_ready(1'b0, target, ok, timeout_polls);
-        if (!ok)
-            return;
-        report_info("DW_SPI_REG", $sformatf("%s write word=0x%08h",
-            target.get_name(), data), UVM_DEBUG);
-        target.write(status, uvm_reg_data_t'(data));
-    endtask
-
-    task read_word_from_dr(output bit [31:0] data, output bit ok, input int timeout_polls = 0);
-        uvm_status_e status;
-        uvm_reg_data_t reg_data;
-
-        data = '0;
-        wait_fifo_ready(1'b1, data_register, ok, timeout_polls);
-        if (!ok)
-            return;
-        data_register.read(status, reg_data);
-        data = reg_data[31:0];
-        report_info("DW_SPI_REG", $sformatf("%s read word=0x%08h",
-            data_register.get_name(), data), UVM_DEBUG);
-    endtask
+    // 等待接收 FIFO 可读并返回一个完整字。
+    extern task read_word_from_dr(output bit [31:0] data, output bit ok, input int timeout_polls = 0);
 
     // Writes a queue of controller frames through the selected register.
-    task write_items_to_dr(
+    extern task write_items_to_dr(
             input bit [31:0] data[$],
             input string reason,
             output bit ok,
             input int control_count = 0);
-        ok = 1'b1;
-        report_info("DW_SPI_REG", $sformatf("writing items to %s: reason=%s items=%0d",
-            data_register.get_name(), reason, data.size()), UVM_HIGH);
-        foreach (data[i]) begin
-            write_word_to_dr(data[i], ok, 0, i < control_count);
-            if (!ok)
-                return;
-        end
-    endtask
 
     // Reads the requested payload length from the selected register.
-    task read_dr_to_payload(
+    extern task read_dr_to_payload(
             input uvm_tlm_generic_payload payload,
             output bit [7:0] read_data[$],
             output bit ok);
-        bit [31:0] word;
-        byte unsigned gp_data[];
-        int length;
-
-        ok = 1'b1;
-        read_data.delete();
-        if (payload == null)
-            report_fatal("DW_SPI_REG", "payload is null");
-        length = payload.get_data_length();
-        gp_data = new[length];
-        report_info("DW_SPI_REG", $sformatf(
-            "reading payload from %s: bytes=%0d", data_register.get_name(), length), UVM_HIGH);
-        for (int i = 0; i < length; i++) begin
-            read_word_from_dr(word, ok);
-            if (!ok)
-                return;
-            read_data.push_back(word[7:0]);
-            gp_data[i] = word[7:0];
-        end
-        payload.set_data(gp_data);
-        report_info("DW_SPI_REG", $sformatf("read %0d byte(s) from %s",
-            read_data.size(), data_register.get_name()), UVM_HIGH);
-    endtask
 
     // Polls SR until the controller and transmit FIFO are idle.
-    task wait_idle(
+    extern task wait_idle(
             input int timeout_cycles,
             output bit ok);
-        uvm_status_e status;
-        {{ regmodel_type }} rm;
-        uvm_reg_data_t reg_data;
 
-        if (settings == null || settings.regmodel == null)
-            report_fatal("DW_SPI_REG", "settings.regmodel is null");
-        rm = settings.regmodel;
-        ok = 1'b0;
-        report_info("DW_SPI_REG", $sformatf(
-            "waiting transfer idle by polling SR.TFE && !SR.BUSY: timeout_cycles=%0d",
-            timeout_cycles), UVM_HIGH);
-        repeat (timeout_cycles) begin
-            rm.SR.read(status, reg_data);
-            report_info("DW_SPI_REG", $sformatf(
-                "poll SR while waiting idle: raw=0x%0h TFNF=%0b RFNE=%0b TFE=%0b RFF=%0b BUSY=%0b",
-                reg_data,
-                rm.SR.TFNF.get(),
-                rm.SR.RFNE.get(),
-                rm.SR.TFE.get(),
-                rm.SR.RFF.get(),
-                rm.SR.BUSY.get()), UVM_DEBUG);
-            if (rm.SR.TFE.get() && !rm.SR.BUSY.get()) begin
-                ok = 1'b1;
-                report_info("DW_SPI_REG", "transfer idle observed: SR.TFE=1 SR.BUSY=0", UVM_HIGH);
-                return;
+    // Reads and validates the internal-DMA completion status.
+    extern task check_internal_dma_dones(output bit ok);
+
+    // Selects hardware chip-select lines through SER.
+    extern task select_hardware_chip(input int ser_value);
+
+    // Releases all hardware chip-select lines through SER.
+    extern task release_hardware_chip_selects();
+
+    // Writes one complete controller configuration through the regmodel.
+    extern task apply_configuration({{ class_prefix }}configuration cfg);
+endclass
+
+function uvm_report_object {{ class_prefix }}register_access::get_report_context();
+    if (report_context != null)
+        return report_context;
+    return uvm_root::get();
+endfunction
+
+function void {{ class_prefix }}register_access::report_info(string id, string message, int verbosity);
+    uvm_report_object cntxt;
+
+    cntxt = get_report_context();
+    if (cntxt.uvm_report_enabled(verbosity, UVM_INFO, id))
+        cntxt.uvm_report_info(id, message, verbosity);
+endfunction
+
+function void {{ class_prefix }}register_access::report_error(string id, string message);
+    get_report_context().uvm_report_error(id, message);
+endfunction
+
+function void {{ class_prefix }}register_access::report_fatal(string id, string message);
+    get_report_context().uvm_report_fatal(id, message);
+endfunction
+
+function bit [1:0] {{ class_prefix }}register_access::transfer_mode_bits(transfer_mode_e mode);
+    case (mode)
+        TX_AND_RX: return 2'h0;
+        TX_ONLY: return 2'h1;
+        RX_ONLY: return 2'h2;
+        EEPROM_READ: return 2'h3;
+        default: return 2'h0;
+    endcase
+endfunction
+
+task {{ class_prefix }}register_access::wait_fifo_ready(
+            input bit is_read, input uvm_reg target, output bit ok, input int timeout_polls);
+    uvm_status_e status;
+    {{ regmodel_type }} rm;
+    uvm_reg_data_t reg_data;
+    int polls;
+    string field_name;
+
+    rm = settings.regmodel;
+    polls = timeout_polls == 0 ? settings.fifo_status_timeout_ssi_clk_cycles : timeout_polls;
+    field_name = is_read ? "SR.RFNE" : "SR.TFNF";
+    ok = 1'b0;
+    report_info("DW_SPI_REG", $sformatf("waiting %s before %s access: max_polls=%0d",
+        field_name, target.get_name(), polls), UVM_DEBUG);
+    repeat (polls) begin
+        rm.SR.read(status, reg_data);
+        report_info("DW_SPI_REG", $sformatf("poll %s: SR=0x%0h", field_name, reg_data), UVM_DEBUG);
+        if (is_read ? rm.SR.RFNE.get() : rm.SR.TFNF.get()) begin
+            ok = 1'b1;
+            return;
+        end
+    end
+    report_error("DW_SPI_REG", $sformatf(
+        "timeout waiting %s==1: register=%s max_polls=%0d last_SR=0x%0h",
+        field_name, target.get_name(), polls, reg_data));
+endtask
+
+function bit {{ class_prefix }}register_access::select_data_register(int dr_index, bit control_on_dr0 = 1'b0);
+    {{ regmodel_type }} rm;
+    uvm_reg_block block;
+
+    data_register = null;
+    control_register = null;
+    if (settings == null || settings.regmodel == null)
+        report_fatal("DW_SPI_REG", "settings.regmodel is null");
+    rm = settings.regmodel;
+    if (rm.DR0 != null && dr_index >= 0) begin
+        if (dr_index == 0)
+            data_register = rm.DR0;
+        else begin
+            block = rm.DR0.get_parent();
+            if (block != null) begin
+                data_register = block.get_reg_by_name($sformatf("DR%0d", dr_index));
+                if (data_register != null && data_register.get_parent() != block)
+                    data_register = null;
             end
         end
-        report_error("DW_SPI_REG", $sformatf(
-            "timeout waiting transfer idle: waiting_for=SR.TFE==1 && SR.BUSY==0 timeout_cycles=%0d last_SR=0x%0h last_TFNF=%0b last_RFNE=%0b last_TFE=%0b last_RFF=%0b last_BUSY=%0b",
-            timeout_cycles,
+    end
+    if (data_register == null)
+        report_fatal("DW_SPI_REG", $sformatf("dr_index=%0d: no matching DR register in the DR0 RAL block", dr_index));
+    else
+        control_register = control_on_dr0 ? rm.DR0 : data_register;
+    return data_register != null;
+endfunction
+
+task {{ class_prefix }}register_access::write_word_to_dr(input bit [31:0] data, output bit ok,
+            input int timeout_polls = 0, input bit is_control = 1'b0);
+    uvm_status_e status;
+    uvm_reg target;
+
+    target = is_control ? control_register : data_register;
+    wait_fifo_ready(1'b0, target, ok, timeout_polls);
+    if (!ok)
+        return;
+    report_info("DW_SPI_REG", $sformatf("%s write word=0x%08h",
+        target.get_name(), data), UVM_DEBUG);
+    target.write(status, uvm_reg_data_t'(data));
+endtask
+
+task {{ class_prefix }}register_access::read_word_from_dr(output bit [31:0] data, output bit ok, input int timeout_polls = 0);
+    uvm_status_e status;
+    uvm_reg_data_t reg_data;
+
+    data = '0;
+    wait_fifo_ready(1'b1, data_register, ok, timeout_polls);
+    if (!ok)
+        return;
+    data_register.read(status, reg_data);
+    data = reg_data[31:0];
+    report_info("DW_SPI_REG", $sformatf("%s read word=0x%08h",
+        data_register.get_name(), data), UVM_DEBUG);
+endtask
+
+task {{ class_prefix }}register_access::write_items_to_dr(
+            input bit [31:0] data[$],
+            input string reason,
+            output bit ok,
+            input int control_count = 0);
+    ok = 1'b1;
+    report_info("DW_SPI_REG", $sformatf("writing items to %s: reason=%s items=%0d",
+        data_register.get_name(), reason, data.size()), UVM_HIGH);
+    foreach (data[i]) begin
+        write_word_to_dr(data[i], ok, 0, i < control_count);
+        if (!ok)
+            return;
+    end
+endtask
+
+task {{ class_prefix }}register_access::read_dr_to_payload(
+            input uvm_tlm_generic_payload payload,
+            output bit [7:0] read_data[$],
+            output bit ok);
+    bit [31:0] word;
+    byte unsigned gp_data[];
+    int length;
+
+    ok = 1'b1;
+    read_data.delete();
+    if (payload == null)
+        report_fatal("DW_SPI_REG", "payload is null");
+    length = payload.get_data_length();
+    gp_data = new[length];
+    report_info("DW_SPI_REG", $sformatf(
+        "reading payload from %s: bytes=%0d", data_register.get_name(), length), UVM_HIGH);
+    for (int i = 0; i < length; i++) begin
+        read_word_from_dr(word, ok);
+        if (!ok)
+            return;
+        read_data.push_back(word[7:0]);
+        gp_data[i] = word[7:0];
+    end
+    payload.set_data(gp_data);
+    report_info("DW_SPI_REG", $sformatf("read %0d byte(s) from %s",
+        read_data.size(), data_register.get_name()), UVM_HIGH);
+endtask
+
+task {{ class_prefix }}register_access::wait_idle(
+            input int timeout_cycles,
+            output bit ok);
+    uvm_status_e status;
+    {{ regmodel_type }} rm;
+    uvm_reg_data_t reg_data;
+
+    if (settings == null || settings.regmodel == null)
+        report_fatal("DW_SPI_REG", "settings.regmodel is null");
+    rm = settings.regmodel;
+    ok = 1'b0;
+    report_info("DW_SPI_REG", $sformatf(
+        "waiting transfer idle by polling SR.TFE && !SR.BUSY: timeout_cycles=%0d",
+        timeout_cycles), UVM_HIGH);
+    repeat (timeout_cycles) begin
+        rm.SR.read(status, reg_data);
+        report_info("DW_SPI_REG", $sformatf(
+            "poll SR while waiting idle: raw=0x%0h TFNF=%0b RFNE=%0b TFE=%0b RFF=%0b BUSY=%0b",
             reg_data,
             rm.SR.TFNF.get(),
             rm.SR.RFNE.get(),
             rm.SR.TFE.get(),
             rm.SR.RFF.get(),
-            rm.SR.BUSY.get()));
-    endtask
+            rm.SR.BUSY.get()), UVM_DEBUG);
+        if (rm.SR.TFE.get() && !rm.SR.BUSY.get()) begin
+            ok = 1'b1;
+            report_info("DW_SPI_REG", "transfer idle observed: SR.TFE=1 SR.BUSY=0", UVM_HIGH);
+            return;
+        end
+    end
+    report_error("DW_SPI_REG", $sformatf(
+        "timeout waiting transfer idle: waiting_for=SR.TFE==1 && SR.BUSY==0 timeout_cycles=%0d last_SR=0x%0h last_TFNF=%0b last_RFNE=%0b last_TFE=%0b last_RFF=%0b last_BUSY=%0b",
+        timeout_cycles,
+        reg_data,
+        rm.SR.TFNF.get(),
+        rm.SR.RFNE.get(),
+        rm.SR.TFE.get(),
+        rm.SR.RFF.get(),
+        rm.SR.BUSY.get()));
+endtask
 
-    // Reads and validates the internal-DMA completion status.
-    task check_internal_dma_dones(output bit ok);
-        uvm_status_e status;
-        {{ regmodel_type }} rm;
-        uvm_reg_data_t reg_data;
+task {{ class_prefix }}register_access::check_internal_dma_dones(output bit ok);
+    uvm_status_e status;
+    {{ regmodel_type }} rm;
+    uvm_reg_data_t reg_data;
 
-        if (settings == null || settings.regmodel == null)
-            report_fatal("DW_SPI_REG", "settings.regmodel is null");
-        rm = settings.regmodel;
-        rm.ISR.read(status, reg_data);
-        ok = rm.ISR.DONES.get();
+    if (settings == null || settings.regmodel == null)
+        report_fatal("DW_SPI_REG", "settings.regmodel is null");
+    rm = settings.regmodel;
+    rm.ISR.read(status, reg_data);
+    ok = rm.ISR.DONES.get();
+    report_info("DW_SPI_REG", $sformatf(
+        "check ISR.DONES after internal DMA interrupt: raw=0x%0h DONES=%0b",
+        reg_data, ok), UVM_DEBUG);
+    if (ok)
+        report_info("DW_SPI_REG", "internal DMA completion confirmed by ISR.DONES", UVM_HIGH);
+    else
+        report_error("DW_SPI_REG", $sformatf(
+            "top interrupt observed but internal DMA done bit is not set: waiting_for=ISR.DONES==1 ISR=0x%0h DONES=%0b",
+            reg_data, ok));
+endtask
+
+task {{ class_prefix }}register_access::select_hardware_chip(input int ser_value);
+    uvm_status_e status;
+    {{ regmodel_type }} rm;
+    uvm_reg_data_t reg_data;
+
+    if (settings == null || settings.regmodel == null)
+        report_fatal("DW_SPI_REG", "settings.regmodel is null");
+    rm = settings.regmodel;
+    rm.SER.read(status, reg_data);
+    rm.SER.SER.set(ser_value);
+    report_info("DW_SPI_REG", $sformatf(
+        "select hardware chip select: SER=0x%0h raw=0x%0h",
+        ser_value, rm.SER.get()), UVM_HIGH);
+    rm.SER.write(status, rm.SER.get());
+endtask
+
+task {{ class_prefix }}register_access::release_hardware_chip_selects();
+    uvm_status_e status;
+    {{ regmodel_type }} rm;
+    uvm_reg_data_t reg_data;
+
+    if (settings == null || settings.regmodel == null)
+        report_fatal("DW_SPI_REG", "settings.regmodel is null");
+    rm = settings.regmodel;
+    rm.SER.read(status, reg_data);
+    rm.SER.SER.set(0);
+    report_info("DW_SPI_REG", $sformatf(
+        "release hardware chip selects: raw=0x%0h", rm.SER.get()), UVM_HIGH);
+    rm.SER.write(status, rm.SER.get());
+endtask
+
+task {{ class_prefix }}register_access::apply_configuration({{ class_prefix }}configuration cfg);
+    uvm_status_e status;
+    {{ regmodel_type }} rm;
+    host_mode_e host_mode;
+    transfer_mode_e transfer_mode;
+    uvm_reg_data_t dfs;
+    uvm_reg_data_t reg_data;
+    string ndf_detail;
+
+    if (cfg == null)
+        report_fatal("DW_SPI_REG", "configuration is null");
+    if (settings == null || settings.regmodel == null)
+        report_fatal("DW_SPI_REG", "settings.regmodel is null");
+    rm = settings.regmodel;
+    if (!$cast(host_mode, cfg.host_mode))
+        report_fatal("DW_SPI_REG", "failed to cast configuration host_mode");
+    if (!$cast(transfer_mode, cfg.transfer_mode))
+        report_fatal("DW_SPI_REG", "failed to cast configuration transfer_mode");
+    ndf_detail = $sformatf(
+        "CTRLR1.NDF register=%0d actual_data_frames=%0d",
+        cfg.ndf, cfg.actual_data_frames);
+
+    report_info("DW_SPI_REG", "applying controller register configuration", UVM_DEBUG);
+    report_info("DW_SPI_REG", $sformatf(
+        "configuration detail: host_mode=%s transfer_mode=%s completion_mode=%s spi_frf=%0d spi_ctrlr0_en=%0b spi_inst=0x%04h sdar=0x%08h spi_clk_stretch_en=%0b wait_cycles=%0d inst_l=%0d addr_l=%0d trans_type=%0d spi_mode=%0d sste=%0b data_frame_bits=%0d %s ser=0x%0h baudr=%0d txftlr=%0d rxftlr=%0d interrupt_timeout_cycles=%0d",
+        host_mode.name(),
+        transfer_mode.name(),
+        cfg.completion_mode.name(),
+        cfg.spi_frf,
+        cfg.spi_ctrlr0_en,
+        cfg.spi_inst,
+        cfg.sdar,
+        cfg.spi_clk_stretch_en,
+        cfg.wait_cycles,
+        cfg.inst_l,
+        cfg.addr_l,
+        cfg.trans_type,
+        cfg.spi_mode,
+        cfg.sste,
+        cfg.data_frame_bits,
+        ndf_detail,
+        cfg.ser,
+        cfg.baudr,
+        cfg.txftlr,
+        cfg.rxftlr,
+        cfg.interrupt_timeout_ssi_clk_cycles), UVM_DEBUG);
+
+    report_info("DW_SPI_REG", "disabling controller before register programming", UVM_DEBUG);
+    rm.SSIENR.read(status, reg_data);
+    rm.SSIENR.SSIC_EN.set(0);
+    report_info("DW_SPI_REG", $sformatf(
+        "write SSIENR: SSIC_EN=0 raw=0x%0h", rm.SSIENR.get()), UVM_DEBUG);
+    rm.SSIENR.write(status, rm.SSIENR.get());
+
+    rm.IMR.read(status, reg_data);
+    rm.IMR.TXEIM.set(cfg.txeim);
+    rm.IMR.TXOIM.set(cfg.txoim);
+    rm.IMR.RXUIM.set(cfg.rxuim);
+    rm.IMR.RXOIM.set(cfg.rxoim);
+    rm.IMR.RXFIM.set(cfg.rxfim);
+    rm.IMR.MSTIM.set(cfg.mstim);
+    report_info("DW_SPI_REG", $sformatf(
+        "write IMR: TXEIM=%0b TXOIM=%0b RXUIM=%0b RXOIM=%0b RXFIM=%0b MSTIM=%0b raw=0x%0h",
+        cfg.txeim, cfg.txoim, cfg.rxuim, cfg.rxoim, cfg.rxfim, cfg.mstim,
+        rm.IMR.get()), UVM_DEBUG);
+    rm.IMR.write(status, rm.IMR.get());
+
+    report_info("DW_SPI_REG", "clear interrupt status with ICR read", UVM_DEBUG);
+    rm.ICR.read(status, reg_data);
+
+    rm.SER.read(status, reg_data);
+    rm.SER.SER.set(0);
+    report_info("DW_SPI_REG", $sformatf(
+        "release SER before configuration: raw=0x%0h", rm.SER.get()), UVM_DEBUG);
+    rm.SER.write(status, rm.SER.get());
+
+    dfs = cfg.data_frame_bits - 1;
+    rm.CTRLR0.read(status, reg_data);
+    rm.CTRLR0.DFS.set(dfs);
+    rm.CTRLR0.SPI_FRF.set(cfg.spi_frf);
+    rm.CTRLR0.SCPH.set(cfg.spi_mode[0]);
+    rm.CTRLR0.SCPOL.set(cfg.spi_mode[1]);
+    rm.CTRLR0.SSTE.set(cfg.sste);
+    rm.CTRLR0.TMOD.set(transfer_mode_bits(transfer_mode));
+    rm.CTRLR0.SSI_IS_MST.set(host_mode == MASTER);
+    report_info("DW_SPI_REG", $sformatf(
+        "write CTRLR0: DFS=%0d SPI_FRF=%0d SCPH=%0b SCPOL=%0b SSTE=%0b TMOD=%0d SSI_IS_MST=%0b raw=0x%0h",
+        dfs, cfg.spi_frf, cfg.spi_mode[0], cfg.spi_mode[1],
+        cfg.sste,
+        transfer_mode_bits(transfer_mode), host_mode == MASTER,
+        rm.CTRLR0.get()), UVM_DEBUG);
+    rm.CTRLR0.write(status, rm.CTRLR0.get());
+
+    if (cfg.spi_ctrlr0_en) begin
+        rm.SPI_CTRLR0.read(status, reg_data);
+        rm.SPI_CTRLR0.WAIT_CYCLES.set(cfg.wait_cycles);
+        rm.SPI_CTRLR0.INST_L.set(cfg.inst_l);
+        rm.SPI_CTRLR0.ADDR_L.set(cfg.addr_l);
+        rm.SPI_CTRLR0.TRANS_TYPE.set(cfg.trans_type);
+        rm.SPI_CTRLR0.CLK_STRETCH_EN.set(cfg.spi_clk_stretch_en);
         report_info("DW_SPI_REG", $sformatf(
-            "check ISR.DONES after internal DMA interrupt: raw=0x%0h DONES=%0b",
-            reg_data, ok), UVM_DEBUG);
-        if (ok)
-            report_info("DW_SPI_REG", "internal DMA completion confirmed by ISR.DONES", UVM_HIGH);
-        else
-            report_error("DW_SPI_REG", $sformatf(
-                "top interrupt observed but internal DMA done bit is not set: waiting_for=ISR.DONES==1 ISR=0x%0h DONES=%0b",
-                reg_data, ok));
-    endtask
-
-    // Selects hardware chip-select lines through SER.
-    task select_hardware_chip(input int ser_value);
-        uvm_status_e status;
-        {{ regmodel_type }} rm;
-        uvm_reg_data_t reg_data;
-
-        if (settings == null || settings.regmodel == null)
-            report_fatal("DW_SPI_REG", "settings.regmodel is null");
-        rm = settings.regmodel;
-        rm.SER.read(status, reg_data);
-        rm.SER.SER.set(ser_value);
-        report_info("DW_SPI_REG", $sformatf(
-            "select hardware chip select: SER=0x%0h raw=0x%0h",
-            ser_value, rm.SER.get()), UVM_HIGH);
-        rm.SER.write(status, rm.SER.get());
-    endtask
-
-    // Releases all hardware chip-select lines through SER.
-    task release_hardware_chip_selects();
-        uvm_status_e status;
-        {{ regmodel_type }} rm;
-        uvm_reg_data_t reg_data;
-
-        if (settings == null || settings.regmodel == null)
-            report_fatal("DW_SPI_REG", "settings.regmodel is null");
-        rm = settings.regmodel;
-        rm.SER.read(status, reg_data);
-        rm.SER.SER.set(0);
-        report_info("DW_SPI_REG", $sformatf(
-            "release hardware chip selects: raw=0x%0h", rm.SER.get()), UVM_HIGH);
-        rm.SER.write(status, rm.SER.get());
-    endtask
-
-    // Writes one complete controller configuration through the regmodel.
-    task apply_configuration({{ class_prefix }}configuration cfg);
-        uvm_status_e status;
-        {{ regmodel_type }} rm;
-        host_mode_e host_mode;
-        transfer_mode_e transfer_mode;
-        uvm_reg_data_t dfs;
-        uvm_reg_data_t reg_data;
-        string ndf_detail;
-
-        if (cfg == null)
-            report_fatal("DW_SPI_REG", "configuration is null");
-        if (settings == null || settings.regmodel == null)
-            report_fatal("DW_SPI_REG", "settings.regmodel is null");
-        rm = settings.regmodel;
-        if (!$cast(host_mode, cfg.host_mode))
-            report_fatal("DW_SPI_REG", "failed to cast configuration host_mode");
-        if (!$cast(transfer_mode, cfg.transfer_mode))
-            report_fatal("DW_SPI_REG", "failed to cast configuration transfer_mode");
-        ndf_detail = $sformatf(
-            "CTRLR1.NDF register=%0d actual_data_frames=%0d",
-            cfg.ndf, cfg.actual_data_frames);
-
-        report_info("DW_SPI_REG", "applying controller register configuration", UVM_DEBUG);
-        report_info("DW_SPI_REG", $sformatf(
-            "configuration detail: host_mode=%s transfer_mode=%s completion_mode=%s spi_frf=%0d spi_ctrlr0_en=%0b spi_inst=0x%04h sdar=0x%08h spi_clk_stretch_en=%0b wait_cycles=%0d inst_l=%0d addr_l=%0d trans_type=%0d spi_mode=%0d sste=%0b data_frame_bits=%0d %s ser=0x%0h baudr=%0d txftlr=%0d rxftlr=%0d interrupt_timeout_cycles=%0d",
-            host_mode.name(),
-            transfer_mode.name(),
-            cfg.completion_mode.name(),
-            cfg.spi_frf,
-            cfg.spi_ctrlr0_en,
-            cfg.spi_inst,
-            cfg.sdar,
+            "write SPI_CTRLR0: WAIT_CYCLES=%0d INST_L=%0d ADDR_L=%0d TRANS_TYPE=%0d CLK_STRETCH_EN=%0b raw=0x%0h",
+            cfg.wait_cycles, cfg.inst_l, cfg.addr_l, cfg.trans_type,
             cfg.spi_clk_stretch_en,
-            cfg.wait_cycles,
-            cfg.inst_l,
-            cfg.addr_l,
-            cfg.trans_type,
-            cfg.spi_mode,
-            cfg.sste,
-            cfg.data_frame_bits,
-            ndf_detail,
-            cfg.ser,
-            cfg.baudr,
-            cfg.txftlr,
-            cfg.rxftlr,
-            cfg.interrupt_timeout_ssi_clk_cycles), UVM_DEBUG);
+            rm.SPI_CTRLR0.get()), UVM_DEBUG);
+        rm.SPI_CTRLR0.write(status, rm.SPI_CTRLR0.get());
+    end
 
-        report_info("DW_SPI_REG", "disabling controller before register programming", UVM_DEBUG);
-        rm.SSIENR.read(status, reg_data);
-        rm.SSIENR.SSIC_EN.set(0);
+    if (cfg.spi_ctrlr0_en{% if internal_dma %} || cfg.write_internal_dma_regs{% endif %}) begin
+        rm.SPIDR.read(status, reg_data);
+        rm.SPIDR.SPI_INST.set(cfg.spi_inst);
         report_info("DW_SPI_REG", $sformatf(
-            "write SSIENR: SSIC_EN=0 raw=0x%0h", rm.SSIENR.get()), UVM_DEBUG);
-        rm.SSIENR.write(status, rm.SSIENR.get());
+            "write SPIDR: SPI_INST=0x%04h raw=0x%0h",
+            cfg.spi_inst, rm.SPIDR.get()), UVM_DEBUG);
+        rm.SPIDR.write(status, rm.SPIDR.get());
 
-        rm.IMR.read(status, reg_data);
-        rm.IMR.TXEIM.set(cfg.txeim);
-        rm.IMR.TXOIM.set(cfg.txoim);
-        rm.IMR.RXUIM.set(cfg.rxuim);
-        rm.IMR.RXOIM.set(cfg.rxoim);
-        rm.IMR.RXFIM.set(cfg.rxfim);
-        rm.IMR.MSTIM.set(cfg.mstim);
+        rm.SPIAR.read(status, reg_data);
+        rm.SPIAR.SDAR.set(cfg.sdar);
         report_info("DW_SPI_REG", $sformatf(
-            "write IMR: TXEIM=%0b TXOIM=%0b RXUIM=%0b RXOIM=%0b RXFIM=%0b MSTIM=%0b raw=0x%0h",
-            cfg.txeim, cfg.txoim, cfg.rxuim, cfg.rxoim, cfg.rxfim, cfg.mstim,
-            rm.IMR.get()), UVM_DEBUG);
-        rm.IMR.write(status, rm.IMR.get());
+            "write SPIAR: SDAR=0x%0h raw=0x%0h",
+            cfg.sdar, rm.SPIAR.get()), UVM_DEBUG);
+        rm.SPIAR.write(status, rm.SPIAR.get());
+    end
 
-        report_info("DW_SPI_REG", "clear interrupt status with ICR read", UVM_DEBUG);
-        rm.ICR.read(status, reg_data);
+    rm.CTRLR1.read(status, reg_data);
+    rm.CTRLR1.NDF.set(cfg.ndf);
+    report_info("DW_SPI_REG", $sformatf(
+        "write CTRLR1: %s raw=0x%0h", ndf_detail, rm.CTRLR1.get()), UVM_DEBUG);
+    rm.CTRLR1.write(status, rm.CTRLR1.get());
 
-        rm.SER.read(status, reg_data);
-        rm.SER.SER.set(0);
-        report_info("DW_SPI_REG", $sformatf(
-            "release SER before configuration: raw=0x%0h", rm.SER.get()), UVM_DEBUG);
-        rm.SER.write(status, rm.SER.get());
+    rm.BAUDR.read(status, reg_data);
+    rm.BAUDR.SCKDV.set(cfg.baudr);
+    report_info("DW_SPI_REG", $sformatf(
+        "write BAUDR: SCKDV=%0d raw=0x%0h", cfg.baudr, rm.BAUDR.get()), UVM_DEBUG);
+    rm.BAUDR.write(status, rm.BAUDR.get());
 
-        dfs = cfg.data_frame_bits - 1;
-        rm.CTRLR0.read(status, reg_data);
-        rm.CTRLR0.DFS.set(dfs);
-        rm.CTRLR0.SPI_FRF.set(cfg.spi_frf);
-        rm.CTRLR0.SCPH.set(cfg.spi_mode[0]);
-        rm.CTRLR0.SCPOL.set(cfg.spi_mode[1]);
-        rm.CTRLR0.SSTE.set(cfg.sste);
-        rm.CTRLR0.TMOD.set(transfer_mode_bits(transfer_mode));
-        rm.CTRLR0.SSI_IS_MST.set(host_mode == MASTER);
-        report_info("DW_SPI_REG", $sformatf(
-            "write CTRLR0: DFS=%0d SPI_FRF=%0d SCPH=%0b SCPOL=%0b SSTE=%0b TMOD=%0d SSI_IS_MST=%0b raw=0x%0h",
-            dfs, cfg.spi_frf, cfg.spi_mode[0], cfg.spi_mode[1],
-            cfg.sste,
-            transfer_mode_bits(transfer_mode), host_mode == MASTER,
-            rm.CTRLR0.get()), UVM_DEBUG);
-        rm.CTRLR0.write(status, rm.CTRLR0.get());
+    rm.TXFTLR.read(status, reg_data);
+    rm.TXFTLR.TFT.set(cfg.txftlr);
+    report_info("DW_SPI_REG", $sformatf(
+        "write TXFTLR: TFT=%0d raw=0x%0h", cfg.txftlr, rm.TXFTLR.get()), UVM_DEBUG);
+    rm.TXFTLR.write(status, rm.TXFTLR.get());
 
-        if (cfg.spi_ctrlr0_en) begin
-            rm.SPI_CTRLR0.read(status, reg_data);
-            rm.SPI_CTRLR0.WAIT_CYCLES.set(cfg.wait_cycles);
-            rm.SPI_CTRLR0.INST_L.set(cfg.inst_l);
-            rm.SPI_CTRLR0.ADDR_L.set(cfg.addr_l);
-            rm.SPI_CTRLR0.TRANS_TYPE.set(cfg.trans_type);
-            rm.SPI_CTRLR0.CLK_STRETCH_EN.set(cfg.spi_clk_stretch_en);
-            report_info("DW_SPI_REG", $sformatf(
-                "write SPI_CTRLR0: WAIT_CYCLES=%0d INST_L=%0d ADDR_L=%0d TRANS_TYPE=%0d CLK_STRETCH_EN=%0b raw=0x%0h",
-                cfg.wait_cycles, cfg.inst_l, cfg.addr_l, cfg.trans_type,
-                cfg.spi_clk_stretch_en,
-                rm.SPI_CTRLR0.get()), UVM_DEBUG);
-            rm.SPI_CTRLR0.write(status, rm.SPI_CTRLR0.get());
-        end
-
-        if (cfg.spi_ctrlr0_en{% if internal_dma %} || cfg.write_internal_dma_regs{% endif %}) begin
-            rm.SPIDR.read(status, reg_data);
-            rm.SPIDR.SPI_INST.set(cfg.spi_inst);
-            report_info("DW_SPI_REG", $sformatf(
-                "write SPIDR: SPI_INST=0x%04h raw=0x%0h",
-                cfg.spi_inst, rm.SPIDR.get()), UVM_DEBUG);
-            rm.SPIDR.write(status, rm.SPIDR.get());
-
-            rm.SPIAR.read(status, reg_data);
-            rm.SPIAR.SDAR.set(cfg.sdar);
-            report_info("DW_SPI_REG", $sformatf(
-                "write SPIAR: SDAR=0x%0h raw=0x%0h",
-                cfg.sdar, rm.SPIAR.get()), UVM_DEBUG);
-            rm.SPIAR.write(status, rm.SPIAR.get());
-        end
-
-        rm.CTRLR1.read(status, reg_data);
-        rm.CTRLR1.NDF.set(cfg.ndf);
-        report_info("DW_SPI_REG", $sformatf(
-            "write CTRLR1: %s raw=0x%0h", ndf_detail, rm.CTRLR1.get()), UVM_DEBUG);
-        rm.CTRLR1.write(status, rm.CTRLR1.get());
-
-        rm.BAUDR.read(status, reg_data);
-        rm.BAUDR.SCKDV.set(cfg.baudr);
-        report_info("DW_SPI_REG", $sformatf(
-            "write BAUDR: SCKDV=%0d raw=0x%0h", cfg.baudr, rm.BAUDR.get()), UVM_DEBUG);
-        rm.BAUDR.write(status, rm.BAUDR.get());
-
-        rm.TXFTLR.read(status, reg_data);
-        rm.TXFTLR.TFT.set(cfg.txftlr);
-        report_info("DW_SPI_REG", $sformatf(
-            "write TXFTLR: TFT=%0d raw=0x%0h", cfg.txftlr, rm.TXFTLR.get()), UVM_DEBUG);
-        rm.TXFTLR.write(status, rm.TXFTLR.get());
-
-        rm.RXFTLR.read(status, reg_data);
-        rm.RXFTLR.RFT.set(cfg.rxftlr);
-        report_info("DW_SPI_REG", $sformatf(
-            "write RXFTLR: RFT=%0d raw=0x%0h", cfg.rxftlr, rm.RXFTLR.get()), UVM_DEBUG);
-        rm.RXFTLR.write(status, rm.RXFTLR.get());
+    rm.RXFTLR.read(status, reg_data);
+    rm.RXFTLR.RFT.set(cfg.rxftlr);
+    report_info("DW_SPI_REG", $sformatf(
+        "write RXFTLR: RFT=%0d raw=0x%0h", cfg.rxftlr, rm.RXFTLR.get()), UVM_DEBUG);
+    rm.RXFTLR.write(status, rm.RXFTLR.get());
 
 {%- if internal_dma or external_dma %}
-        rm.DMACR.read(status, reg_data);
+    rm.DMACR.read(status, reg_data);
 {%- if external_dma %}
-        rm.DMACR.RDMAE.set(cfg.rdmae);
-        rm.DMACR.TDMAE.set(cfg.tdmae);
+    rm.DMACR.RDMAE.set(cfg.rdmae);
+    rm.DMACR.TDMAE.set(cfg.tdmae);
 {%- endif %}
 {%- if internal_dma %}
-        rm.DMACR.RDMAE.set(cfg.rdmae);
-        rm.DMACR.TDMAE.set(cfg.tdmae);
-        rm.DMACR.IDMAE.set(cfg.idmae);
-        rm.DMACR.AINC.set(cfg.ainc);
+    rm.DMACR.RDMAE.set(cfg.rdmae);
+    rm.DMACR.TDMAE.set(cfg.tdmae);
+    rm.DMACR.IDMAE.set(cfg.idmae);
+    rm.DMACR.AINC.set(cfg.ainc);
 {%- endif %}
-        report_info("DW_SPI_REG", $sformatf(
-            "write DMACR: RDMAE=%0b TDMAE=%0b{% if internal_dma %} IDMAE=%0b AINC=%0b{% endif %} raw=0x%0h",
-            cfg.rdmae,
-            cfg.tdmae{% if internal_dma %},
-            cfg.idmae,
-            cfg.ainc{% endif %},
-            rm.DMACR.get()), UVM_DEBUG);
-        rm.DMACR.write(status, rm.DMACR.get());
+    report_info("DW_SPI_REG", $sformatf(
+        "write DMACR: RDMAE=%0b TDMAE=%0b{% if internal_dma %} IDMAE=%0b AINC=%0b{% endif %} raw=0x%0h",
+        cfg.rdmae,
+        cfg.tdmae{% if internal_dma %},
+        cfg.idmae,
+        cfg.ainc{% endif %},
+        rm.DMACR.get()), UVM_DEBUG);
+    rm.DMACR.write(status, rm.DMACR.get());
 
-        rm.DMATDLR.read(status, reg_data);
-        rm.DMATDLR.DMATDL.set(cfg.dmatdl);
-        report_info("DW_SPI_REG", $sformatf(
-            "write DMATDLR: DMATDL=%0d raw=0x%0h",
-            cfg.dmatdl, rm.DMATDLR.get()), UVM_DEBUG);
-        rm.DMATDLR.write(status, rm.DMATDLR.get());
+    rm.DMATDLR.read(status, reg_data);
+    rm.DMATDLR.DMATDL.set(cfg.dmatdl);
+    report_info("DW_SPI_REG", $sformatf(
+        "write DMATDLR: DMATDL=%0d raw=0x%0h",
+        cfg.dmatdl, rm.DMATDLR.get()), UVM_DEBUG);
+    rm.DMATDLR.write(status, rm.DMATDLR.get());
 
-        rm.DMARDLR.read(status, reg_data);
-        rm.DMARDLR.DMARDL.set(cfg.dmardl);
-        report_info("DW_SPI_REG", $sformatf(
-            "write DMARDLR: DMARDL=%0d raw=0x%0h",
-            cfg.dmardl, rm.DMARDLR.get()), UVM_DEBUG);
-        rm.DMARDLR.write(status, rm.DMARDLR.get());
+    rm.DMARDLR.read(status, reg_data);
+    rm.DMARDLR.DMARDL.set(cfg.dmardl);
+    report_info("DW_SPI_REG", $sformatf(
+        "write DMARDLR: DMARDL=%0d raw=0x%0h",
+        cfg.dmardl, rm.DMARDLR.get()), UVM_DEBUG);
+    rm.DMARDLR.write(status, rm.DMARDLR.get());
 
 {%- if internal_dma %}
-        if (cfg.write_internal_dma_regs) begin
-            rm.AXIAWLEN.read(status, reg_data);
-            rm.AXIAWLEN.AWLEN.set(cfg.awlen);
-            report_info("DW_SPI_REG", $sformatf(
-                "write AXIAWLEN: AWLEN=0x%0h raw=0x%0h",
-                cfg.awlen, rm.AXIAWLEN.get()), UVM_DEBUG);
-            rm.AXIAWLEN.write(status, rm.AXIAWLEN.get());
-
-            rm.AXIARLEN.read(status, reg_data);
-            rm.AXIARLEN.ARLEN.set(cfg.arlen);
-            report_info("DW_SPI_REG", $sformatf(
-                "write AXIARLEN: ARLEN=0x%0h raw=0x%0h",
-                cfg.arlen, rm.AXIARLEN.get()), UVM_DEBUG);
-            rm.AXIARLEN.write(status, rm.AXIARLEN.get());
-
-            rm.AXIAR0.read(status, reg_data);
-            rm.AXIAR0.AXIAR0.set(cfg.axiar0);
-            report_info("DW_SPI_REG", $sformatf(
-                "write AXIAR0: AXIAR0=0x%0h raw=0x%0h",
-                cfg.axiar0, rm.AXIAR0.get()), UVM_DEBUG);
-            rm.AXIAR0.write(status, rm.AXIAR0.get());
-        end
-{%- endif %}
-{%- endif %}
-
-        if (cfg.write_rx_sample_delay) begin
-            rm.RX_SAMPLE_DELAY.read(status, reg_data);
-            rm.RX_SAMPLE_DELAY.RSD.set(cfg.rx_sample_delay);
-            report_info("DW_SPI_REG", $sformatf(
-                "write RX_SAMPLE_DELAY: RSD=%0d raw=0x%0h",
-                cfg.rx_sample_delay, rm.RX_SAMPLE_DELAY.get()), UVM_DEBUG);
-            rm.RX_SAMPLE_DELAY.write(status, rm.RX_SAMPLE_DELAY.get());
-        end
-
-        rm.SSIENR.read(status, reg_data);
-        rm.SSIENR.SSIC_EN.set(cfg.ssi_en);
+    if (cfg.write_internal_dma_regs) begin
+        rm.AXIAWLEN.read(status, reg_data);
+        rm.AXIAWLEN.AWLEN.set(cfg.awlen);
         report_info("DW_SPI_REG", $sformatf(
-            "enable controller with SSIENR: SSIC_EN=%0b raw=0x%0h",
-            cfg.ssi_en, rm.SSIENR.get()), UVM_DEBUG);
-        rm.SSIENR.write(status, rm.SSIENR.get());
-        report_info("DW_SPI_REG", "controller register configuration applied with SER released; transfer sequence selects CS after any PIO FIFO prefill", UVM_DEBUG);
-    endtask
-endclass
+            "write AXIAWLEN: AWLEN=0x%0h raw=0x%0h",
+            cfg.awlen, rm.AXIAWLEN.get()), UVM_DEBUG);
+        rm.AXIAWLEN.write(status, rm.AXIAWLEN.get());
+
+        rm.AXIARLEN.read(status, reg_data);
+        rm.AXIARLEN.ARLEN.set(cfg.arlen);
+        report_info("DW_SPI_REG", $sformatf(
+            "write AXIARLEN: ARLEN=0x%0h raw=0x%0h",
+            cfg.arlen, rm.AXIARLEN.get()), UVM_DEBUG);
+        rm.AXIARLEN.write(status, rm.AXIARLEN.get());
+
+        rm.AXIAR0.read(status, reg_data);
+        rm.AXIAR0.AXIAR0.set(cfg.axiar0);
+        report_info("DW_SPI_REG", $sformatf(
+            "write AXIAR0: AXIAR0=0x%0h raw=0x%0h",
+            cfg.axiar0, rm.AXIAR0.get()), UVM_DEBUG);
+        rm.AXIAR0.write(status, rm.AXIAR0.get());
+    end
+{%- endif %}
+{%- endif %}
+
+    if (cfg.write_rx_sample_delay) begin
+        rm.RX_SAMPLE_DELAY.read(status, reg_data);
+        rm.RX_SAMPLE_DELAY.RSD.set(cfg.rx_sample_delay);
+        report_info("DW_SPI_REG", $sformatf(
+            "write RX_SAMPLE_DELAY: RSD=%0d raw=0x%0h",
+            cfg.rx_sample_delay, rm.RX_SAMPLE_DELAY.get()), UVM_DEBUG);
+        rm.RX_SAMPLE_DELAY.write(status, rm.RX_SAMPLE_DELAY.get());
+    end
+
+    rm.SSIENR.read(status, reg_data);
+    rm.SSIENR.SSIC_EN.set(cfg.ssi_en);
+    report_info("DW_SPI_REG", $sformatf(
+        "enable controller with SSIENR: SSIC_EN=%0b raw=0x%0h",
+        cfg.ssi_en, rm.SSIENR.get()), UVM_DEBUG);
+    rm.SSIENR.write(status, rm.SSIENR.get());
+    report_info("DW_SPI_REG", "controller register configuration applied with SER released; transfer sequence selects CS after any PIO FIFO prefill", UVM_DEBUG);
+endtask
 
 `endif

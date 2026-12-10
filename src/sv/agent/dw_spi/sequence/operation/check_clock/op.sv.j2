@@ -14,8 +14,10 @@ class {{ class_prefix }}check_clock_seq extends {{ class_prefix }}base_seq #(
         super.new(name);
     endfunction
 
+    // 检查已连接的控制器时钟。
     extern virtual task body();
-    extern function bit above_min_frequency(
+    // 按容差判断实测时钟是否达到下限。
+    extern protected function bit above_min_frequency(
         longint value_hz,
         longint min_hz,
         int tolerance_ppm,

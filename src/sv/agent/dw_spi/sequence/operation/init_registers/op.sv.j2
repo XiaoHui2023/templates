@@ -12,6 +12,7 @@ class {{ class_prefix }}init_registers_seq extends {{ class_prefix }}base_seq #(
         super.new(name);
     endfunction
 
+    // 根据请求应用一次寄存器配置，保持控制器未选中从机。
     extern virtual task body();
 endclass
 

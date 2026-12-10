@@ -15,7 +15,9 @@ class {{ class_prefix }}flash_write_enable_seq extends {{ class_prefix }}base_se
         super.new(name);
     endfunction
 
+    // 执行一次写使能命令。
     extern virtual task body();
+    // 复用传输操作执行一个无地址控制命令。
     extern protected task run_command(
         input {{ class_prefix }}flash_command command,
         input string req_name,
@@ -34,8 +36,9 @@ task {{ class_prefix }}flash_write_enable_seq::run_command(
     {{ class_prefix }}transfer_seq op_seq;
 
     adapter = {{ class_prefix }}flash_command_adapter::type_id::create({req_name, "_adapter"});
-    op_req = adapter.create_transfer_req(
-        command, configuration, req_name, 32'h0, UVM_TLM_WRITE_COMMAND,
+    op_req = {{ class_prefix }}transfer_req::type_id::create(req_name);
+    adapter.populate_transfer_req(op_req,
+        command, configuration, 32'h0, UVM_TLM_WRITE_COMMAND,
         payload_data, payload_data.size(){% if internal_dma or external_dma %}, 1'b0{% endif %});
     if (configuration.control_on_dr0)
         op_req.dr_index = 0;

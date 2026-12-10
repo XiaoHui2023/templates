@@ -68,7 +68,7 @@ Python `byte_reorder=true` 时，primitive transfer 在控制器边界调用 `re
 1. 未携带 configuration 时创建 `host_configuration` 并 randomize。
 2. 根据本次 configuration 创建一个 `model/flash_command` 指令包：1x 使用 standard `read1x_flash_command`，2x 使用 enhanced `read2x_flash_command`，4x 使用 enhanced `read4x_flash_command`。
 3. 用 configuration 约束 `addr_bytes`、`data_frame_bits`；`frame_mode` 由指令包的倍速约束派生，dummy cycle 由 opcode 指令包决定。
-4. 调用 `flash_command_adapter.create_transfer_req()` 生成通用 `transfer_req`，payload command 为 `UVM_TLM_READ_COMMAND`，address 为 flash 地址，data length 为读取长度。
+4. 创建 `transfer_req`，调用 `flash_command_adapter.populate_transfer_req()` 填充读命令、地址和长度。
 5. 指令包负责 opcode、PIO `EEPROM_READ`、address phase 线宽和 data phase 线宽。内部 DMA adapter 把 READ2X/READ4X 的 primitive transfer mode 改为 `RX_ONLY`。`READ1X` 是单线地址，`READ2X` 是 2 线地址，`READ4X` 是 4 线地址。
 6. Standard read 从 `DR0` 连续发送 opcode + address，然后控制器按 `CTRLR1.NDF` 自动切换到 RX。Enhanced read 由 `SPI_CTRLR0` 控制 instruction + address + dummy/wait phase，然后按 NDF 自动切换到 RX。
 7. 同一个 primitive transfer 内完成 opcode + address + dummy + read data，CS 不能在中间断开。

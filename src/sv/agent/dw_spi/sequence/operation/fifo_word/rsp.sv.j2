@@ -1,0 +1,18 @@
+`ifndef {{ (class_prefix ~ "fifo_word_rsp") | upper }}
+`define {{ (class_prefix ~ "fifo_word_rsp") | upper }}
+
+class {{ class_prefix }}fifo_word_rsp extends {{ class_prefix }}base_item;
+    `uvm_object_utils_begin({{ class_prefix }}fifo_word_rsp)
+        `uvm_field_int(ok, UVM_ALL_ON)
+        `uvm_field_int(read_data, UVM_ALL_ON | UVM_HEX)
+    `uvm_object_utils_end
+
+    bit ok;
+    bit [31:0] read_data;
+
+    function new(string name = "{{ class_prefix }}fifo_word_rsp");
+        super.new(name);
+    endfunction
+endclass
+
+`endif
