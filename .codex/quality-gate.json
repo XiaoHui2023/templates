@@ -14,7 +14,8 @@
     "receipt": ".codex/source-ready.json",
     "validator_id": "templates-source-validator",
     "push_targets": [
-      {"remote": "origin", "branch": "main"}
+      {"remote": "origin", "branch": "main"},
+      {"remote": "origin", "branch": "codex/pll-mini-custom-fields"}
     ]
   },
   "timeout_seconds": 90

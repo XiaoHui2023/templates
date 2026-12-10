@@ -23,6 +23,10 @@ nodes:
     kind: source
     source_kind: source
     freq: 24000000
+    owner: rtl
+    notes:
+      tags: [bringup, reference]
+      ticket: 42
 
   pad_xtal:
     kind: source

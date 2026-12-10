@@ -84,6 +84,8 @@ settings:
 
 `nodes` 的字典键是节点名，节点体不填写 `name`。节点值为 `null` 或配置 `exclude: true` 时省略；其它节点不能引用被省略的节点。
 
+节点可以附加未定义字段，例如 `owner: rtl`、`notes: [bringup]`。这些字段被忽略，不参与求解与寄存器配置；已定义字段、`settings` 和寄存器角色仍按原规则校验。
+
 | 公共字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `kind` | `str` | | 插件名或兼容的节点类型。 |
@@ -185,7 +187,7 @@ settings:
 
 ### Node - gate
 
-gate 在本工具中必定开启，不接受 `open` 字段；寄存器开启极性由 `gate_reg_high_means_open` 指定。
+gate 固定开启，`open` 不作为门控配置；寄存器开启极性由 `gate_reg_high_means_open` 指定。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

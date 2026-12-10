@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "base_input": {"ralf": "example/normal.ralf"},
+  "features": {
+    "register_steps": [["pll_mini.c", "static const pll_mini_config_step_t pll_mini_config_steps\\[\\]"]]
+  },
+  "profiles": {
+    "without_steps": {
+      "settings": {"register_steps": false},
+      "input": {"nodes": {
+        "reference": {"kind": "source", "freq": 24000000, "owner": "rtl"},
+        "output": {"kind": "clk", "source": "reference", "freq": 24000000}
+      }}
+    },
+    "with_steps": {
+      "settings": {"register_steps": true},
+      "input": {"nodes": {
+        "reference": {"kind": "source", "freq": 24000000},
+        "output": {"kind": "clk", "source": "reference", "freq": 24000000},
+        "control": {"kind": "gate", "reg": "blk_gate0.en.en", "notes": ["bringup"]}
+      }}
+    }
+  },
+  "files": ["pll_mini.c", "pll_mini.h"]
+}
