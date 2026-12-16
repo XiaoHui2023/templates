@@ -71,10 +71,33 @@ def check_kind_diagnostics(executable: str, family: Path, work: Path, data: dict
         output = work / config.stem
         config.write_text(json.dumps(data | {"nodes": data["nodes"] | {"pll": node}}), encoding="utf-8")
         status, log = render(executable, family, config, output)
-        expected = ("ValidationError", f"nodes['pll']{field}", reason, config.name)
+        expected = ("ValidationError", f"nodes.pll{field}", reason, config.name)
         if not status or output.exists() or any(token not in log for token in expected) or unrelated in log:
             raise ValueError(f"expected {field}: {reason}: {log}")
-    return len(cases)
+    first = work / "invalid-domain-a.json"
+    second = work / "invalid-domain-b.json"
+    first.write_text(json.dumps({
+        "ref": data["nodes"]["xtal"],
+        "passive": {"kind": "clk", "source": []},
+        "out": {"kind": "clk", "source": "ref", "freq": 24_000_000},
+    }), encoding="utf-8")
+    second.write_text(json.dumps({
+        "invalid": {"kind": "unregistered"},
+        "excluded": {"kind": "unregistered", "exclude": True},
+    }), encoding="utf-8")
+    config = work / "invalid-domains.yaml"
+    config.write_text(
+        f"ralf: {json.dumps(data['ralf'])}\nnodes: !include_unique [{first.name}, {second.name}]\n",
+        encoding="utf-8",
+    )
+    output = work / config.stem
+    status, log = render(executable, family, config, output)
+    expected = ("ValidationError", "nodes.passive.source", "value_error",
+                "nodes.invalid.kind", "unknown_node_kind", config.name)
+    if (not status or output.exists() or any(token not in log for token in expected)
+            or "nodes.excluded" in log or "(root)" in log):
+        raise ValueError(f"expected independent retained errors with paths: {log}")
+    return len(cases) + 1
 
 
 def check_logical_names(executable: str, family: Path, work: Path, data: dict) -> int:
@@ -192,8 +215,9 @@ def check_virtual_links(executable: str, family: Path, work: Path, data: dict) -
         }), encoding="utf-8")
         output = work / f"invalid-link-{index}"
         status, log = render(executable, family, config, output)
+        path = f"nodes.invalid_link{field}" if field == ".reg" else f"nodes['invalid_link']{field}"
         if not status or output.exists() or any(
-            token not in log for token in (f"nodes['invalid_link']{field}", reason, config.name)
+            token not in log for token in (path, reason, config.name)
         ):
             raise ValueError(f"expected virtual link diagnostic {field}: {reason}: {log}")
     return len(cases)
@@ -312,7 +336,7 @@ def check_node_metadata(executable: str, family: Path, work: Path, data: dict) -
         source.write_text(json.dumps(annotated | {name: annotated[name] | {field: []}}), encoding="utf-8")
         output = work / f"invalid-metadata-{field}"
         status, log = render(executable, family, config, output)
-        if not status or output.exists() or f"nodes[{name!r}].{field}" not in log:
+        if not status or output.exists() or f"nodes.{name}.{field}" not in log:
             raise ValueError(f"expected invalid declared field to be rejected: {log}")
     return 2
 

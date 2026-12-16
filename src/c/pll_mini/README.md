@@ -85,7 +85,7 @@ settings:
 
 ### Nodes
 
-类型直接使用插件名：`source`、`source_pad`、`pll_tci`、`pll_sc`、`pll_dw`、`pll_inno`、`div_div`、`div_dto`、`div_div_r`、`inv`、`inv_mux`、`inv_cell`、`gate`、`mux`、`cell`、`clk`、`clk_div_with_clken`、`from`。原有 family 加子类型的节点写法仍可用；不支持旧 `tree` 外层。
+类型直接使用插件名：`source`、`source_pad`、`pll_tci`、`pll_sc`、`pll_dw`、`pll_inno`、`div_div`、`div_dto`、`div_div_r`、`inv`、`inv_mux`、`inv_cell`、`gate`、`mux`、`cell`、`clk`、`clk_div_with_clken`、`from`。原有 family 加子类型的节点写法仍可用；不支持旧 `tree` 外层。节点校验按字段列出未注册类型、无效子类型和其它输入错误。
 
 `nodes` 的字典键决定节点名，节点体中的 `name` 不改变它。节点值为 `null` 或配置 `exclude: true` 时省略；其它节点不能引用被省略的节点。
 

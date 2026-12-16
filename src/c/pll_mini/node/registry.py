@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import ValidationError
+from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from .base import NodeBase
 from .discovery import discover
@@ -61,26 +62,26 @@ def normalize_node_item(item: dict[str, Any]) -> dict[str, Any]:
             return item
 
 
+def _input_issue(field: str, code: str, message: str, value: object) -> InitErrorDetails:
+    return InitErrorDetails(
+        type=PydanticCustomError(code, "{message}", {"message": message}),
+        loc=(field,),
+        input=value,
+    )
+
+
 def parse_node(name: str, item: object, *, normalized: bool = False) -> NodeBase:
-    """通过插件模型校验节点，并保留字段位置。
-
-    Args:
-        name: 节点字典键。
-        item: 节点配置。
-
-    Returns:
-        已校验的插件实例。
-
-    Raises:
-        ValueError: 插件未注册或字段配置错误。
-    """
+    """Validate one node, retaining its plugin's field paths."""
     if not isinstance(item, dict):
-        raise ValueError(f"nodes[{name!r}] 应为对象")
+        raise ValidationError.from_exception_data(
+            "Node", [InitErrorDetails(type="dict_type", input=item)]
+        )
     values = item if normalized else normalize_node_item(item)
     kind = values.get("kind")
-    location = f"nodes[{name!r}]"
     if not isinstance(kind, str) or not kind.strip():
-        raise ValueError(f"{location}.kind: expected a nonempty string, got {kind!r}")
+        raise ValidationError.from_exception_data("Node", [
+            _input_issue("kind", "node_kind_type", "expected a nonempty string", kind)
+        ])
     node_type = PLUGIN_TYPES.get(kind)
     if node_type is None:
         selectors: dict[str, set[str]] = {}
@@ -88,30 +89,25 @@ def parse_node(name: str, item: object, *, normalized: bool = False) -> NodeBase
             if form.field:
                 selectors.setdefault(form.field, set()).update(form.values)
         if not selectors:
-            raise ValueError(
-                f"{location}.kind: unknown kind {kind!r}; "
-                f"registered kinds: {', '.join(sorted(PLUGIN_TYPES))}"
-            )
+            raise ValidationError.from_exception_data("Node", [
+                _input_issue("kind", "unknown_node_kind",
+                             f"unknown kind {kind!r}; registered kinds: {', '.join(sorted(PLUGIN_TYPES))}",
+                             kind)
+            ])
         details = []
         for field, choices in selectors.items():
             value = values.get(field)
             if field not in values:
+                code = "missing_node_discriminator"
                 reason = "missing discriminator"
             elif not isinstance(value, str) or not value.strip():
-                reason = f"expected a nonempty string, got {value!r}"
+                code = "node_discriminator_type"
+                reason = "expected a nonempty string"
             else:
+                code = "unsupported_node_discriminator"
                 reason = f"unsupported discriminator {value!r}"
-            details.append(f"{location}.{field}: {reason} for {kind!r}; choices: {', '.join(sorted(choices))}")
-        raise ValueError("\n".join(details))
-    try:
-        return node_type.model_validate(values, context={"node_name": name})
-    except ValidationError as exc:
-        details = []
-        for error in exc.errors():
-            suffix = ".".join(str(part) for part in error["loc"])
             details.append(
-                location
-                + (f".{suffix}" if suffix else "")
-                + f": {error['msg']}"
+                _input_issue(field, code, f"{reason} for {kind!r}; choices: {', '.join(sorted(choices))}", value)
             )
-        raise ValueError("\n".join(details)) from exc
+        raise ValidationError.from_exception_data("Node", details)
+    return node_type.model_validate(values, context={"node_name": name})

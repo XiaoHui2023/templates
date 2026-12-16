@@ -12,6 +12,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import InitErrorDetails, PydanticCustomError
 from node.base import NodeBase
 from node.registry import PLUGIN_TYPES, normalize_node_item, parse_node
 from model.graph_rewrite import resolve_virtual_outputs
@@ -52,7 +53,7 @@ def _is_omitted_node(value: Any, *, ctx: str = "nodes") -> bool:
 
 def _exclude_unused_ancestors(
     nodes: dict[str, Any],
-) -> tuple[dict[str, Any], set[_Vertex], set[str]]:
+) -> tuple[dict[str, Any], set[_Vertex], set[str], set[str]]:
     nodes = {
         name: normalize_node_item(item) if isinstance(item, dict) else item
         for name, item in nodes.items()
@@ -120,13 +121,9 @@ def _exclude_unused_ancestors(
             and not demand
             and not standalone_initialization[key]
         ):
-            # An unused terminal may still contain invalid public input fields.
-            name = key[0]
-            item = nodes[name]
-            if isinstance(item, dict):
-                parse_node(name, item, normalized=True)
             removed.add(key)
             passive.append(key)
+    check_passive = {name for name, _ in passive}
     # Passive cleanup preserves initialization; explicit exclusion revokes its
     # exclusive producers, but cannot revoke another retained target.
     _prune_ancestors(passive, parents, consumers, removed, terminal_demand)
@@ -139,9 +136,10 @@ def _exclude_unused_ancestors(
         elif (name, "") in removed:
             omitted.add(name)
     return (
-        {name: item for name, item in nodes.items() if name not in omitted},
+        nodes,
         {key for key in removed if key[0] in virtual},
         omitted,
+        check_passive,
     )
 
 
@@ -223,13 +221,35 @@ class Tree(BaseModel):
             nodes = as_dict
         if not isinstance(nodes, dict):
             return data
-        nodes, removed_ports, omitted = _exclude_unused_ancestors(nodes)
+        nodes, removed_ports, omitted, check_passive = _exclude_unused_ancestors(nodes)
         built: Dict[str, Node] = {}
+        issues: list[InitErrorDetails] = []
         for key, item in nodes.items():
-            validate_node_name(key)
-            node = item if isinstance(item, NodeBase) else parse_node(key, item, normalized=True)
-            object.__setattr__(node, "_name", key)
-            built[key] = node
+            if key in omitted and key not in check_passive:
+                continue
+            if key not in omitted:
+                try:
+                    validate_node_name(key)
+                except ValueError as exc:
+                    issues.append(InitErrorDetails(
+                        type=PydanticCustomError("node_name", "{message}", {"message": str(exc)}),
+                        loc=("nodes", key), input=key,
+                    ))
+                    continue
+            try:
+                node = item if isinstance(item, NodeBase) else parse_node(key, item, normalized=True)
+            except ValidationError as exc:
+                issues.extend(InitErrorDetails(
+                    type=PydanticCustomError(error["type"], "{message}", {"message": error["msg"]}),
+                    loc=("nodes", key, *error["loc"]),
+                    input=error["input"],
+                ) for error in exc.errors(include_url=False))
+                continue
+            if key not in omitted:
+                object.__setattr__(node, "_name", key)
+                built[key] = node
+        if issues:
+            raise ValidationError.from_exception_data(cls.__name__, issues)
         return {**data, "nodes": resolve_virtual_outputs(built, removed_ports, omitted)}
 
     @computed_field(  # type: ignore[prop-decorator]
