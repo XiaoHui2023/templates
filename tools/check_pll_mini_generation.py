@@ -305,6 +305,81 @@ def check_node_metadata(executable: str, family: Path, work: Path, data: dict) -
     return 2
 
 
+def check_register_word(executable: str, family: Path, work: Path, pll_input: dict) -> int:
+    register_model = work / "word-boundary.ralf"
+    register_model.write_text(
+        "block bound {\n"
+        "  bytes 16;\n"
+        "  register pin @'h00 {\n"
+        "    bytes 4;\n"
+        "    field top @31 { bits 1; access rw; }\n"
+        "  }\n"
+        "  register wide @'h08 {\n"
+        "    bytes 8;\n"
+        "    field span @31 { bits 2; access rw; }\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    config = work / "word-boundary.json"
+    nodes = {
+        "ref": {"kind": "source", "freq": 24_000_000},
+        "boundary_gate": {"kind": "gate", "source": "ref", "reg": "bound.pin.top"},
+        "out": {"kind": "clk", "source": "boundary_gate", "freq": 24_000_000},
+    }
+    data = {
+        "ralf": register_model.name, "nodes": nodes,
+        "settings": {"gate_reg_high_means_open": True},
+    }
+    config.write_text(json.dumps(data), encoding="utf-8")
+    good = work / "top-bit"
+    status, log = render(executable, family, config, good)
+    if status:
+        raise ValueError(f"legal 32-bit word: {log}")
+    original = tuple((good / name).read_bytes() for name in ("pll_mini.c", "pll_mini.h"))
+    failures = []
+    if b"(unsigned int)0x1" not in original[0] or b"<< 31" not in original[0]:
+        failures.append("top bit is not generated as an unsigned shift")
+
+    for index, path in enumerate(("bound.wide.span[1]", "bound.wide.span")):
+        config.write_text(json.dumps(data | {
+            "nodes": nodes | {"boundary_gate": nodes["boundary_gate"] | {"reg": path}},
+        }), encoding="utf-8")
+        bad = work / f"bad-register-word-{index}"
+        status, log = render(executable, family, config, bad)
+        if not status or bad.exists() or any(
+            marker not in log for marker in ("[binding]", "boundary_gate", path, register_model.name, "32-bit")
+        ):
+            failures.append(f"bad word binding {path!r}: exit={status}, C output={bad.exists()}\n{log}")
+
+    config.write_text(json.dumps(data | {"nodes": nodes | {
+        "excluded_bad_gate": {
+            "kind": "gate", "source": "ref", "reg": "bound.wide.span[1]", "exclude": True,
+        },
+    }}), encoding="utf-8")
+    excluded = work / "excluded-wide-field"
+    status, log = render(executable, family, config, excluded)
+    if status or tuple((excluded / name).read_bytes() for name in ("pll_mini.c", "pll_mini.h")) != original:
+        failures.append(f"excluded field changed the legal register word: {log}")
+
+    pll_model = work / "top-bit-pll.ralf"
+    original_ralf = Path(pll_input["ralf"]).read_text(encoding="utf-8")
+    prefix, block, remainder = original_ralf.partition("block blk_pll_sc {")
+    sc, separator, suffix = remainder.partition("\nblock ")
+    if not block or sc.count("field pd @3 { bits 1; access rw; }") != 1:
+        raise ValueError("PLL register word test has an ambiguous input field")
+    pll_model.write_text(prefix + block + sc.replace("field pd @3 {", "field pd @31 {")
+                         + separator + suffix, encoding="utf-8")
+    config.write_text(json.dumps(pll_input | {"ralf": pll_model.name}), encoding="utf-8")
+    pll_output = work / "top-bit-pll"
+    status, log = render(executable, family, config, pll_output)
+    if status or b"((unsigned int)1 << 31)" not in (pll_output / "pll_mini.c").read_bytes():
+        failures.append(f"PLL sequence did not retain the unsigned high-bit shift: {log}")
+    if failures:
+        raise ValueError("\n".join(failures))
+    return 2
+
+
 def check_divider_load(executable: str, family: Path, work: Path, data: dict) -> None:
     config = work / "divider-load.json"
     outputs = {}
@@ -359,6 +434,7 @@ def main() -> None:
           ThreadPoolExecutor(max_workers=1) as independent):
         work = Path(directory)
         layered = independent.submit(check_layered_example, executable, family, work)
+        word = independent.submit(check_register_word, executable, family, work, data)
         config = work / "input.json"
         for label, limit in (("default", None), ("explicit", 3), ("zero", 0), ("larger_than_int", 2**31)):
             settings = {} if limit is None else {"lock_poll_attempts": limit}
@@ -387,6 +463,7 @@ def main() -> None:
         rejected += check_node_metadata(executable, family, work, data)
         check_divider_load(executable, family, work, data)
         rejected += layered.result()
+        rejected += word.result()
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 
 

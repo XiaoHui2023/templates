@@ -9,6 +9,7 @@ from node.base import NodeBase
 from node.synthesis import SynthesizedNode
 from node.errors import node_context
 from reg_paths import reg_key_to_c_ident
+from .c_expr import shift_operand
 
 if TYPE_CHECKING:
     from registers.resolve import TreeResolve
@@ -65,7 +66,7 @@ class WriteTemplate:
     def _part_set_term(cls, part: WritePartTemplate) -> str:
         if _is_int_literal(part.value_expr):
             val = int(part.value_expr)
-            return f"({val} << {part.lsb})"
+            return f"({shift_operand(str(val), val, part.lsb)} << {part.lsb})"
         if part.lsb == 0:
             return part.value_expr
         return f"({part.value_expr} << {part.lsb})"

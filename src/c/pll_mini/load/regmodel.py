@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -250,8 +251,9 @@ def parse_field_path(raw: str, *, ctx: str) -> Tuple[str, str, Optional[int], Op
 class RegModelIndex:
     """由 regmodel 列表建立的寄存器与 field 查找表。"""
 
-    def __init__(self, regs: List[Reg]) -> None:
+    def __init__(self, regs: List[Reg], *, source: Path | None = None) -> None:
         self._regs = list(regs)
+        self.source = source
         self._by_path: Dict[str, Reg] = {}
         for reg in regs:
             if reg.path in self._by_path:
@@ -263,6 +265,9 @@ class RegModelIndex:
         return list(self._regs)
 
     def resolve(self, raw_path: str, *, ctx: str) -> FieldRef:
+        ctx = f"[binding] {ctx}"
+        if self.source is not None:
+            ctx += f" (RALF input: {self.source})"
         register_path, field_name, offset, width = parse_field_path(raw_path, ctx=ctx)
         reg = self._by_path.get(register_path)
         if reg is None:
@@ -284,4 +289,10 @@ class RegModelIndex:
                     f"{ctx} 路径 {raw_path!r} 的比特范围超出 field "
                     f"{field_name!r} 位宽 {fld.width}"
                 )
+        msb = ref.effective_lsb + ref.effective_width - 1
+        if msb >= 32:
+            raise ValueError(
+                f"{ctx}: {raw_path!r} selects register bits [{msb}:{ref.effective_lsb}], "
+                "outside the 32-bit register word [31:0]"
+            )
         return ref

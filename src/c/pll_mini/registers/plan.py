@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from model.nodes import ExtraRegEntry, Tree
     from .resolve import TreeResolve
 from node.errors import node_context
+from .c_expr import shift_operand
 from load.regmodel import (
     FieldRef,
     Reg,
@@ -31,7 +32,7 @@ class FieldPartView:
     @property
     def c_value_expr(self) -> str:
         """按旧版风格保留字段值与位移，不添加数字后缀。"""
-        literal = f"0x{self.value:X}"
+        literal = shift_operand(f"0x{self.value:X}", self.value, self.lsb)
         return f"({literal:<6} << {self.lsb:<4})"
 
 

@@ -29,7 +29,7 @@ from load.regmodel import Reg, RegModelIndex
 from registers.resolve import TreeResolve, resolve_tree
 from load.tools import log_stage_done, log_stage_start
 
-_ModelCacheKey = tuple[str, str, tuple[str, ...]]
+_ModelCacheKey = tuple[str, str, tuple[str, ...], Path | None]
 _CACHE_LOCK = threading.RLock()
 _TREE_RESOLVE_CACHE: dict[_ModelCacheKey, TreeResolve] = {}
 _TREE_RESOLVE_ERROR_CACHE: dict[_ModelCacheKey, str] = {}
@@ -170,15 +170,16 @@ class Models(BaseModel):
             ralf=self.ralf,
             include_dirs=len(self.ralf_include_dirs),
         )
-        regs = load_regmodel_from_ralf(
+        index = load_regmodel_from_ralf(
             self.ralf,
             yaml_dir=yaml_dir,
             include_dirs=self.ralf_include_dirs,
             base_offset=0,
         )
+        regs = index.regs
         log_stage_done("models", "load", "regmodel", started_at, regs=len(regs))
         object.__setattr__(self, "_regmodel", regs)
-        object.__setattr__(self, "_reg_index", RegModelIndex(regs))
+        object.__setattr__(self, "_reg_index", index)
         return self
 
     @property
@@ -190,6 +191,7 @@ class Models(BaseModel):
             self.tree.model_dump_json(exclude={"nodes_ordered", "children_by_node"}),
             self.settings.model_dump_json(),
             tuple(reg.model_dump_json() for reg in self._regmodel),
+            self._reg_index.source if self._reg_index is not None else None,
         )
 
     @property

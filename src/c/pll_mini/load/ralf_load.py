@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import List, Sequence
 
-from .regmodel import Reg, RegField
+from .regmodel import Reg, RegField, RegModelIndex
 from .tools import run_ralfconv_flat
 
 _PKG_ROOT = Path(__file__).resolve().parent.parent
@@ -29,7 +29,7 @@ def load_regmodel_from_ralf(
     yaml_dir: Path | None = None,
     include_dirs: Sequence[str] = (),
     base_offset: int = 0,
-) -> List[Reg]:
+) -> RegModelIndex:
     """读取 RALF 并经 ralfconv 转为 Reg 列表。"""
     ralf_path = _resolve_ralf_path(ralf, yaml_dir=yaml_dir)
     inc_paths = [Path(p) for p in include_dirs]
@@ -70,4 +70,4 @@ def load_regmodel_from_ralf(
                 )
             fields.append(RegField(name=name, lsb=lsb, width=width))
         regs.append(Reg(path=path, address=address, fields=fields))
-    return regs
+    return RegModelIndex(regs, source=ralf_path)
