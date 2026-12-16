@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path, PurePosixPath
 import subprocess
 import tempfile
@@ -57,12 +58,16 @@ def check_controls(disabled: dict[str, str], enabled: dict[str, str]) -> int:
     return len(cases)
 
 
-def render(executable: str, work: Path, name: str, data: dict) -> subprocess.CompletedProcess:
-    config = work / f"{name}.json"
+def render(executable: str, work: Path, name: str, data: dict | Path) -> subprocess.CompletedProcess:
+    if isinstance(data, Path):
+        config = data
+    else:
+        config = work / f"{name}.json"
+        config.write_text(json.dumps(data), encoding="utf-8")
     output = work / name
-    config.write_text(json.dumps(data), encoding="utf-8")
     return subprocess.run([executable, str(ROOT / FAMILY), str(config), str(output)],
-                          capture_output=True, timeout=25)
+                          capture_output=True, timeout=25,
+                          env=os.environ | {"PYTHONIOENCODING": "utf-8"})
 
 
 def check_node_fields(executable: str, work: Path, data: dict, expected: dict[str, str]) -> int:
@@ -90,6 +95,39 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
     return len(invalid)
 
 
+def check_external_graph(executable: str, work: Path) -> int:
+    settings = {"class_regmodel": "regmodel_t", "strict_kinds": True, "kind_aliases": {"clock_sink": "clk"}}
+    root = {"kind": "source", "frequence": 24000000, "outputs": ["out"]}
+    sink = {"kind": "clock_sink", "source": "ref/axi[out]", "path": "dut.leaf"}
+    nodes = {"ref/axi": root, "cpu/leaf": sink}
+    config = work / "external.yaml"
+    (work / "external-source.json").write_text(json.dumps({"ref/axi": root}), encoding="utf-8")
+    (work / "external-sink.json").write_text(json.dumps({"cpu/leaf": sink}), encoding="utf-8")
+    config.write_text(f"settings: {json.dumps(settings)}\nnodes: !include external-source.json external-sink.json\n",
+                      encoding="utf-8")
+    result = render(executable, work, "external", config)
+    if result.returncode:
+        raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+    products = read_output(work / "external")
+    tree = products["node/base/tree.sv"]
+    if ('clk_tree_clk cpu_leaf;' not in tree or '"cpu/leaf"' not in tree
+            or 'cpu_leaf.set_source("", ref_axi["out"]);' not in tree
+            or "cpu_leaf_tap_default" not in products["connect.sv"]):
+        raise ValueError("external graph lost a source, logical name, plugin, or interface")
+    invalid = (
+        ("unmapped_kind", nodes | {"cpu/leaf": sink | {"kind": "unmapped_kind", "notes": {"key": 1}}}),
+        ("ref_axi", nodes | {"ref_axi": root}),
+        ("source", nodes | {"cpu/leaf": sink | {"source": "ref/axi[missing]"}}),
+        ("'gate'", nodes | {"gate": {"kind": "gate", "control_connections": {"enable": "reg.x"}}}),
+    )
+    for i, (field, candidate) in enumerate(invalid):
+        result = render(executable, work, f"invalid-external-{i}", {"settings": settings, "nodes": candidate})
+        output = (result.stdout + result.stderr).decode(errors="replace")
+        if result.returncode == 0 or field not in output or "ValidationError" not in output:
+            raise ValueError(f"expected validation error for {field}: {output}")
+    return len(invalid)
+
+
 def main() -> None:
     executable = renderer()
     workspace = ROOT / ".agent-tmp"
@@ -109,11 +147,12 @@ def main() -> None:
                 raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
             results[name] = read_output(work / name)
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
+        rejected_external = check_external_graph(executable, work)
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)
     print(json.dumps({"passed": True, "family": FAMILY,
                       "profiles": {name: len(products) for name, products in results.items()},
-                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields}))
+                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields + rejected_external}))
 
 
 if __name__ == "__main__":

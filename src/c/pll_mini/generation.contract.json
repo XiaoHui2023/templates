@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "validator": "tools/check_pll_mini_generation.py"
+}

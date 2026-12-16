@@ -20,6 +20,6 @@ typedef struct {
 extern void cpu_config_read(unsigned int *data, unsigned long addr);
 extern void cpu_config_write(unsigned long addr, unsigned int data);
 
-extern void {{ settings.main_fn }}(void);
+extern int {{ settings.main_fn }}(void);
 
 #endif

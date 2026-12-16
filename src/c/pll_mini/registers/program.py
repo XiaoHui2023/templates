@@ -194,21 +194,25 @@ class ProgramBundle:
             definitions.append(
                 "\n".join(
                     (
-                        f"static void {name}(unsigned long addr{parameter})",
+                        f"static int {name}(unsigned long addr{parameter})",
                         "{",
                         "    unsigned int data;",
+                        "    unsigned int attempt;",
                         "",
-                        "    cpu_config_read(&data, addr);",
-                        f"    while ((data & {fixed or mask_parameter}) == 0)",
+                        "    for (attempt = 0; attempt < PLL_MINI_LOCK_POLL_ATTEMPTS; attempt++) {",
                         "        cpu_config_read(&data, addr);",
+                        f"        if ((data & {fixed or mask_parameter}) != 0)",
+                        "            return 0;",
+                        "    }",
+                        "    return -1;",
                         "}",
                     )
                 )
             )
             after.extend(
-                f"    {name}({inst.ready_addr_macro}"
+                f"    if ({name}({inst.ready_addr_macro}"
                 + ("" if fixed else f", {inst.ready_mask_hex}")
-                + ");"
+                + ") != 0)\n        return -1;"
                 for inst in instances
             )
         definitions.extend(fn.c_definition for fn in self.function_plans)

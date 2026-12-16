@@ -84,7 +84,7 @@ def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[tuple[st
     rows: List[RegBindingRow] = []
     for node in tree.nodes_ordered:
         for output in node.output_groups or [""]:
-            access = f'{node.name}["{output}"]' if output else node.name
+            access = node.sv_access(output)
             for key, raw_path in sorted(node.regs_for_output(output).items()):
                 if not _SV_ID.match(key):
                     raise ValueError(f"节点 {node.name!r} 的 regs 键 {key!r} 须为合法 SystemVerilog 名字")

@@ -55,9 +55,12 @@ settings:
 | `pll_sc_fbdiv_min` | `int` | `16` | 允许 PLL SC FBDIV 下限。 |
 | `pll_sc_fbdiv_max` | `int` | `84` | 允许 PLL SC FBDIV 上限。 |
 | `solve_timeout_ms` | `int` | | 定向搜索求解超时，毫秒。 |
+| `lock_poll_attempts` | `int` | `10000` | 每个 PLL 最多读取锁定位的次数。 |
 | `debug_consolver_smt_path` | `str` | | 调试用 SMT-LIB 输出路径；相对路径按输入 YAML 所在目录解析。 |
 | `period_tolerance` | `float` | `0.01` | 分频求解相对频率容差。 |
 | `reg_base_offset` | `int` | `0` | 寄存器整体偏移地址。 |
+
+配置函数返回 `0` 表示成功。读完预算仍未锁定时返回 `-1`，不执行后续寄存器步骤，也不撤销已完成的写入。预算按读取次数计算，不是墙钟超时；调用者应检查返回值。
 
 ### 寄存器模型路径
 

@@ -13,7 +13,9 @@ from .registry import parse_plugin_config
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 _PORT_KEY = re.compile(r"^[A-Za-z0-9_]+$")
-_ENDPOINT = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_$]*)(?:\[(?P<output>[^\]]+)\])?$")
+_NODE_PATH = r"[A-Za-z_][A-Za-z0-9_$]*(?:/[A-Za-z_][A-Za-z0-9_$]*)*"
+_NODE_NAME = re.compile(_NODE_PATH)
+_ENDPOINT = re.compile(rf"(?P<name>{_NODE_PATH})(?:\[(?P<output>[^\]]+)\])?")
 
 
 def require_sv_id(value: str, *, field: str) -> str:
@@ -174,7 +176,7 @@ class Node(BaseModel):
         for key, endpoint in items:
             if key:
                 require_port_key(str(key), field="source")
-            if not isinstance(endpoint, str) or not _ENDPOINT.match(endpoint.strip()):
+            if not isinstance(endpoint, str) or not _ENDPOINT.fullmatch(endpoint.strip()):
                 raise ValueError(f"{ERR.field('source')} 前级引用 {endpoint!r} 须为器件名或器件名[输出名]")
         return value
 
@@ -226,6 +228,19 @@ class Node(BaseModel):
 
     @computed_field
     @property
+    def sv_name(self) -> str:
+        return self.name.replace("/", "_")
+
+    def sv_access(self, output: str = "") -> str:
+        return f'{self.sv_name}["{output}"]' if output else self.sv_name
+
+    @computed_field
+    @property
+    def sv_access_by_output(self) -> dict[str, str]:
+        return {output: self.sv_access(output) for output in self.output_groups or [""]}
+
+    @computed_field
+    @property
     def has_expected_activity(self) -> bool:
         return "expected_activity" in self.model_fields_set
 
@@ -250,7 +265,7 @@ class Node(BaseModel):
         entries = self.source.items() if isinstance(self.source, dict) else [("", self.source)]
         result: List[SourceRef] = []
         for key, raw in entries:
-            match = _ENDPOINT.match(str(raw).strip())
+            match = _ENDPOINT.fullmatch(str(raw).strip())
             assert match is not None
             result.append(SourceRef(match.group("name"), match.group("output") or "", str(key)))
         return result
@@ -281,6 +296,11 @@ class Node(BaseModel):
                 self._binding_assignments[output] = config.binding_assignments(self.regs_for_output(output))
             except ValueError as exc:
                 name = f"{self.name}[{output}]" if output else self.name
+                if (self.model_extra or {}).get("control_connections") and not self.regs_for_output(output):
+                    raise ValueError(
+                        f"节点 {name!r}: {exc}；'control_connections' 不参与寄存器绑定，"
+                        "请按 RTL 位定义填写 'reg' 或 'regs'"
+                    ) from exc
                 raise ValueError(f"节点 {name!r}: {exc}") from exc
 
     @computed_field
@@ -344,9 +364,15 @@ class Tree(BaseModel):
 
     @model_validator(mode="after")
     def _name_nodes(self) -> "Tree":
+        sv_names = {}
         for name, node in self.nodes.items():
-            require_sv_id(name, field="nodes")
+            if not _NODE_NAME.fullmatch(name):
+                raise ValueError(f"'nodes' {name!r} 须为 SystemVerilog 名字或由 '/' 分隔的多个名字")
             node._name = name
+            if not node.exclude:
+                previous = sv_names.setdefault(node.sv_name, name)
+                if previous != name:
+                    raise ValueError(f"节点 {previous!r} 和 {name!r} 生成相同的 SV 名字 {node.sv_name!r}")
             node._prepare_bindings()
         return self
 
@@ -368,10 +394,8 @@ class Tree(BaseModel):
         """展开所有节点实例访问表达式。"""
         slots: List[SvNodeSlot] = []
         for node in self.nodes_ordered:
-            if node.output_groups:
-                slots.extend(SvNodeSlot(node.name, output, f'{node.name}["{output}"]') for output in node.output_groups)
-            else:
-                slots.append(SvNodeSlot(node.name, "", node.name))
+            slots.extend(SvNodeSlot(node.name, output, node.sv_access(output))
+                         for output in node.output_groups or [""])
         return slots
 
     @computed_field
@@ -395,12 +419,17 @@ class Tree(BaseModel):
     def connectable_slots(self) -> List[SvPortSlot]:
         """展开所有需要 RTL interface 的端口。"""
         slots: List[SvPortSlot] = []
+        macros = {}
         for node in self.nodes_ordered:
             for output in node.output_groups or [""]:
-                access = f'{node.name}["{output}"]' if output else node.name
+                access = node.sv_access(output)
                 for role, port_key, path in node._plugin_config.port_paths_for_output(output, node.port_paths):
-                    suffix = "_".join(item.upper() for item in (node.name, output, role, port_key) if item)
-                    instance = "_".join(item for item in (node.name, output, role, port_key) if item)
+                    instance = "_".join(item for item in (node.sv_name, output, role, port_key) if item)
+                    suffix = instance.upper()
+                    identity = (node.name, output, role, port_key)
+                    if suffix in macros:
+                        raise ValueError(f"端口 {macros[suffix]!r} 和 {identity!r} 生成相同的路径宏 {suffix!r}")
+                    macros[suffix] = identity
                     slots.append(SvPortSlot(node.name, output, access, role, port_key, path, instance,
                         f"PATH_DISABLE_{suffix}", suffix, f"_PATH_DISABLE_{suffix}"))
         return slots

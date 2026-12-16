@@ -6,18 +6,18 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
     `uvm_object_utils_begin({{ settings.class_prefix }}tree)
 {%- for node in tree.sv_nodes_ordered %}
 {%- if node.output_groups %}
-        `uvm_field_aa_object_string({{ node.name }}, UVM_ALL_ON)
+        `uvm_field_aa_object_string({{ node.sv_name }}, UVM_ALL_ON)
 {%- else %}
-        `uvm_field_object({{ node.name }}, UVM_ALL_ON)
+        `uvm_field_object({{ node.sv_name }}, UVM_ALL_ON)
 {%- endif %}
 {%- endfor %}
     `uvm_object_utils_end
 
 {%- for node in tree.sv_nodes_ordered %}
 {%- if node.output_groups %}
-    rand {{ settings.class_prefix }}{{ node.kind }} {{ node.name }}[string];
+    rand {{ settings.class_prefix }}{{ node.kind }} {{ node.sv_name }}[string];
 {%- else %}
-    rand {{ settings.class_prefix }}{{ node.kind }} {{ node.name }};
+    rand {{ settings.class_prefix }}{{ node.kind }} {{ node.sv_name }};
 {%- endif %}
 {%- endfor %}
 
@@ -34,7 +34,7 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
         super.new(name);
 {%- for node in tree.sv_nodes_ordered %}
 {%- for output in node.output_groups or [""] %}
-{%- set access = node.name ~ '["' ~ output ~ '"]' if output else node.name %}
+{%- set access = node.sv_access_by_output[output] %}
         {{ access }} = {{ settings.class_prefix }}{{ node.kind }}::type_id::create("{{ node.name }}{% if output %}[{{ output }}]{% endif %}");
         {{ access }}.kind = "{{ node.kind }}";
 {%- if node.has_expected_activity %}
@@ -51,15 +51,15 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 {%- for node in tree.sv_nodes_ordered if node.output_groups %}
 {%- for output in node.output_groups %}
 {%- for peer in node.output_groups %}
-        {{ node.name }}["{{ output }}"].set_output_peer("{{ peer }}", {{ node.name }}["{{ peer }}"]);
+        {{ node.sv_access_by_output[output] }}.set_output_peer("{{ peer }}", {{ node.sv_access_by_output[peer] }});
 {%- endfor %}
 {%- endfor %}
 {%- endfor %}
 {%- for node in tree.sv_nodes_ordered %}
 {%- for output in node.output_groups or [""] %}
-{%- set access = node.name ~ '["' ~ output ~ '"]' if output else node.name %}
+{%- set access = node.sv_access_by_output[output] %}
 {%- for source in sources_by_node[node.name] %}
-{%- set parent = source.name ~ '["' ~ source.output ~ '"]' if source.output else source.name %}
+{%- set parent = tree.nodes[source.name].sv_access_by_output[source.output] %}
         {{ access }}.set_source("{{ source.input_key }}", {{ parent }});
 {%- endfor %}
 {%- endfor %}

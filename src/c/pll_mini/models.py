@@ -72,6 +72,9 @@ class Settings(BaseModel):
         ge=1,
         description="定向搜索求解超时，毫秒；省略则不限时。",
     )
+    lock_poll_attempts: int = Field(
+        10_000, ge=1, le=2_147_483_647, description="每个 PLL 的最大锁定位读取次数。"
+    )
     debug_consolver_smt_path: str | None = Field(
         None,
         description="调试用 SMT-LIB 输出路径；相对路径按输入 YAML 所在目录解析。",

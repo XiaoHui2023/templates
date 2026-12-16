@@ -2,6 +2,10 @@
 #define {{ settings.source_guard }}
 
 #include "pll_mini.h"
+{%- if config_plan.code.after_calls %}
+
+#define PLL_MINI_LOCK_POLL_ATTEMPTS {{ settings.lock_poll_attempts }}U
+{%- endif %}
 
 {%- if config_plan.steps %}
 
@@ -16,7 +20,7 @@ static const pll_mini_config_step_t pll_mini_config_steps[] = {
 {{ definition }}
 {%- endfor %}
 
-void {{ settings.main_fn }}(void)
+int {{ settings.main_fn }}(void)
 {
 {%- if config_plan.steps %}
     unsigned int i;
@@ -38,6 +42,7 @@ void {{ settings.main_fn }}(void)
         cpu_config_write(step->addr, step->value);
     }
 {%- endif %}
+    return 0;
 }
 
 #endif
