@@ -510,7 +510,6 @@ def _inno_write_templates(
                     "pd",
                 ),
             ),
-            pd_ref.reg.path,
             "inno_pd",
         )
     )
@@ -536,7 +535,6 @@ def _inno_write_templates(
                     "pd",
                 ),
             ),
-            pd_ref.reg.path,
             "inno_pd",
         )
     )

@@ -143,7 +143,6 @@ def _tci_write_templates(
                         key,
                     ),
                 ),
-                ref.reg.path,
                 sid,
             )
         )

@@ -563,6 +563,54 @@ def check_pll_shared_write(executable: str, family: Path, work: Path, data: dict
     return 1
 
 
+def check_pll_address_aliases(executable: str, family: Path, work: Path, data: dict) -> int:
+    control = ("vocpd", "postdivpd", "dsmpd", "pd", "bypass")
+    div = (("refdiv", 5, 6), ("postdiv2", 11, 3), ("postdiv1", 14, 3), ("fbdiv", 17, 12))
+    registers = {
+        "control": tuple((key, bit, 1) for bit, key in enumerate(control)),
+        "alias": (("postdivpd", 1, 1), ("pd", 3, 1)),
+        "div": div,
+    }
+    model = work / "pll-address-aliases.ralf"
+    model.write_text(
+        "block pll { bytes 4;\n"
+        + "".join(
+            f" register {name} @'h100 {{ bytes 4; "
+            + " ".join(f"field {key} @{bit} {{ bits {width}; access rw; }}" for key, bit, width in fields)
+            + " }\n"
+            for name, fields in registers.items()
+        )
+        + " register stat @'h108 { bytes 4; field lock @0 { bits 1; access ro; } }\n"
+        + "}\n",
+        encoding="utf-8",
+    )
+    config = work / "pll-address-aliases.json"
+    regs = {"lock": "pll.stat.lock"} | {key: f"pll.control.{key}" for key in control} | {
+        key: f"pll.div.{key}" for key, _, _ in div
+    }
+    products = []
+    for label, aliases in (
+        ("cross-stage", {}),
+        ("interleaved", {"postdivpd": "pll.alias.postdivpd", "pd": "pll.alias.pd"}),
+    ):
+        pll = data["nodes"]["pll"] | {"regs": regs | aliases}
+        config.write_text(json.dumps(data | {
+            "ralf": model.name, "nodes": data["nodes"] | {"pll": pll},
+        }), encoding="utf-8")
+        output = work / f"pll-address-{label}"
+        status, log = render(executable, family, config, output)
+        if status:
+            raise ValueError(f"physical aliases in {label} rejected: {log}")
+        products.append(tuple((output / name).read_bytes() for name in ("pll_mini.c", "pll_mini.h")))
+    source = products[0][0]
+    if (products[0] != products[1]
+            or source.count(b"cpu_config_read(&sc_value, sc_addr);") != 1
+            or source.count(b"cpu_config_write(sc_addr, sc_value);") != 3
+            or b"pll_mini_config_pll_sc(REG_PLL_CONTROL_ADDR, 60000000);" not in source):
+        raise ValueError("physical aliases did not share a snapshot across the three writes")
+    return 0
+
+
 def check_pll_narrow_coefficients(executable: str, family: Path, work: Path, data: dict) -> int:
     sc = data["nodes"]["pll"]
     inno_regs = {role: f"blk_pll_inno.{role}.{role}" for role in ("lock", "pd", "refdiv", "fbdiv")}
@@ -1145,7 +1193,7 @@ def main() -> None:
                        (check_kind_diagnostics, check_logical_names,
                         check_located_graph_and_binding_errors, check_mux_input_numbers,
                         check_node_metadata, check_ratio_binding, check_pll_shared_write,
-                        check_pll_narrow_coefficients)]
+                        check_pll_narrow_coefficients, check_pll_address_aliases)]
         load_protocol = independent.submit(check_divider_load, executable, family, work, data)
         overlaps = independent.submit(check_step_overlaps, executable, family, work)
         config = work / "input.json"

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Sequence
 
 from diagnostics import field_error, reg_location
-from load.regmodel import RegModelIndex, reg_bound_max
+from load.regmodel import FieldRef, RegModelIndex, reg_bound_max
 from node.base import NodeBase
 from node.synthesis import SynthesizedNode
 from node.errors import node_context
@@ -48,7 +48,6 @@ def _is_int_literal(expr: str) -> bool:
 class WriteTemplate:
     addr_param: str
     parts: tuple[WritePartTemplate, ...]
-    reg_path: str
     slot_id: str
 
     def shared_bit_conflict(self, assignments: dict[str, int]):
@@ -319,26 +318,29 @@ def keys_slot_specs(
     slot_prefix: str,
     node: SynthesizedNode,
     index: RegModelIndex,
+    *,
+    numbered: bool = False,
 ) -> tuple[SlotSpec, ...]:
-    """按节点上逻辑键共址关系拆成命名槽；与路径字符串无关。"""
-    reg_paths_order: list[str] = []
-    keys_by_reg: dict[str, list[str]] = {}
+    return tuple(
+        (slot_id, tuple(key for key, _ in fields))
+        for slot_id, fields in _address_slots(keys, slot_prefix, node, index, numbered=numbered)
+    )
+
+
+def _address_slots(
+    keys: Sequence[str], prefix: str, node: SynthesizedNode, index: RegModelIndex, *,
+    numbered: bool = False,
+):
+    groups: dict[int, list[tuple[str, FieldRef]]] = {}
     for key in keys:
         ref = index.resolve(
             node.regs[key],
             location=reg_location(node.name, key),
         )
-        reg_path = ref.reg.path
-        if reg_path not in keys_by_reg:
-            reg_paths_order.append(reg_path)
-            keys_by_reg[reg_path] = []
-        keys_by_reg[reg_path].append(key)
-    if len(reg_paths_order) == 1:
-        return ((slot_prefix, tuple(keys)),)
-    return tuple(
-        (f"{slot_prefix}_{idx}", tuple(keys_by_reg[reg_path]))
-        for idx, reg_path in enumerate(reg_paths_order)
-    )
+        groups.setdefault(ref.reg.address, []).append((key, ref))
+    for i, fields in enumerate(groups.values()):
+        slot_id = f"{prefix}_{i}" if numbered or len(groups) > 1 else prefix
+        yield slot_id, fields
 
 
 def unique_slot_specs_in_order(
@@ -373,93 +375,41 @@ def group_reg_write_templates(
     slot_id: str,
     value_expr_for_key,
     comment_for_key,
+    numbered: bool = False,
 ) -> tuple[WriteTemplate, ...]:
-    """按 YAML 逻辑键顺序分组，同物理寄存器多 field 合并为一次写。"""
-    groups: list[tuple[str, list[WritePartTemplate]]] = []
-    for key in keys:
-        ref = index.resolve(
-            template_node.regs[key],
-            location=reg_location(template_node.name, key),
-        )
-        reg_path = ref.reg.path
-        part = WritePartTemplate(
-            lsb=ref.effective_lsb,
-            width=ref.effective_width,
-            value_expr=value_expr_for_key(key),
-            comment=comment_for_key(key),
-            binding_key=key,
-        )
-        if groups and groups[-1][0] == reg_path:
-            groups[-1][1].append(part)
-        else:
-            groups.append((reg_path, [part]))
-    if len(groups) == 1:
-        reg_path, parts = groups[0]
-        return (
-            WriteTemplate(
-                slot_param_name(slot_id),
-                tuple(parts),
-                reg_path,
-                slot_id,
-            ),
-        )
+    """Combine fields by address within this stage, in first-use order."""
     return tuple(
         WriteTemplate(
-            slot_param_name(f"{slot_id}_{idx}"),
-            tuple(parts),
-            reg_path,
-            f"{slot_id}_{idx}",
+            slot_param_name(slot),
+            tuple(
+                WritePartTemplate(
+                    ref.effective_lsb, ref.effective_width, value_expr_for_key(key), comment_for_key(key), key,
+                )
+                for key, ref in fields
+            ),
+            slot,
         )
-        for idx, (reg_path, parts) in enumerate(groups)
+        for slot, fields in _address_slots(keys, slot_id, template_node, index, numbered=numbered)
     )
 
 
-def _slot_macro_maps(
+def _slot_representatives(
     nodes: Sequence[SynthesizedNode],
     index: RegModelIndex,
     slot_specs: tuple[SlotSpec, ...],
-) -> tuple[list[dict[str, str]], tuple[str, ...]]:
-    slot_order = tuple(slot_id for slot_id, _ in slot_specs)
-    maps: list[dict[str, str]] = []
-    for node in nodes:
-        macros: dict[str, str] = {}
-        for slot_id, keys in slot_specs:
-            ref = index.resolve(
+) -> dict[str, str]:
+    by_address: dict[tuple[int, ...], str] = {}
+    representatives: dict[str, str] = {}
+    for slot_id, keys in slot_specs:
+        addresses = tuple(
+            index.resolve(
                 node.regs[keys[0]],
                 location=reg_location(node.name, keys[0]),
-            )
-            macros[slot_id] = ref.reg.addr_macro
-        maps.append(macros)
-    return maps, slot_order
-
-
-def _slot_to_rep_min_params(
-    macro_maps: Sequence[dict[str, str]],
-    slot_order: Sequence[str],
-) -> dict[str, str]:
-    """两槽仅在每个实例上地址宏都相同时合并，使形参个数最少。"""
-    parent: dict[str, str] = {sid: sid for sid in slot_order}
-
-    def find(sid: str) -> str:
-        while parent[sid] != sid:
-            parent[sid] = parent[parent[sid]]
-            sid = parent[sid]
-        return sid
-
-    def unite(a: str, b: str) -> None:
-        ra, rb = find(a), find(b)
-        if ra == rb:
-            return
-        if slot_order.index(ra) > slot_order.index(rb):
-            ra, rb = rb, ra
-        parent[rb] = ra
-
-    for i, slot_a in enumerate(slot_order):
-        for slot_b in slot_order[i + 1 :]:
-            if all(mm[slot_a] == mm[slot_b] for mm in macro_maps):
-                unite(slot_a, slot_b)
-
-    return {sid: find(sid) for sid in slot_order}
+            ).reg.address
+            for node in nodes
+        )
+        representatives[slot_id] = by_address.setdefault(addresses, slot_id)
+    return representatives
 
 
 def _consolidate_program_addr_params(
@@ -469,9 +419,8 @@ def _consolidate_program_addr_params(
     index: RegModelIndex,
     slot_specs: tuple[SlotSpec, ...],
 ) -> tuple[tuple[WriteTemplate, ...], tuple[str, ...], tuple[str, ...]]:
-    """同型号全部实例上地址宏一致的槽合并；调用处按代表槽取各实例自己的宏。"""
-    macro_maps, slot_order = _slot_macro_maps(nodes, index, slot_specs)
-    slot_to_rep = _slot_to_rep_min_params(macro_maps, slot_order)
+    """Keep one snapshot per physical address without changing stage order."""
+    slot_to_rep = _slot_representatives(nodes, index, slot_specs)
 
     rep_order: list[str] = []
     for wt in write_templates:
@@ -490,14 +439,7 @@ def _consolidate_program_addr_params(
     remapped: list[WriteTemplate] = []
     for wt in write_templates:
         rep = slot_to_rep[wt.slot_id]
-        remapped.append(
-            WriteTemplate(
-                rep_to_param[rep],
-                wt.parts,
-                wt.reg_path,
-                wt.slot_id,
-            )
-        )
+        remapped.append(replace(wt, addr_param=rep_to_param[rep]))
 
     addr_params: list[str] = []
     param_to_slot: dict[str, str] = {}
@@ -581,7 +523,7 @@ def build_program(
                 if key in cfg:
                     index.validate_value(ref, cfg[key], location=location)
                 fields.append((key, ref.effective_lsb, ref.effective_width))
-                keys_by_register.setdefault(ref.reg.path, set()).add(key)
+                keys_by_register.setdefault(ref.reg.address, set()).add(key)
         layout = (
             tuple(fields),
             frozenset(frozenset(keys) for keys in keys_by_register.values()),

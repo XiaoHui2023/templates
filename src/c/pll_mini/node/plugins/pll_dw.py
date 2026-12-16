@@ -2,21 +2,15 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from diagnostics import reg_location
 from model.arithmetic import freq_within_tolerance
 from reg_paths import reg_key_to_c_ident
-from registers.program import (
-    WriteTemplate,
-    WritePartTemplate,
-    slot_param_name,
-)
+from registers.program import group_reg_write_templates, keys_slot_specs
 
 from node.discovery import InputForm
 from node.validation import normalized_choice
 from pydantic import field_validator
 
 from typing import Literal
-from load.regmodel import RegModelIndex
 
 from pydantic import Field
 
@@ -83,30 +77,17 @@ class PllDwNode(SynthesizedNode):
         return pll_dw_actual_hz(ref, values.get("fbdiv", 0), values.get("p", 0))
 
     def slot_specs(self, index):
-        reg_paths_order: list[str] = []
-        keys_by_reg: dict[str, list[str]] = {}
-        for key in PLL_DW_ORDER:
-            ref = index.resolve(
-                self.regs[key], location=reg_location(self.name, key)
-            )
-            reg_path = ref.reg.path
-            if reg_path not in keys_by_reg:
-                reg_paths_order.append(reg_path)
-                keys_by_reg[reg_path] = []
-            keys_by_reg[reg_path].append(key)
-        return tuple(
-            (
-                (f"dw_{idx}", tuple(keys_by_reg[reg_path]))
-                for idx, reg_path in enumerate(reg_paths_order)
-            )
-        )
+        return keys_slot_specs(PLL_DW_ORDER, "dw", self, index, numbered=True)
 
     def configuration_keys(self, cfg_by_freq):
         keys = set().union(*(cfg.keys() for cfg in cfg_by_freq.values()))
         return tuple(key for key in PLL_DW_ORDER if key in keys)
 
     def write_templates(self, index):
-        return _dw_write_templates(index, self)
+        return group_reg_write_templates(
+            index, self, PLL_DW_ORDER, slot_id="dw", value_expr_for_key=reg_key_to_c_ident,
+            comment_for_key=lambda key: key, numbered=True,
+        )
 
     @field_validator("pll_kind", mode="before")
     @classmethod
@@ -190,38 +171,3 @@ PLL_DW_ORDER = (
     "enr",
     "enp",
 )
-
-
-def _dw_write_templates(
-    index: RegModelIndex,
-    template_node: SynthesizedNode,
-) -> tuple[WriteTemplate, ...]:
-    slot_specs = template_node.slot_specs(index)
-    templates: list[WriteTemplate] = []
-    for slot_id, keys in slot_specs:
-        parts: list[WritePartTemplate] = []
-        reg_path = ""
-        for key in keys:
-            ref = index.resolve(
-                template_node.regs[key],
-                location=reg_location(template_node.name, key),
-            )
-            reg_path = ref.reg.path
-            parts.append(
-                WritePartTemplate(
-                    ref.effective_lsb,
-                    ref.effective_width,
-                    reg_key_to_c_ident(key),
-                    key,
-                    key,
-                )
-            )
-        templates.append(
-            WriteTemplate(
-                slot_param_name(slot_id),
-                tuple(parts),
-                reg_path,
-                slot_id,
-            )
-        )
-    return tuple(templates)
