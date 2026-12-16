@@ -78,16 +78,7 @@ def parse_plugin_config(
         fields = config_type.model_fields
         values = {key: value for key, value in values.items()
                   if key in fields or key in _RETIRED_NODE_FIELDS}
-    try:
-        return config_type.model_validate(values | overrides if overrides else values)
-    except ValueError as exc:
-        if config_type is not OpaqueNodePluginConfig:
-            raise
-        raise ValueError(
-            f"未注册的 kind {kind!r} 无法生成其属性；"
-            f"已注册的 kind: {', '.join(sorted(PLUGIN_CONFIGS))}；"
-            "请核对 RTL 后声明 'kind_aliases' 或注册插件"
-        ) from exc
+    return config_type.model_validate(values | overrides if overrides else values, context={"kind": kind})
 
 
 def parse_plugin_settings(scope: str, values: dict[str, object]) -> NodePluginSettings:

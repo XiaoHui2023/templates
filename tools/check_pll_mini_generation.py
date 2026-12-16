@@ -13,6 +13,69 @@ from check_template_pruning import ROOT, renderer
 FAMILY = "src/c/pll_mini"
 
 
+def render(executable: str, family: Path, config: Path, output: Path) -> tuple[int, str]:
+    result = subprocess.run([executable, str(family), str(config), str(output)], capture_output=True,
+                            timeout=20, env=os.environ | {"PYTHONIOENCODING": "utf-8"})
+    return result.returncode, (result.stdout + result.stderr).decode(errors="replace")
+
+
+def check_import(executable: str, family: Path, work: Path, data: dict) -> int:
+    config = work / "import.yaml"
+    root = work / "roots.json"
+    bindings = work / "bindings.json"
+    config.write_text(f"ralf: {json.dumps(data['ralf'])}\nnodes: !include roots.json bindings.json\n",
+                      encoding="utf-8")
+    nodes = data["nodes"]
+    root.write_text(json.dumps({key: nodes[key] for key in ("xtal", "out")}), encoding="utf-8")
+    pll = nodes["pll"]
+    bindings.write_text(json.dumps({"pll": pll}), encoding="utf-8")
+    output = work / "imported"
+    status, log = render(executable, family, config, output)
+    if status:
+        raise ValueError(log)
+    for name in ("pll_mini.c", "pll_mini.h"):
+        if (output / name).read_bytes() != (work / "default" / name).read_bytes():
+            raise ValueError(f"multi-file inputs changed generated {name}")
+
+    regs = pll["regs"] | {"fbdiv": pll["regs"]["fbdiv"] + "[0]"}
+    bindings.write_text(json.dumps({"pll": pll | {"regs": regs}}), encoding="utf-8")
+    output = work / "narrow"
+    status, log = render(executable, family, config, output)
+    if not status or "fbdiv" not in log or "0..1" not in log or (output / "pll_mini.c").exists():
+        raise ValueError(f"expected generation to reject a nonrepresentable fbdiv: {log}")
+
+    bindings.unlink()
+    status, log = render(executable, family, config, work / "missing")
+    if not status or "bindings.json" not in log:
+        raise ValueError(f"expected a missing input diagnostic: {log}")
+    return 2
+
+
+def check_divider_load(executable: str, family: Path, work: Path, data: dict) -> None:
+    config = work / "divider-load.json"
+    outputs = {}
+    for load in ((), ("load",)):
+        nodes = data["nodes"] | {
+            name: {
+                "kind": "div", "div_kind": name, "source": "xtal", "init_ratio": 3,
+                "regs": {role: f"blk_{name}0.ctrl.{role}" for role in ("rst", *roles, *load)},
+            }
+            for name, roles in (("div", ("div",)), ("dto", ("bypass", "step")))
+        }
+        config.write_text(json.dumps(data | {"nodes": nodes}), encoding="utf-8")
+        output = work / ("with-load" if load else "without-load")
+        status, log = render(executable, family, config, output)
+        if status:
+            raise ValueError(log)
+        outputs[bool(load)] = (output / "pll_mini.c").read_text(encoding="utf-8")
+    for name in ("DIV", "DTO"):
+        address = f"REG_BLK_{name}0_CTRL_ADDR"
+        if any(address not in source for source in outputs.values()):
+            raise ValueError(f"divider programming missing for {name}")
+    if "load=1" not in outputs[True] or "load=1" in outputs[False]:
+        raise ValueError("incorrect DTO load control")
+
+
 def main() -> None:
     family = ROOT / FAMILY
     executable = renderer()
@@ -45,15 +108,13 @@ def main() -> None:
             settings = {} if limit is None else {"lock_poll_attempts": limit}
             config.write_text(json.dumps(data | {"settings": settings}), encoding="utf-8")
             output = work / label
-            result = subprocess.run([executable, str(family), str(config), str(output)], capture_output=True,
-                                    timeout=20, env=os.environ | {"PYTHONIOENCODING": "utf-8"})
-            log = (result.stdout + result.stderr).decode(errors="replace")
+            status, log = render(executable, family, config, output)
             if label in {"zero", "larger_than_int"}:
-                if not result.returncode or "ValidationError" not in log or "lock_poll_attempts" not in log:
+                if not status or "ValidationError" not in log or "lock_poll_attempts" not in log:
                     raise ValueError(f"expected bound error: {log}")
                 rejected += 1
                 continue
-            if result.returncode:
+            if status:
                 raise ValueError(log)
             source = (output / "pll_mini.c").read_text(encoding="utf-8")
             header = (output / "pll_mini.h").read_text(encoding="utf-8")
@@ -63,6 +124,8 @@ def main() -> None:
                     or 'extern int pll_mini_config(void);' not in header):
                 raise ValueError("missing lock budget or public failure path")
             profiles[label] = {"attempts": limit or 10000}
+        rejected += check_import(executable, family, work, data)
+        check_divider_load(executable, family, work, data)
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 
 

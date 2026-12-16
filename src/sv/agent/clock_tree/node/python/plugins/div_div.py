@@ -9,7 +9,8 @@ from ._families import DividerConfig
 class DivDivConfig(DividerConfig):
     """整数分频器配置。"""
 
-    register_roles = ("rst", "load", "div")
+    register_roles = ("rst", "div")
+    optional_register_roles = ("load",)
 
     def register_encoding(self, role: str, access: str) -> str | None:
         """返回分频字段的 N-1 编码。"""

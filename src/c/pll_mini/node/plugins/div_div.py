@@ -15,7 +15,8 @@ class DivDivNode(QuotientNode):
     minimum_ratio = 1
     maximum_ratio = 64
     configured_maximum = 64
-    reg_keys = frozenset(("rst", "load", "div"))
+    reg_keys = frozenset(("rst", "div"))
+    optional_reg_keys = frozenset(("load",))
     input_forms = (
         InputForm("div", "div_kind", ("div", "div_n"), "div"),
         InputForm("div_n", defaults=(("div_kind", "div_n"),), target_kind="div"),
@@ -66,15 +67,16 @@ class DivDivNode(QuotientNode):
                 note=f"{self.name} ratio={resolved.ratio} div={value}",
             )
         )
-        patches.append(
-            _patch(
-                index,
-                node_name=self.name,
-                raw_path=self.regs["load"],
-                value=1,
-                note=f"{self.name} load",
+        if "load" in self.regs:
+            patches.append(
+                _patch(
+                    index,
+                    node_name=self.name,
+                    raw_path=self.regs["load"],
+                    value=1,
+                    note=f"{self.name} load",
+                )
             )
-        )
         return patches
 
     @field_validator("div_kind", mode="before")

@@ -125,7 +125,37 @@ def check_external_graph(executable: str, work: Path) -> int:
         output = (result.stdout + result.stderr).decode(errors="replace")
         if result.returncode == 0 or field not in output or "ValidationError" not in output:
             raise ValueError(f"expected validation error for {field}: {output}")
-    return len(invalid)
+    opaque = {"custom_tap": {"kind": "external_tap", "rtl_ports": {"sense": "dut.tap"}}}
+    result = render(executable, work, "invalid-opaque-field", {
+        "settings": {"class_regmodel": "regmodel_t"}, "nodes": opaque,
+    })
+    output = (result.stdout + result.stderr).decode(errors="replace")
+    if result.returncode == 0 or any(token not in output for token in (
+        "ValidationError", "custom_tap", "external_tap", "'rtl_ports'", "dict",
+    )):
+        raise ValueError(f"expected unsupported SV field type diagnostic: {output}")
+    return len(invalid) + 1
+
+
+def check_optional_load(executable: str, work: Path) -> None:
+    nodes = {"xtal": {"kind": "source", "frequence": 24_000_000}}
+    for name, roles in (("div", ("div",)), ("dto", ("step", "bypass"))):
+        for mode, extra_roles in (("direct", ()), ("latched", ("load",))):
+            node = f"{mode}_{name}"
+            nodes[node] = {
+                "kind": f"div_{name}", "source": "xtal",
+                "regs": {role: f"{node}_ctrl.{role}" for role in ("rst", *roles, *extra_roles)},
+            }
+    result = render(executable, work, "divider-load", {
+        "settings": {"class_regmodel": "regmodel_t", "direct_config": True}, "nodes": nodes,
+    })
+    if result.returncode:
+        raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+    tree = read_output(work / "divider-load")["node/base/tree.sv"]
+    for name in ("div", "dto"):
+        if (f"direct_{name}.f_rst" not in tree or f"direct_{name}.f_load" in tree
+                or f"latched_{name}.f_load" not in tree):
+            raise ValueError(f"incorrect optional load bindings for {name}")
 
 
 def main() -> None:
@@ -148,6 +178,7 @@ def main() -> None:
             results[name] = read_output(work / name)
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)
+        check_optional_load(executable, work)
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)
     print(json.dumps({"passed": True, "family": FAMILY,

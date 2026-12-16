@@ -32,8 +32,16 @@ class {{ settings.class_prefix }}div_div extends {{ settings.class_prefix }}rati
 
     // Reports whether the programming controls are bound.
     virtual function bit has_configuration();
-        return f_rst.is_bound() && f_load.is_bound() && f_div.is_bound();
+        return f_rst.is_bound() && f_div.is_bound();
     endfunction
+
+    task commit_divisor(input {{ settings.class_prefix }}node_config_api cfg, input int div_value);
+        cfg.write_reg(f_div, div_value);
+        if (f_load.is_bound()) begin
+            cfg.write_reg(f_load, 0);
+            cfg.write_reg(f_load, 1);
+        end
+    endtask
 
     // Applies the divisor with the configured reset and load sequence.
     virtual task apply_configuration(
@@ -44,7 +52,7 @@ class {{ settings.class_prefix }}div_div extends {{ settings.class_prefix }}rati
         int current_rst;
         int current_div;
         bit same_ratio;
-        configured = f_rst.is_bound() && f_load.is_bound() && f_div.is_bound();
+        configured = has_configuration();
         if (!configured)
             return;
         div_value = {{ settings.class_prefix }}div_ratio_to_n(f_div, _resolved_ratio);
@@ -72,9 +80,7 @@ class {{ settings.class_prefix }}div_div extends {{ settings.class_prefix }}rati
 {%- endif %}
 {%- endif %}
         cfg.write_reg(f_rst, rst_value);
-        cfg.write_reg(f_div, div_value);
-        cfg.write_reg(f_load, 0);
-        cfg.write_reg(f_load, 1);
+        commit_divisor(cfg, div_value);
         last_configured_ratio = _resolved_ratio;
         has_configured_ratio = 1'b1;
     endtask
@@ -85,9 +91,7 @@ class {{ settings.class_prefix }}div_div extends {{ settings.class_prefix }}rati
             input {{ settings.class_prefix }}reg_snapshot saved);
         cfg.write_reg(f_rst, {{ 1 if plugin_value("div_div", "reg_high_means_reset", false) else 0 }});
         cfg.write_reg(f_rst, {{ 0 if plugin_value("div_div", "reg_high_means_reset", false) else 1 }});
-        cfg.write_reg(f_div, saved.get(f_div));
-        cfg.write_reg(f_load, 0);
-        cfg.write_reg(f_load, 1);
+        commit_divisor(cfg, saved.get(f_div));
         saved.restore(cfg);
         has_configured_ratio = 1'b0;
         {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_div", "settle_ns", 200) }});
@@ -123,7 +127,7 @@ class {{ settings.class_prefix }}div_div extends {{ settings.class_prefix }}rati
         in_vif = get_in_vif();
         out_vif = get_out_vif();
         if (api == null || api.cfg == null || in_vif == null || out_vif == null
-                || !f_rst.is_bound() || !f_load.is_bound() || !f_div.is_bound()) begin
+                || !has_configuration()) begin
             did_skip = 1'b1;
             `uvm_info("CLK_TREE", $sformatf(
                 "test_flip: skip div %s, missing interface or reg",
@@ -148,9 +152,7 @@ class {{ settings.class_prefix }}div_div extends {{ settings.class_prefix }}rati
             api.cfg.write_reg(f_rst, 0);
             api.cfg.write_reg(f_rst, 1);
 {%- endif %}
-            api.cfg.write_reg(f_div, {{ settings.class_prefix }}div_ratio_to_n(f_div, ratio));
-            api.cfg.write_reg(f_load, 0);
-            api.cfg.write_reg(f_load, 1);
+            commit_divisor(api.cfg, {{ settings.class_prefix }}div_ratio_to_n(f_div, ratio));
             {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_div", "settle_ns", 200) }});
             expected_freq_hz = input_hz / ratio;
             if (expected_freq_hz < {{ settings.min_freq_hz }}) begin

@@ -13,7 +13,8 @@ from node.ratio import QuotientNode
 
 class DivDtoNode(QuotientNode):
     configured_maximum = 64
-    reg_keys = frozenset(("rst", "load", "bypass", "step"))
+    reg_keys = frozenset(("rst", "bypass", "step"))
+    optional_reg_keys = frozenset(("load",))
     minimum_ratio = 2
     maximum_ratio = 1 << 25
     input_forms = (
@@ -59,15 +60,19 @@ class DivDtoNode(QuotientNode):
             )
         ]
         step = self.maximum_ratio // resolved.ratio
-        note = f"{self.name} ratio={resolved.ratio} load=1 bypass=0 step={step}"
-        for key, value in zip(("load", "bypass", "step"), (1, 0, step), strict=True):
+        has_load = "load" in self.regs
+        load_note = " load=1" if has_load else ""
+        note = f"{self.name} ratio={resolved.ratio}{load_note} bypass=0 step={step}"
+        for key, value in (("load", 1), ("bypass", 0), ("step", step)):
+            if key == "load" and not has_load:
+                continue
             patches.append(
                 _patch(
                     index,
                     node_name=self.name,
                     raw_path=self.regs[key],
                     value=value,
-                    note=note if key == "load" else "",
+                    note=note if key == ("load" if has_load else "step") else "",
                 )
             )
         return patches

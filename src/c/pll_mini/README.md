@@ -212,7 +212,7 @@ gate 在本工具中必定开启，不接受 `open` 字段；寄存器开启极�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `regs.rst` | `str` | 复位位。 |
-| `regs.load` | `str` | 加载位。 |
+| `regs.load` | `str` | 可选。硬件直接采纳写入的分频值时省略。 |
 | `regs.div` | `str` | 分频系数。 |
 
 #### dto / dto_n
@@ -220,7 +220,7 @@ gate 在本工具中必定开启，不接受 `open` 字段；寄存器开启极�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `regs.rst` | `str` | 复位位。 |
-| `regs.load` | `str` | 加载位。 |
+| `regs.load` | `str` | 可选。硬件直接采纳写入的步进值时省略。 |
 | `regs.bypass` | `str` | bypass 位。 |
 | `regs.step` | `str` | 步进控制。 |
 

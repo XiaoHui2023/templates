@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, ValidationInfo, model_validator
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 
@@ -117,12 +117,20 @@ class OpaqueNodePluginConfig(NodePluginConfig):
     """未在 Python 注册的节点保留其显式配置并交给 SV 编译检查。"""
 
     model_config = ConfigDict(extra="allow")
+
     @model_validator(mode="after")
-    def _validate_values(self) -> "OpaqueNodePluginConfig":
+    def _validate_values(self, info: ValidationInfo) -> "OpaqueNodePluginConfig":
+        kind = (info.context or {}).get("kind")
         for field, value in (self.__pydantic_extra__ or {}).items():
             if not _SV_ID.match(field):
-                raise ValueError(f"插件属性 {field!r} 须为合法 SystemVerilog 名字")
-            sv_literal(value)
+                raise ValueError(f"kind {kind!r} 的插件属性 {field!r} 须为合法 SystemVerilog 名字")
+            try:
+                sv_literal(value)
+            except ValueError as exc:
+                raise ValueError(
+                    f"kind {kind!r} 的插件属性 {field!r} 不支持 {type(value).__name__}；"
+                    "SV 赋值只接受 bool、int、float 或 str"
+                ) from exc
         return self
 
     def sv_assignments(self) -> list[tuple[str, str]]:

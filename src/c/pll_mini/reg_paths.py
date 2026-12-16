@@ -67,18 +67,20 @@ def flatten_regs(regs: RegsMap) -> dict[str, str]:
     return flat
 
 
-def validate_regs_exact(
+def validate_reg_roles(
     regs: dict[str, str],
-    allowed: frozenset[str],
+    required: frozenset[str],
     *,
     node_name: str,
     kind: str,
+    optional: frozenset[str] = frozenset(),
 ) -> None:
     if not regs:
         return
     got = set(regs.keys())
-    if got != allowed:
-        missing = sorted(allowed - got)
+    allowed = required | optional
+    if not required <= got <= allowed:
+        missing = sorted(required - got)
         extra = sorted(got - allowed)
         parts: list[str] = []
         if missing:
@@ -86,7 +88,7 @@ def validate_regs_exact(
         if extra:
             parts.append(f"多余 {extra}")
         raise ValueError(
-            f"{kind} 节点 {node_name!r} 的 regs 键须与允许集合完全一致"
+            f"{kind} 节点 {node_name!r} 的 regs 键不符合寄存器角色"
             f"（{'; '.join(parts)}）；允许 {sorted(allowed)}"
         )
     for key, path in regs.items():

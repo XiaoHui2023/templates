@@ -11,7 +11,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from reg_paths import validate_regs_exact
+from reg_paths import validate_reg_roles
 
 from node.base import NodeBase, _coerce_optional_source_field, _validation_node_name
 
@@ -22,6 +22,7 @@ class QuotientNode(NodeBase):
     configured_maximum: ClassVar[int | None]
     fixed_required: ClassVar[bool] = False
     reg_keys: ClassVar[frozenset[str]] = frozenset()
+    optional_reg_keys: ClassVar[frozenset[str]] = frozenset()
 
     constraint_fields = {
         "ratio": ("ratio",),
@@ -119,7 +120,9 @@ class QuotientNode(NodeBase):
                 )
             if self.regs:
                 raise ValueError(f"nodes[{name!r}].regs must be empty with fixed ratio")
-        validate_regs_exact(self.regs, self.reg_keys, node_name=name, kind=self.kind)
+        validate_reg_roles(
+            self.regs, self.reg_keys, node_name=name, kind=self.kind, optional=self.optional_reg_keys,
+        )
         return self
 
 

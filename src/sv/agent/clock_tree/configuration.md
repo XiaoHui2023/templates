@@ -76,7 +76,9 @@ nodes:
 
 已注册插件的节点可以直接写自定义字段，例如 `owner: rtl` 或 `notes: [bringup]`。这些字段不参与代码生成。公共字段和插件字段仍按原规则校验，`output_config` 只接受插件字段。未注册的插件仍将自定义属性作为 SV 成员赋值。
 
-直接引入外部节点文件时，可以启用 `strict_kinds` 并在 `kind_aliases` 中登记已确认等价的类型。别名不会转换端口或寄存器语义；`control_connections` 只是输入附加信息，绑定仍使用 `reg` 或 `regs`。
+直接引入外部节点文件时，建议启用 `strict_kinds`，并在 `kind_aliases` 中登记已确认等价的类型。别名不会转换端口或寄存器语义。已注册插件只读取声明的属性；`control_connections` 等附加信息不会生成 SV。寄存器绑定应按节点或输出填写 `reg`、`regs` 或 `output_regs`。
+
+仅有 SV 实现、未注册 Python 插件时，可保持 `strict_kinds: false`。额外属性会作为 SV 成员赋值，只能填写布尔值、整数、实数或字符串。
 
 #### 公共字段
 
@@ -141,8 +143,8 @@ nodes:
 | 节点 | 启用寄存器配置时必须绑定 | 可选寄存器 |
 | --- | --- | --- |
 | mux、inv_mux、gate、可编程反相器 | `reg` | |
-| div_div | `rst`、`load`、`div` | |
-| div_dto | `rst`、`load`、`bypass`、`step` | |
+| div_div | `rst`、`div` | `load` |
+| div_dto | `rst`、`bypass`、`step` | `load` |
 | clk_div_with_clken | `div` 或 `reg` | `rst`、`load` |
 | pll_sc | `lock`、`vocpd`、`postdivpd`、`dsmpd`、`pd`、`bypass`、`refdiv`、`postdiv2`、`postdiv1`、`fbdiv` | |
 | pll_inno | `lock`、`pd`、`postdiv1`、`refdiv`、`postdiv2`、`fbdiv` | |
@@ -175,7 +177,7 @@ nodes:
 | `sync_wait_ns` | `200` | 复位和 load 同步等待时间，单位 ns，大于 0。 |
 | `settle_ns` | `200` | flip 测量前的稳定等待时间，单位 ns。 |
 
-`sync_wait_ns` 应覆盖目标 IP 的复位和 load 同步延迟，不表示读取了硬件完成状态。
+`sync_wait_ns` 应覆盖目标 IP 的复位和 load 同步延迟，不表示读取了硬件完成状态。DIV/DTO 只在硬件写入数据即可生效时省略 `load`；绑定后保留显式提交。
 
 ### 其他插件设置
 

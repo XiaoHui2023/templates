@@ -55,7 +55,7 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
 
     // Reports whether the complete DTO programming controls are bound.
     virtual function bit has_configuration();
-        return f_rst.is_bound() && f_load.is_bound() && f_bypass.is_bound() && f_step.is_bound();
+        return f_rst.is_bound() && f_bypass.is_bound() && f_step.is_bound();
     endfunction
 
     // Programs data before the load edge and allows control synchronization.
@@ -109,21 +109,23 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
             cfg.write_reg(f_rst, !rst_value);
             {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "sync_wait_ns", 200) }});
         end
-        cfg.write_reg(f_load, 0);
+        if (f_load.is_bound())
+            cfg.write_reg(f_load, 0);
         cfg.write_reg(f_step, int'(step_value));
         cfg.write_reg(f_bypass, bypass_value);
         cfg.write_reg(f_rst, rst_value);
         {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "sync_wait_ns", 200) }});
-        cfg.write_reg(f_load, 1);
-        {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "sync_wait_ns", 200) }});
+        if (f_load.is_bound()) begin
+            cfg.write_reg(f_load, 1);
+            {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "sync_wait_ns", 200) }});
+        end
     endtask
 
     // Configures a bound DTO and waits for its control synchronization budget.
     virtual task apply_configuration(
             input {{ settings.class_prefix }}node_config_api cfg,
             output bit configured);
-        configured = f_rst.is_bound() && f_load.is_bound() && f_bypass.is_bound()
-            && f_step.is_bound();
+        configured = has_configuration();
         if (!configured)
             return;
         if ({{ settings.class_prefix }}dto_ratio_is_bypass(_resolved_ratio)) begin
@@ -180,8 +182,7 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
         in_vif = get_in_vif();
         out_vif = get_out_vif();
         if (api == null || api.cfg == null || in_vif == null || out_vif == null
-                || !f_rst.is_bound() || !f_load.is_bound() || !f_bypass.is_bound()
-                || !f_step.is_bound()) begin
+                || !has_configuration()) begin
             did_skip = 1'b1;
             `uvm_info("CLK_TREE", $sformatf(
                 "test_flip: skip dto %s, missing interface or reg",

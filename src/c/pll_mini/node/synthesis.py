@@ -9,7 +9,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from reg_paths import validate_regs_exact
+from reg_paths import validate_reg_roles
 
 from .base import NodeBase, _coerce_optional_source_field, _validation_node_name
 
@@ -63,7 +63,7 @@ class SynthesizedNode(NodeBase):
                 raise ValueError(f"nodes[{name!r}].freq values must be positive")
         elif self.freq < 1:
             raise ValueError(f"nodes[{name!r}].freq must be positive")
-        validate_regs_exact(self.regs, self.reg_keys, node_name=name, kind=self.kind)
+        validate_reg_roles(self.regs, self.reg_keys, node_name=name, kind=self.kind)
         return self
 
     @computed_field
