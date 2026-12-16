@@ -29,7 +29,7 @@ def resolve_virtual_outputs(
             alias, port = key
             alias_location = source_location(nodes[alias], port)
             if key in chain:
-                raise field_error(alias_location, "clock_topology", "virtual source cycle", redirects[alias][port])
+                raise field_error(location, "clock_topology", "virtual source cycle", reference)
             chain.add(key)
             if key in removed_ports:
                 if not required:
@@ -49,6 +49,7 @@ def resolve_virtual_outputs(
                 validate_source_ref(raw, physical, location=alias_location)
                 endpoint = f"{peer}[{group}]" if group else peer
                 break
+            location, reference = alias_location, raw
             key = (peer, group)
         else:
             endpoint = resolved[key]

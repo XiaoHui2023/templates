@@ -220,7 +220,24 @@ def check_virtual_links(executable: str, family: Path, work: Path, data: dict) -
             token not in log for token in (path, reason, config.name)
         ):
             raise ValueError(f"expected virtual link diagnostic {field}: {reason}: {log}")
-    return len(cases)
+
+    edges = work / "virtual-edges.json"
+    source.write_text(json.dumps(base | {
+        "available": {"kind": "from", "outputs": ["core"], "source": {"core": "pll"}},
+        "out": base["out"] | {"source": "broken"},
+    }), encoding="utf-8")
+    config.write_text(f"ralf: {json.dumps(data['ralf'])}\n"
+                      f"nodes: !include {source.name} {edges.name}\n", encoding="utf-8")
+    invalid_ref = "available[missing]"
+    for i, (field, ref) in enumerate((("source", invalid_ref), ("source.only", {"only": invalid_ref}))):
+        edges.write_text(json.dumps({"broken": {"kind": "from", "source": ref}}), encoding="utf-8")
+        output = work / f"virtual-edge-{i}"
+        status, log = render(executable, family, config, output)
+        markers = (f"nodes.broken.{field}", "clock_topology", edges.name, invalid_ref)
+        if (status != 1 or output.exists() or "nodes.out.source" in log
+                or any(marker not in log for marker in markers)):
+            raise ValueError(f"expected error at the invalid virtual edge: {log}")
+    return len(cases) + 2
 
 
 def check_located_graph_and_binding_errors(executable: str, family: Path, work: Path, data: dict) -> int:
@@ -1037,8 +1054,9 @@ def main() -> None:
     profiles = {}
     rejected = 0
     with (tempfile.TemporaryDirectory(prefix="pll-mini-generation-", dir=workspace) as directory,
-          ThreadPoolExecutor(max_workers=5) as independent):
+          ThreadPoolExecutor(max_workers=7) as independent):
         work = Path(directory)
+        virtual_links = independent.submit(check_virtual_links, executable, family, work, data)
         dto = [independent.submit(check_dto_quantization, executable, family, work, data,
                                   init_ratio=ratio) for ratio in (20_000_000, None)]
         bus = independent.submit(check_bus_ratio_binding, executable, family, work, data)
@@ -1050,7 +1068,7 @@ def main() -> None:
         access = independent.submit(check_ralf_access, executable, family, work, data)
         word = independent.submit(check_register_word, executable, family, work, data)
         diagnostics = [independent.submit(check, executable, family, work, data) for check in
-                       (check_kind_diagnostics, check_logical_names, check_virtual_links,
+                       (check_kind_diagnostics, check_logical_names,
                         check_located_graph_and_binding_errors, check_mux_input_numbers,
                         check_node_metadata, check_ratio_binding)]
         load_protocol = independent.submit(check_divider_load, executable, family, work, data)
@@ -1077,7 +1095,7 @@ def main() -> None:
                 raise ValueError("missing lock budget or public failure path")
             profiles[label] = {"attempts": limit or 10000}
         rejected += check_import(executable, family, work, data)
-        rejected += sum(result.result() for result in (*diagnostics, *dto))
+        rejected += sum(result.result() for result in (virtual_links, *diagnostics, *dto))
         rejected += bus.result()
         load_protocol.result()
         overlaps.result()
