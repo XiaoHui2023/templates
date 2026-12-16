@@ -114,7 +114,7 @@ class Models(BaseModel):
     nodes: dict[str, Any] = Field(
         ...,
         min_length=1,
-        description="时钟节点表，键即节点名；节点体内不写 name。",
+        description="时钟节点表，键即节点名。",
     )
     extra_regs: List[ExtraRegEntry] = Field(
         default_factory=list,

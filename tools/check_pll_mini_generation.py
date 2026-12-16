@@ -274,28 +274,39 @@ def check_node_metadata(executable: str, family: Path, work: Path, data: dict) -
         "excluded_ref": {"kind": "source", "freq": 30_000_000, "exclude": True},
     }
     annotated = base | {
-        "pll": base["pll"] | {"rtl_ports": {"out": ["core", "bus"]}, "logical_node": "doc/pll"},
+        "pll": base["pll"] | {
+            "name": {"label": "DOC PLL"},
+            "rtl_ports": {"out": ["core", "bus"]},
+            "logical_node": "doc/pll",
+            "output_groups": ["ignored"],
+        },
+        "bound_gate": base["bound_gate"] | {"name": "not_the_node_key", "notes": [False, None, 3]},
         "doc_gate": base["doc_gate"] | {"control_connections": {"enable": "blk_unused_gate.en.en"}},
         "excluded_ref": base["excluded_ref"] | {"source": "bound_gate"},
     }
     config = work / "node-metadata.yaml"
     source = work / "metadata-nodes.json"
-    config.write_text(f"ralf: {json.dumps(data['ralf'])}\nnodes: !include metadata-nodes.json\n",
-                      encoding="utf-8")
+    config.write_text(
+        f"ralf: {json.dumps(data['ralf'])}\nnodes: !include metadata-nodes.json\n"
+        "settings:\n  debug_consolver_smt_path: metadata.smt2\n",
+        encoding="utf-8",
+    )
+    smt = work / "metadata.smt2"
     outputs = []
     for label, nodes in (("plain-metadata", base), ("node-metadata", annotated)):
+        smt.unlink(missing_ok=True)
         source.write_text(json.dumps(nodes), encoding="utf-8")
         output = work / label
         status, log = render(executable, family, config, output)
         if status:
             raise ValueError(f"{label}: {log}")
-        outputs.append(output)
+        outputs.append(((output / "pll_mini.c").read_bytes(), (output / "pll_mini.h").read_bytes(),
+                        smt.read_bytes()))
     plain, doc = outputs
-    c_source = (doc / "pll_mini.c").read_bytes()
+    c_source = doc[0]
     if (b"REG_BLK_GATE0_EN_ADDR" not in c_source or b"REG_BLK_UNUSED_GATE_EN_ADDR" in c_source
-            or c_source != (plain / "pll_mini.c").read_bytes()
-            or (doc / "pll_mini.h").read_bytes() != (plain / "pll_mini.h").read_bytes()):
-        raise ValueError("metadata changed bindings, topology, or generated C/H")
+            or plain != doc):
+        raise ValueError("metadata changed bindings, topology, SMT, or generated C/H")
     for name, field in (("pll", "regs"), ("out", "source")):
         source.write_text(json.dumps(annotated | {name: annotated[name] | {field: []}}), encoding="utf-8")
         output = work / f"invalid-metadata-{field}"

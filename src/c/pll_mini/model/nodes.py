@@ -188,7 +188,7 @@ class Tree(BaseModel):
     nodes: Dict[str, Node] = Field(
         ...,
         min_length=1,
-        description="节点表，键即节点名；节点体内勿填 name。",
+        description="节点表，键即节点名。",
     )
     extra_regs: List[ExtraRegEntry] = Field(
         default_factory=list,
@@ -227,10 +227,6 @@ class Tree(BaseModel):
         built: Dict[str, Node] = {}
         for key, item in nodes.items():
             validate_node_name(key)
-            if isinstance(item, dict) and "name" in item:
-                raise ValueError(
-                    f"nodes[{key!r}] 体内不可含 name，以字典键 {key!r} 为准"
-                )
             node = item if isinstance(item, NodeBase) else parse_node(key, item, normalized=True)
             object.__setattr__(node, "_name", key)
             built[key] = node
