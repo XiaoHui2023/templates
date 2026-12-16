@@ -944,6 +944,38 @@ def check_ratio_binding(executable: str, family: Path, work: Path, data: dict) -
     return 2
 
 
+def check_bus_ratio_binding(executable: str, family: Path, work: Path, data: dict) -> int:
+    nodes = {
+        "ref": {"kind": "source", "freq": 24_000_000},
+        "backup": {"kind": "source", "freq": 8_000_000},
+        "device": {"kind": "clk_div_with_clken", "source": "ref"},
+        "out": {"kind": "clk", "source": "device[hclk]", "freq": 8_000_000},
+    }
+    config = work / "bus-ratio.json"
+
+    def generate(label, graph):
+        config.write_text(json.dumps({"ralf": data["ralf"], "nodes": graph}), encoding="utf-8")
+        output = work / label
+        status, log = render(executable, family, config, output)
+        return output, status, log
+
+    output, status, log = generate("bus-unbound", nodes)
+    markers = ("solve/unsat", "device", "missing_ratio_binding__hclk", "regs.div")
+    if status != 1 or output.exists() or any(marker not in log for marker in markers):
+        raise ValueError(f"expected missing bus ratio binding: {log}")
+
+    graph = nodes | {
+        "core_out": {"kind": "clk", "source": "device[clk_arm_core]", "freq": 24_000_000},
+        "out": nodes["out"] | {"source": "selector"},
+        "selector": {"kind": "mux", "source": {"0": "device[hclken]", "1": "backup"},
+                     "reg": "blk_mux_clk.sel.sel"},
+    }
+    output, status, log = generate("bus-with-valid-alternate", graph)
+    if status or step_word(output, "REG_BLK_MUX_CLK_SEL_ADDR") != 1:
+        raise ValueError(f"an unbound bus was selected, or core passthrough was lost: {log}")
+    return 1
+
+
 def check_dto_quantization(executable: str, family: Path, work: Path, data: dict, *,
                            init_ratio: int | None) -> int:
     dto = {"kind": "dto_n", "source": "dto_ref", "regs": {
@@ -1009,6 +1041,7 @@ def main() -> None:
         work = Path(directory)
         dto = [independent.submit(check_dto_quantization, executable, family, work, data,
                                   init_ratio=ratio) for ratio in (20_000_000, None)]
+        bus = independent.submit(check_bus_ratio_binding, executable, family, work, data)
         address_aliases = independent.submit(check_physical_address_aliases, executable, family, work, data)
         fixed_controls = independent.submit(check_fixed_controls, executable, family, work, data)
         solved_extras = independent.submit(check_solved_extra_regs, executable, family, work, data)
@@ -1045,6 +1078,7 @@ def main() -> None:
             profiles[label] = {"attempts": limit or 10000}
         rejected += check_import(executable, family, work, data)
         rejected += sum(result.result() for result in (*diagnostics, *dto))
+        rejected += bus.result()
         load_protocol.result()
         overlaps.result()
         rejected += layered.result()

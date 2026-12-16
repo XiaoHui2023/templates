@@ -53,7 +53,18 @@ class ClkDivWithClkenNode(NodeBase):
             builder._add(f"{name}__no_source_inactive", f"(not {act(name)})")
             return
         parent = parent_port_for_child(builder.tree, name)
-        core, bus, enable = [freq(Port(name, output)) for output in self.output_groups]
+        ports = [Port(name, output) for output in self.output_groups]
+        core, bus, enable = map(freq, ports)
+        if self.ratio is None and not self._ratio_reg():
+            paths = (f"nodes[{name!r}].ratio", f"nodes[{name!r}].reg", f"nodes[{name!r}].regs.div")
+            for port in ports[1:]:
+                consumers = builder._port_consumer_exprs(port)
+                if consumers:
+                    builder._add(
+                        f"{name}__missing_ratio_binding__{port.group}",
+                        f"(not (or {' '.join(consumers)}))",
+                        paths=paths,
+                    )
         hw = f"(div {freq(parent)} {ratio})"
         builder._add(f"{name}__parent_active", f"(=> {act(name)} {act(parent.node)})")
         builder._add(
@@ -72,9 +83,12 @@ class ClkDivWithClkenNode(NodeBase):
             raw[symbol] if self.reg or self.regs else raw.get(symbol, self.ratio or 2)
         )
 
+    def _ratio_reg(self) -> str | None:
+        return self.reg or self.regs.get("div")
+
     def control_encodings(self, builder) -> dict[str, tuple[str, str]]:
         """提供与 clock_tree 相同的 0、2、4、8 规范编码。"""
-        path = self.reg or self.regs.get("div")
+        path = self._ratio_reg()
         ratio = builder.variable(self.name, "ratio")
         encoded = f"(ite (= {ratio} 2) 0 (ite (= {ratio} 3) 2 (ite (= {ratio} 4) 4 8)))"
         return {"reg" if self.reg else "div": (path, encoded)} if path else {}

@@ -1222,6 +1222,7 @@ nodes:
   plugin_bus:
     kind: clk_div_with_clken
     source: xtal
+    ratio: 3
   clk_plugin_core:
     kind: clk
     source: plugin_bus[clk_arm_core]

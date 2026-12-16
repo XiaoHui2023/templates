@@ -258,6 +258,6 @@ gate 在本工具中必定开启，不接受 `open` 字段；寄存器开启极�
 
 ### Node - clk_div_with_clken
 
-三个输出为 `clk_arm_core`、`hclk`、`hclken`。核心输出与 `source` 同频；后两路同频，共用分频比 `ratio`，取 2、3、4、6，可省略交给求解器。寄存器编码分别为 0、2、4、8。
+`clk_arm_core` 与 `source` 同频，不要求配置分频比或分频寄存器。`hclk`、`hclken` 同频；使用任一路时，填写固定 `ratio` 或绑定分频寄存器。`ratio` 取 2、3、4、6，寄存器编码分别为 0、2、4、8。
 
 `reg` 可指定分频控制字段；或使用 `regs.div` 并可选 `regs.rst`、`regs.load`。`reg` 与 `regs.div` 同时填写时必须相同。引用输出示例：`bus[hclk]`。
