@@ -555,6 +555,16 @@ def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> 
     return 7
 
 
+def step_terms(source: str) -> list[tuple[str, list[tuple[str, str]]]]:
+    _, start, tail = source.partition("pll_mini_config_steps[] = {")
+    steps, end, _ = tail.partition("};")
+    if not start or not end:
+        raise ValueError("missing step array")
+    steps = "\n".join(line.partition("//")[0] for line in steps.splitlines())
+    return [(name, re.findall(r"\((0x[0-9A-F]+)\s*<<\s*(\d+)\s*\)", expr))
+            for name, expr in re.findall(r"\{\s*(REG_\w+_ADDR)\s*,([^}]+)\}", steps)]
+
+
 def check_step_overlaps(executable: str, family: Path, work: Path) -> None:
     model = work / "step-overlaps.ralf"
     model.write_text(
@@ -585,19 +595,69 @@ def check_step_overlaps(executable: str, family: Path, work: Path) -> None:
     status, log = render(executable, family, config, output)
     if status:
         raise ValueError(log)
-    source = (output / "pll_mini.c").read_text(encoding="utf-8")
-    _, start, tail = source.partition("pll_mini_config_steps[] = {")
-    steps, end, _ = tail.partition("};")
-    steps = "\n".join(line.partition("//")[0] for line in steps.splitlines())
-    actual = [(name, re.findall(r"\((0x[0-9A-F]+)\s*<<\s*(\d+)\s*\)", expr))
-              for name, expr in re.findall(r"\{\s*REG_DEMO_(\w+)_ADDR\s*,([^}]+)\}", steps)]
+    actual = step_terms((output / "pll_mini.c").read_text(encoding="utf-8"))
     expected = [
-        ("SPLIT", [("0x3", "0"), ("0x0", "2"), ("0x3", "6")]),
-        ("REPEAT", [("0x0", "0")]),
-        ("GATE", [("0x9", "0")]),
+        ("REG_DEMO_SPLIT_ADDR", [("0x3", "0"), ("0x0", "2"), ("0x3", "6")]),
+        ("REG_DEMO_REPEAT_ADDR", [("0x0", "0")]),
+        ("REG_DEMO_GATE_ADDR", [("0x9", "0")]),
     ]
-    if not start or not end or actual != expected:
-        raise ValueError(f"wrong step merge: {steps}")
+    if actual != expected:
+        raise ValueError(f"wrong step merge: {actual}")
+
+
+def check_shared_control_slices(executable: str, family: Path, work: Path, data: dict) -> int:
+    register = "blk_div0.ctrl"
+    cases = (
+        ("conflict", "5:2", 12_000_000, False, None),
+        ("compatible", "5:2", 4_000_000, False, 5),
+        ("disjoint", "7:4", 12_000_000, False, 17),
+        ("same", "3:0", 12_000_000, False, 1),
+        ("excluded", "5:2", 12_000_000, True, 1),
+    )
+    for label, right_slice, left_freq, exclude_right, expected in cases:
+        config = work / f"shared-slice-{label}.json"
+        smt = config.with_suffix(".smt2")
+        config.write_text(json.dumps({
+            "ralf": data["ralf"],
+            "settings": {"debug_consolver_smt_path": smt.name},
+            "nodes": {
+                "ref": data["nodes"]["xtal"],
+                "left": {"kind": "div", "source": "ref", "regs": {
+                    "rst": f"{register}.rst", "div": f"{register}.div[3:0]",
+                }},
+                "right": {"kind": "div", "source": "ref", "regs": {
+                    "rst": f"{register}.rst", "div": f"{register}.div[{right_slice}]",
+                }},
+                "left_out": {"kind": "clk", "source": "left", "freq": left_freq},
+                "right_out": {"kind": "clk", "source": "right", "freq": 12_000_000, "exclude": exclude_right},
+            },
+        }), encoding="utf-8")
+        output = work / config.stem
+        status, log = render(executable, family, config, output)
+        if expected is None:
+            debug = json.loads(smt.with_suffix(".json").read_text(encoding="utf-8"))
+            shared = debug["result"]["shared_fields"]
+            if (status != 1 or output.exists() or debug["result"]["status"] != "unsat"
+                    or {item["path"] for item in shared} != {
+                        f"{register}.div[3:0]", f"{register}.div[5:2]",
+                    } or any(not item["storage_expr"].startswith("(mod ") for item in shared)):
+                raise ValueError(f"conflicting slices were not diagnosed: {log}")
+            continue
+        if status:
+            raise ValueError(f"{label}: {log}")
+        source = (output / "pll_mini.c").read_text(encoding="utf-8")
+        words = [terms for name, terms in step_terms(source) if name == "REG_BLK_DIV0_CTRL_ADDR"]
+        if len(words) != 1:
+            raise ValueError(f"{label}: expected one write, got {words}")
+        word = 0
+        for value, shift in words[0]:
+            word |= int(value, 16) << int(shift)
+        if word >> 8 != expected:
+            raise ValueError(f"{label}: expected field {expected}, got {word >> 8}")
+        has_projection = "register_slice__" in smt.read_text(encoding="utf-8")
+        if has_projection != (label == "compatible"):
+            raise ValueError(f"{label}: the solver must only project distinct overlapping slices")
+    return 1
 
 
 def check_divider_load(executable: str, family: Path, work: Path, data: dict) -> None:
@@ -656,6 +716,7 @@ def main() -> None:
         layered = independent.submit(check_layered_example, executable, family, work)
         word = independent.submit(check_register_word, executable, family, work, data)
         access = independent.submit(check_ralf_access, executable, family, work, data)
+        shared_slices = independent.submit(check_shared_control_slices, executable, family, work, data)
         diagnostics = [independent.submit(check, executable, family, work, data) for check in
                        (check_kind_diagnostics, check_logical_names, check_virtual_links,
                         check_located_graph_and_binding_errors,
@@ -690,6 +751,7 @@ def main() -> None:
         rejected += layered.result()
         rejected += word.result()
         rejected += access.result()
+        rejected += shared_slices.result()
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 
 

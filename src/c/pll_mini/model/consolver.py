@@ -119,7 +119,6 @@ class _SmtBuilder:
         self.decls: dict[str, str] = {}
         self.symbol_nodes: dict[str, set[str]] = {}
         self.controls: list[dict[str, object]] = []
-        self.shared_control_nodes: set[str] = set()
         self.controls_by_symbol: dict[str, list[dict[str, object]]] = {}
         self.consumers: dict[Port, list[tuple[str, str]]] = {}
         for name, node in tree.nodes.items():
@@ -304,6 +303,7 @@ class _SmtBuilder:
     def _collect_controls(self) -> None:
         """只解析一次写寄存器插件与物理字段，复用于范围和共享约束。"""
         by_symbol = self.controls_by_symbol
+        field_slices: dict[tuple[str, str], dict[tuple[int, int], str]] = {}
         for name, node in self.tree.nodes.items():
             self.current_node = name
             with node_context(node, "controls"):
@@ -329,12 +329,41 @@ class _SmtBuilder:
                 }
                 self.controls.append(control)
                 by_symbol.setdefault(symbol, []).append(control)
-        self.shared_control_nodes = {
-            item["node"]
-            for controls in by_symbol.values()
-            if len(controls) > 1
-            for item in controls
-        }
+                field_slices.setdefault(key[:2], {})[key[2:]] = symbol
+
+        merged = False
+        for field, slices in field_slices.items():
+            if len(slices) < 2:
+                continue
+            component: list[tuple[int, int, str]] = []
+            end = 0
+            for (lsb, width), old_symbol in sorted(slices.items()):
+                if lsb >= end:
+                    merged = self._merge_register_slices(field, component) or merged
+                    component = []
+                component.append((lsb, width, old_symbol))
+                end = max(end, lsb + width)
+            merged = self._merge_register_slices(field, component) or merged
+        if merged:
+            by_symbol.clear()
+            for control in self.controls:
+                by_symbol.setdefault(control["symbol"], []).append(control)
+
+    def _merge_register_slices(
+        self, field: tuple[str, str], component: list[tuple[int, int, str]]
+    ) -> bool:
+        if len(component) < 2:
+            return False
+        # Only intersecting slices share storage; adjacent slices stay independent.
+        start = component[0][0]
+        shared = symbol("register_slice", *field, str(start))
+        for lsb, width, old_symbol in component:
+            offset = lsb - start
+            shifted = f"(div {shared} {1 << offset})" if offset else shared
+            for control in self.controls_by_symbol[old_symbol]:
+                control["symbol"] = shared
+                control["storage_expr"] = f"(mod {shifted} {1 << width})"
+        return True
 
     def _shared_register_constraints(self) -> None:
         """使用已解析的字段生成无条件范围与共享编码约束。"""
@@ -364,6 +393,6 @@ class _SmtBuilder:
                 )
                 self._add(
                     f"{name}__register_encoding__{role}",
-                    f"(= {symbol} {expr})",
+                    f"(= {control.get('storage_expr', symbol)} {expr})",
                     paths=(field_path,),
                 )

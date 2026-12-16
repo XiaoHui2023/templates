@@ -117,7 +117,8 @@ def diagnose_constraints(
         lines.append("完整断言、原始表达式和节点配置保存在诊断 JSON 中。")
     for item in report["shared_fields"]:
         lines.append(
-            f"共享字段 {item['node']}.{item['role']}: {item['path']} -> {item['symbol']} = {item['encoding']}"
+            f"共享字段 {item['node']}.{item['role']}: {item['path']} -> "
+            f"{item.get('storage_expr', item['symbol'])} = {item['encoding']}"
         )
     if report["diagnostic_errors"]:
         lines.append("诊断附加错误: " + "; ".join(report["diagnostic_errors"]))
