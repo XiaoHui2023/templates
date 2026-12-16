@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 from schema_error import field_error
 
 if TYPE_CHECKING:
+    from pydantic import ValidationError
+
     from .base import Node
 
 
@@ -31,10 +33,13 @@ class SourceRef:
             message = f"引用节点 {self.name!r} 没有具名输出；请使用 {self.name!r}"
         else:
             message = f"引用节点 {self.name!r} 的输出 {self.output!r} 不存在；可选输出为 {target.outputs!r}"
+        raise self.topology_error(owner, message)
+
+    def topology_error(self, owner: Node, message: str) -> ValidationError:
         location = ("nodes", owner.name, "source")
         if isinstance(owner.source, dict):
             location += (self.input_key,)
-        raise field_error(location, "clock_topology", message, self.endpoint)
+        return field_error(location, "clock_topology", message, self.endpoint)
 
 
 class GraphEdit:
@@ -65,7 +70,7 @@ class GraphEdit:
                 continue
             rewritten = {
                 source.input_key: (
-                    self._resolve(source.name, source.output).endpoint
+                    self._resolve(source.name, source.output, (node, source)).endpoint
                     if source.name in self._redirects else source.endpoint
                 )
                 for source in sources
@@ -73,20 +78,26 @@ class GraphEdit:
             node.source = rewritten if isinstance(node.source, dict) else rewritten[""]
         return self.nodes
 
-    def _resolve(self, name: str, output: str) -> SourceRef:
+    def _resolve(self, name: str, output: str, edge: tuple[Node, SourceRef] | None = None) -> SourceRef:
         key = (name, output)
         chain: dict[tuple[str, str], None] = {}
         while key not in self._resolved:
             if key in chain:
                 path = " -> ".join(SourceRef(*item).endpoint for item in (*chain, key))
-                raise ValueError(f"source 重定向成环: {path}")
+                assert edge is not None
+                raise edge[1].topology_error(edge[0], f"source 重定向成环: {path}")
             chain[key] = None
             upstream = self._redirects[key[0]].get(key[1])
             if upstream is None:
-                raise ValueError(f"source 重定向引用的输出不存在: 节点 {key[0]!r}，输出 {key[1]!r}")
+                assert edge is not None
+                raise edge[1].topology_error(
+                    edge[0], f"source 重定向引用的输出不存在: 节点 {key[0]!r}，输出 {key[1]!r}",
+                )
+            owner = self._input_nodes[key[0]]
             if upstream.name not in self._redirects:
-                upstream.validate_target(self._input_nodes[key[0]], self.nodes)
+                upstream.validate_target(owner, self.nodes)
                 break
+            edge = owner, upstream
             key = (upstream.name, upstream.output)
         else:
             upstream = self._resolved[key]

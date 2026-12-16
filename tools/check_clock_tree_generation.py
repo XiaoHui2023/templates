@@ -198,6 +198,25 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
                 or any(marker not in output for marker in markers)):
             raise ValueError(f"expected a located virtual register binding error: {output}")
 
+    edges = work / "virtual-edges.json"
+    roots = work / "virtual-roots.json"
+    roots.write_text(json.dumps(nodes | {
+        "routes": named_link, "leaf": leaf | {"source": "broken"},
+    }), encoding="utf-8")
+    config = work / "virtual-edges.yaml"
+    config.write_text(f"settings: {json.dumps(settings)}\n"
+                      f"nodes: !include {roots.name} {edges.name}\n", encoding="utf-8")
+    invalid_ref = "routes[missing]"
+    for i, (field, ref) in enumerate((("source", invalid_ref), ("source.only", {"only": invalid_ref}))):
+        name = f"virtual-edge-{i}"
+        edges.write_text(json.dumps({"broken": {"kind": "from", "source": ref}}), encoding="utf-8")
+        result = render(executable, work, name, config)
+        output = diagnostics(result)
+        markers = (f"nodes.broken.{field}", "clock_topology", edges.name, invalid_ref)
+        if (result.returncode != 1 or (work / name).exists() or "nodes.leaf.source" in output
+                or any(marker not in output for marker in markers)):
+            raise ValueError(f"expected error at the invalid virtual edge: {output}")
+
     external = nodes | {"external": {"kind": "my_sv_plugin", "source": "root[bus]"}}
     for name, graph in (("opaque-plain", external),
                         ("opaque-metadata", external | {"external": external["external"] |
@@ -208,7 +227,7 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
     plain = read_output(work / "opaque-plain")
     if plain != read_output(work / "opaque-metadata") or "clk_tree_my_sv_plugin external;" not in plain["node/base/tree.sv"]:
         raise ValueError("SV-only nodes must ignore metadata and keep their declared class reference")
-    return len(invalid) + len(binding_cases) + 1
+    return len(invalid) + len(binding_cases) + 3
 
 
 def check_external_graph(executable: str, work: Path) -> int:
