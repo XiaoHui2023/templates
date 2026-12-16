@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Dict, Literal, Optional
 
+from diagnostics import field_error
 from model.freq_graph import Port, parse_port_ref
 from model.smt import act as _act
 from model.smt import freq as _freq
@@ -167,8 +168,7 @@ class MuxNode(NodeBase):
     )
     reg: str = Field(
         "",
-        description="mux 选择寄存器模型点分路径；空则生成时跳过写寄存器；"
-        "sel 已填写时也应为空。",
+        description="mux 选择寄存器模型点分路径；多输入且未指定 sel 时必填。",
     )
     init_sel: Optional[int] = Field(
         None, ge=0, description="必须编程的输入编号；须配置 reg，不与固定 sel 共用。"
@@ -196,6 +196,10 @@ class MuxNode(NodeBase):
         validate_optional_reg(
             self.reg, node_name=_validation_node_name(self, info), kind="mux"
         )
+        if len(self.source) > 1 and self.sel is None and not self.reg:
+            raise field_error(
+                ("source",), "register_binding", "多输入 mux 须指定 reg 或固定 sel", self.source,
+            )
         if self.reg and not self.source:
             raise ValueError(
                 f"mux 节点 {_validation_node_name(self, info)!r} 写 reg 时 source 不能为空"

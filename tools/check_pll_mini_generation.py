@@ -302,12 +302,13 @@ def check_mux_input_numbers(executable: str, family: Path, work: Path, data: dic
         ("source", "duplicate_mux_input", "'01'", '  source: {1: main, "01": backup}\n  init_sel: 1\n' + register),
         ("sel", "mux_input_number", "True", plain + "  sel: true\n"),
         ("init_sel", "mux_input_number", "1.0", plain + "  init_sel: 1.0\n" + register),
+        ("source", "register_binding", "sel", plain + "  control_connections: {cksel: blk_mux_clk.sel.sel}\n"),
     )
     for i, (field, code, token, selection) in enumerate(invalid):
         output, status, log = generate(f"bad-mux-number-{i}", selection)
         markers = ("ValidationError", f"nodes.selector.{field}", code, token, source.name)
         if not status or output.exists() or any(marker not in log for marker in markers):
-            raise ValueError(f"expected exact mux input number ({field}): {log}")
+            raise ValueError(f"expected an invalid mux input to be rejected ({field}): {log}")
     return len(invalid)
 
 
