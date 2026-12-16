@@ -485,9 +485,11 @@ def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> 
     }
     gate_data = {"ralf": typed_ralf.name, "nodes": typed_nodes}
 
-    def gate_ralf(access: str) -> str:
+    def gate_ralf(access: str, alias_bit: int | None = None) -> str:
+        alias = ("" if alias_bit is None else
+                 f"register status @0 {{ bytes 4; field flag @{alias_bit} {{ bits 1; access ro; }} }} ")
         return ("block control { bytes 4; register state { bytes 4; "
-                f"field gate_en @0 {{ bits 1; {access} }} }} }}\n")
+                f"field gate_en @0 {{ bits 1; {access} }} }} {alias}}}\n")
 
     def generate(label: str, values: dict, *, strict: bool = True, target: Path = template):
         output = work / label
@@ -515,6 +517,14 @@ def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> 
     writable, status, log = generate("access-wo", gate_data)
     if status or any((writable / f).read_bytes() != (valid / f).read_bytes() for f in filenames):
         raise ValueError(f"a direct write to wo must not require a read: {log}")
+
+    typed_ralf.write_text(gate_ralf("access rw;", 1), encoding="utf-8")
+    disjoint, status, log = generate("access-alias-disjoint", gate_data)
+    if status or any((disjoint / f).read_bytes() != (valid / f).read_bytes() for f in filenames):
+        raise ValueError(f"a disjoint ro alias must not block a direct write: {log}")
+    typed_ralf.write_text(gate_ralf("access rw;", 0), encoding="utf-8")
+    reject("access-alias-overlap", gate_data, "register_binding", "nodes.access_gate.reg",
+           "control.status.flag", "access 'ro'", "write")
 
     typed_ralf.write_text(gate_ralf("access ro;"), encoding="utf-8")
     reject("access-ro", gate_data | {"nodes": typed_nodes | {
@@ -552,7 +562,15 @@ def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> 
     ) + separator + suffix, encoding="utf-8")
     reject("access-rmw-unreadable-peer", pll_data, "register_binding", "blk_pll_sc.div.write_only",
            "access 'wo'", "read-modify-write")
-    return 7
+    sc_body, close, sc_tail = sc.rpartition("}")
+    if not close:
+        raise ValueError("PLL RMW test could not identify the end of its block")
+    alias = "  register write_alias @'h104 { bytes 4; field write_only @6 { bits 1; access wo; } }\n"
+    typed_ralf.write_text(prefix + block + sc_body + alias + close + sc_tail + separator + suffix,
+                          encoding="utf-8")
+    reject("access-rmw-unreadable-alias", pll_data, "register_binding", "blk_pll_sc.write_alias.write_only",
+           "access 'wo'", "read-modify-write")
+    return 9
 
 
 def step_terms(source: str) -> list[tuple[str, list[tuple[str, str]]]]:

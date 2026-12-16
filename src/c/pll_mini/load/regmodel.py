@@ -252,10 +252,13 @@ class RegModelIndex:
         self.source = source
         self.require_access = require_access
         self._by_path: Dict[str, Reg] = {}
+        self._views_by_address: dict[int, list[Reg]] = {}
         for reg in regs:
             if reg.path in self._by_path:
                 raise ValueError(f"regmodel 中 path {reg.path!r} 重复")
             self._by_path[reg.path] = reg
+            if require_access:
+                self._views_by_address.setdefault(reg.address, []).append(reg)
 
     @property
     def regs(self) -> List[Reg]:
@@ -313,8 +316,7 @@ class RegModelIndex:
             self._check_access(ref, raw_path, operation)
         return ref
 
-    @staticmethod
-    def _check_access(ref: FieldRef, path: str, operation: AccessOperation) -> None:
+    def _check_access(self, ref: FieldRef, path: str, operation: AccessOperation) -> None:
         def require_mode(field: RegField, field_path: str, allowed: frozenset[str]) -> None:
             mode = field.access
             if mode is None or mode.lower() not in allowed:
@@ -325,8 +327,18 @@ class RegModelIndex:
                     f"expected {modes}"
                 )
 
-        require_mode(ref.field, path, _ACCESS_MODES[operation])
-        if operation == "read-modify-write":
-            for peer in ref.reg.fields:
-                if peer is not ref.field:
-                    require_mode(peer, f"{ref.reg.path}.{peer.name}", _ACCESS_MODES["read"])
+        allowed = _ACCESS_MODES[operation]
+        require_mode(ref.field, path, allowed)
+        read_modify_write = operation == "read-modify-write"
+        start = ref.effective_lsb
+        end = start + ref.effective_width
+        for view in self._views_by_address[ref.reg.address]:
+            if view is ref.reg and not read_modify_write:
+                continue
+            for peer in view.fields:
+                if view is ref.reg and peer is ref.field:
+                    continue
+                if peer.lsb < end and start < peer.lsb + peer.width:
+                    require_mode(peer, f"{view.path}.{peer.name}", allowed)
+                elif read_modify_write and peer.lsb < 32:
+                    require_mode(peer, f"{view.path}.{peer.name}", _ACCESS_MODES["read"])
