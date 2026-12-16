@@ -76,6 +76,8 @@ settings:
 
 前级引用使用 `nodes` 中的原键，保留斜杠和换行。多路输出在节点名后加 `[输出名]`。
 
+`kind: from` 只连线，不能设置 `freq` 或绑定寄存器。单路输出时，`source` 填前级引用；具名输出时，`source` 的键与 `outputs` 一一对应。排除时钟时，同一虚拟节点上仍有正常时钟使用的端口不受影响。
+
 | 写法 | 含义 |
 | --- | --- |
 | `osc` | 通常写法，单路输出前级 |
@@ -83,7 +85,7 @@ settings:
 
 ### Nodes
 
-类型直接使用插件名：`source`、`source_pad`、`pll_tci`、`pll_sc`、`pll_dw`、`pll_inno`、`div_div`、`div_dto`、`div_div_r`、`inv`、`inv_mux`、`inv_cell`、`gate`、`mux`、`cell`、`clk`、`clk_div_with_clken`。原有 family 加子类型的节点写法仍可用；不支持旧 `tree` 外层。
+类型直接使用插件名：`source`、`source_pad`、`pll_tci`、`pll_sc`、`pll_dw`、`pll_inno`、`div_div`、`div_dto`、`div_div_r`、`inv`、`inv_mux`、`inv_cell`、`gate`、`mux`、`cell`、`clk`、`clk_div_with_clken`、`from`。原有 family 加子类型的节点写法仍可用；不支持旧 `tree` 外层。
 
 `nodes` 的字典键是节点名，节点体不填写 `name`。节点值为 `null` 或配置 `exclude: true` 时省略；其它节点不能引用被省略的节点。
 

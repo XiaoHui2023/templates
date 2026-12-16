@@ -120,6 +120,80 @@ def check_logical_names(executable: str, family: Path, work: Path, data: dict) -
     return 2
 
 
+def check_virtual_links(executable: str, family: Path, work: Path, data: dict) -> int:
+    config = work / "virtual-links.yaml"
+    source = work / "virtual-nodes.json"
+    config.write_text(f"ralf: {json.dumps(data['ralf'])}\nnodes: !include virtual-nodes.json\n",
+                      encoding="utf-8")
+    base = data["nodes"] | {
+        "bus/div": {"kind": "clk_div_with_clken", "source": "xtal", "ratio": 3,
+                    "reg": "blk_div0.ctrl.div[3:0]"},
+        "bus_clock": {"kind": "clk", "source": "bus/div[hclk]", "freq": 8_000_000},
+        "drop_gate": {"kind": "gate", "source": "xtal", "reg": "blk_gate0.en.en"},
+        "excluded": {"kind": "clk", "source": "drop_gate", "exclude": True},
+    }
+    bus_link = "system\n_bus"
+    aliased = base | {
+        bus_link: {"kind": "from", "outputs": ["clock"], "source": {"clock": "bus/div[hclk]"}},
+        "bus_clock": base["bus_clock"] | {"source": f"{bus_link}[clock]"},
+        "drop_link": {"kind": "from", "source": "drop_gate"},
+        "excluded": base["excluded"] | {"source": "drop_link"},
+        "keep_link": {"kind": "from", "source": "pll"},
+        "out": base["out"] | {"source": "ref/link_1199"},
+    }
+    for index in range(1200):
+        aliased[f"ref/link_{index}"] = {
+            "kind": "from", "source": f"ref/link_{index - 1}" if index else "keep_link",
+        }
+    shared = aliased | {
+        bus_link: {"kind": "from", "outputs": ["clock", "unused"],
+                   "source": {"clock": "bus/div[hclk]", "unused": "drop_gate"}},
+        "excluded": base["excluded"] | {"source": f"{bus_link}[unused]"},
+    }
+    del shared["drop_link"]
+    shared["unused_mirror"] = {"kind": "from", "source": "drop_gate"}
+    keep = {"kind": "clk", "source": "drop_gate", "freq": 24_000_000}
+    outputs = {}
+    for label, nodes in (("virtual-reference", base), ("virtual-links", aliased),
+                         ("virtual-shared-link", shared),
+                         ("used-reference", base | {"keep": keep}),
+                         ("used-shared-link", shared | {"keep": keep | {
+                             "source": f"{bus_link}[unused]",
+                         }})):
+        source.write_text(json.dumps(nodes), encoding="utf-8")
+        status, log = render(executable, family, config, work / label)
+        if status:
+            raise ValueError(f"{label}: {log}")
+        outputs[label] = tuple((work / label / name).read_bytes()
+                               for name in ("pll_mini.c", "pll_mini.h"))
+    for label, pair in outputs.items():
+        retain_gate = label.startswith("used-")
+        if (b"REG_BLK_GATE0_EN_ADDR" in pair[0]) != retain_gate:
+            raise ValueError(f"{label}: wrong retention of the shared gate register")
+        if pair != outputs["used-reference" if retain_gate else "virtual-reference"]:
+            raise ValueError(f"{label}: virtual links changed generated C/H")
+
+    cases = (
+        ({"kind": "from", "source": "invalid_link"}, ".source", "cycle"),
+        ({"kind": "from", "source": "missing_peer"}, ".source", "missing_peer"),
+        ({"kind": "from", "source": "bus/div[missing_port]"}, ".source", "missing_port"),
+        ({"kind": "from", "source": {"wrong": "pll"}, "outputs": ["right"]},
+         ".source", "outputs"),
+        ({"kind": "from", "source": "pll", "reg": "blk_gate0.en.en"}, ".reg", "virtual"),
+    )
+    for index, (node, field, reason) in enumerate(cases):
+        source.write_text(json.dumps(base | {
+            "invalid_link": node, "out": base["out"] | {"source": "invalid_link"},
+        }), encoding="utf-8")
+        output = work / f"invalid-link-{index}"
+        status, log = render(executable, family, config, output)
+        if not status or output.exists() or any(
+            token not in log for token in (f"nodes['invalid_link']{field}", reason, config.name)
+        ):
+            raise ValueError(f"expected virtual link diagnostic {field}: {reason}: {log}")
+    return len(cases)
+
+
 def check_node_metadata(executable: str, family: Path, work: Path, data: dict) -> int:
     base = data["nodes"] | {
         "bound_gate": {"kind": "gate", "source": "xtal", "reg": "blk_gate0.en.en"},
@@ -235,6 +309,7 @@ def main() -> None:
         rejected += check_import(executable, family, work, data)
         rejected += check_kind_diagnostics(executable, family, work, data)
         rejected += check_logical_names(executable, family, work, data)
+        rejected += check_virtual_links(executable, family, work, data)
         rejected += check_node_metadata(executable, family, work, data)
         check_divider_load(executable, family, work, data)
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))

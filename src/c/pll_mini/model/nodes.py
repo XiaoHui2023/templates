@@ -14,11 +14,13 @@ from pydantic import (
 )
 from node.base import NodeBase
 from node.registry import PLUGIN_TYPES, normalize_node_item, parse_node
+from model.graph_rewrite import resolve_virtual_outputs
 from model.source_ref import parse_source_endpoint, validate_node_name, validate_nodes_source_refs
 from reg_paths import validate_reg_path
 
 Node = SerializeAsAny[NodeBase]
 _EXCLUDE_BOOL = TypeAdapter(bool)
+_Vertex = tuple[str, str]
 
 
 def node_has_upstream_ref(node: NodeBase) -> bool:
@@ -48,77 +50,107 @@ def _is_omitted_node(value: Any, *, ctx: str = "nodes") -> bool:
         raise ValueError(f"{ctx}.exclude: expected a boolean value") from exc
 
 
-def _exclude_unused_ancestors(nodes: dict[str, Any]) -> dict[str, Any]:
+def _exclude_unused_ancestors(
+    nodes: dict[str, Any],
+) -> tuple[dict[str, Any], set[_Vertex], set[str]]:
     nodes = {
         name: normalize_node_item(item) if isinstance(item, dict) else item
         for name, item in nodes.items()
     }
-    removed = {
+    omitted = {
         name
         for name, item in nodes.items()
         if _is_omitted_node(item, ctx=f"nodes[{name!r}]")
     }
-    explicit = list(removed)
-    parents: dict[str, set[str]] = {}
-    consumers: dict[str, set[str]] = {name: set() for name in nodes}
-    terminal_demand: dict[str, bool] = {}
-    standalone_initialization: dict[str, bool] = {}
-    independent_targets: dict[str, bool] = {}
+    sources: dict[_Vertex, dict[str, str]] = {}
+    virtual: dict[str, dict[str, str]] = {}
+    terminal_demand: dict[_Vertex, bool] = {}
+    standalone_initialization: dict[_Vertex, bool] = {}
+    independent_targets: dict[_Vertex, bool] = {}
     for name, item in nodes.items():
         if isinstance(item, NodeBase):
-            refs = item.input_refs()
-            standalone_initialization[name] = item.standalone_initialization
-            terminal_demand[name] = item.demand_from_config(item)
-            independent_targets[name] = item.is_target and terminal_demand[name]
+            plugin = type(item)
         elif isinstance(item, dict):
             kind = item.get("kind")
             plugin = (
                 PLUGIN_TYPES.get(kind, NodeBase) if isinstance(kind, str) else NodeBase
             )
-            refs = plugin.input_refs_from_config(item)
-            standalone_initialization[name] = plugin.standalone_initialization
-            terminal_demand[name] = plugin.demand_from_config(item)
-            independent_targets[name] = plugin.is_target and terminal_demand[name]
         else:
-            refs = {}
-            terminal_demand[name] = True
-            standalone_initialization[name] = True
-            independent_targets[name] = True
-        parents[name] = set()
-        for raw in refs.values():
+            plugin = None
+        outputs = plugin.virtual_outputs_from_config(item) if plugin else None
+        if outputs is not None:
+            virtual[name] = outputs
+            for port, raw in outputs.items():
+                sources[name, port] = {"": raw}
+            continue
+        key = (name, "")
+        sources[key] = plugin.input_refs_from_config(item) if plugin else {}
+        terminal_demand[key] = plugin.demand_from_config(item) if plugin else True
+        standalone_initialization[key] = plugin.standalone_initialization if plugin else True
+        independent_targets[key] = plugin.is_target and terminal_demand[key] if plugin else True
+
+    parents: dict[_Vertex, set[_Vertex]] = {key: set() for key in sources}
+    consumers: dict[_Vertex, set[_Vertex]] = {key: set() for key in sources}
+    removed = {key for key in sources if key[0] in omitted}
+    explicit = list(removed)
+    # An unreferenced virtual port must not keep its producer alive.
+    pending = list(terminal_demand) + [key for key in explicit if key[0] in virtual]
+    visited: set[_Vertex] = set()
+    while pending:
+        key = pending.pop()
+        if key in visited:
+            continue
+        visited.add(key)
+        for raw in sources[key].values():
             try:
-                parent, _ = parse_source_endpoint(raw, ctx=f"nodes[{name!r}].source")
+                parent, port = parse_source_endpoint(raw, ctx=f"nodes[{key[0]!r}].source")
             except ValueError:
                 continue
-            if parent in consumers:
-                parents[name].add(parent)
-                consumers[parent].add(name)
+            peer = (parent, port if parent in virtual else "")
+            if peer in sources:
+                parents[key].add(peer)
+                consumers[peer].add(key)
+                if parent in virtual:
+                    pending.append(peer)
     passive = []
-    for name, item in nodes.items():
+    for key, demand in terminal_demand.items():
         if (
-            name not in removed
-            and not consumers[name]
-            and not terminal_demand[name]
-            and not standalone_initialization[name]
+            key not in removed
+            and not consumers[key]
+            and not demand
+            and not standalone_initialization[key]
         ):
             # An unused terminal may still contain invalid public input fields.
+            name = key[0]
+            item = nodes[name]
             if isinstance(item, dict):
                 parse_node(name, item, normalized=True)
-            removed.add(name)
-            passive.append(name)
+            removed.add(key)
+            passive.append(key)
     # Passive cleanup preserves initialization; explicit exclusion revokes its
     # exclusive producers, but cannot revoke another retained target.
     _prune_ancestors(passive, parents, consumers, removed, terminal_demand)
     _prune_ancestors(explicit, parents, consumers, removed, independent_targets)
-    return {name: item for name, item in nodes.items() if name not in removed}
+    for name in nodes:
+        if name in virtual:
+            outputs = virtual[name]
+            if outputs and all((name, port) in removed for port in outputs):
+                omitted.add(name)
+        elif (name, "") in removed:
+            omitted.add(name)
+    return (
+        {name: item for name, item in nodes.items() if name not in omitted},
+        {key for key in removed if key[0] in virtual},
+        omitted,
+    )
 
 
 def _prune_ancestors(
-    pending: list[str],
-    parents: dict[str, set[str]],
-    consumers: dict[str, set[str]],
-    removed: set[str],
-    protected: dict[str, bool],
+    pending: list[_Vertex],
+    parents: dict[_Vertex, set[_Vertex]],
+    consumers: dict[_Vertex, set[_Vertex]],
+    removed: set[_Vertex],
+    protected: dict[_Vertex, bool],
 ) -> None:
     while pending:
         child = pending.pop()
@@ -127,7 +159,7 @@ def _prune_ancestors(
             if (
                 not consumers[parent]
                 and parent not in removed
-                and not protected[parent]
+                and not protected.get(parent, False)
             ):
                 removed.add(parent)
                 pending.append(parent)
@@ -191,39 +223,18 @@ class Tree(BaseModel):
             nodes = as_dict
         if not isinstance(nodes, dict):
             return data
-        nodes = _exclude_unused_ancestors(nodes)
-        normalized: dict[str, Any] = {}
-        for key, item in nodes.items():
-            if _is_omitted_node(item, ctx=f"nodes[{key!r}]"):
-                continue
-            validate_node_name(key)
-            if isinstance(item, dict):
-                if "name" in item:
-                    raise ValueError(
-                        f"nodes[{key!r}] 体内不可含 name，以字典键 {key!r} 为准"
-                    )
-                normalized[key] = item
-            else:
-                normalized[key] = item
-        return {**data, "nodes": normalized}
-
-    @field_validator("nodes", mode="before")
-    @classmethod
-    def _build_nodes_from_keys(cls, value: Any) -> Any:
-        if not isinstance(value, dict):
-            return value
+        nodes, removed_ports, omitted = _exclude_unused_ancestors(nodes)
         built: Dict[str, Node] = {}
-        for key, item in value.items():
-            if _is_omitted_node(item, ctx=f"nodes[{key!r}]"):
-                continue
-            if isinstance(item, NodeBase):
-                object.__setattr__(item, "_name", key)
-                built[key] = item
-                continue
-            node = parse_node(key, item, normalized=True)
+        for key, item in nodes.items():
+            validate_node_name(key)
+            if isinstance(item, dict) and "name" in item:
+                raise ValueError(
+                    f"nodes[{key!r}] 体内不可含 name，以字典键 {key!r} 为准"
+                )
+            node = item if isinstance(item, NodeBase) else parse_node(key, item, normalized=True)
             object.__setattr__(node, "_name", key)
             built[key] = node
-        return built
+        return {**data, "nodes": resolve_virtual_outputs(built, removed_ports, omitted)}
 
     @computed_field(  # type: ignore[prop-decorator]
         description="nodes 值的有序列表；YAML 与 model_validate 不可传入。",

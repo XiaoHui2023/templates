@@ -96,6 +96,19 @@ class NodeBase(BaseModel):
         """返回输入键与上游引用，单输入使用空键。"""
         return self.input_refs_from_config(self)
 
+    def replace_input_refs(self, refs: dict[str, str]) -> NodeBase:
+        source = refs if isinstance(self.source, dict) else refs[""]
+        return self.model_copy(update={"source": source})
+
+    def virtual_outputs(self) -> dict[str, str] | None:
+        """Return output-to-input redirects, or None for a physical node."""
+        return None
+
+    @classmethod
+    def virtual_outputs_from_config(cls, value) -> dict[str, str] | None:
+        """Read virtual topology before validating potentially excluded data."""
+        return None
+
     @classmethod
     def input_refs_from_config(cls, value) -> dict[str, str]:
         """Read topology before excluded payloads undergo node validation."""
