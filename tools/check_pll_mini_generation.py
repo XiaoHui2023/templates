@@ -570,6 +570,7 @@ def check_pll_address_aliases(executable: str, family: Path, work: Path, data: d
         "control": tuple((key, bit, 1) for bit, key in enumerate(control)),
         "alias": (("postdivpd", 1, 1), ("pd", 3, 1)),
         "div": div,
+        "aux": (("option", 29, 1),),
     }
     model = work / "pll-address-aliases.ralf"
     model.write_text(
@@ -608,7 +609,37 @@ def check_pll_address_aliases(executable: str, family: Path, work: Path, data: d
             or source.count(b"cpu_config_write(sc_addr, sc_value);") != 3
             or b"pll_mini_config_pll_sc(REG_PLL_CONTROL_ADDR, 60000000);" not in source):
         raise ValueError("physical aliases did not share a snapshot across the three writes")
-    return 0
+
+    for label, path, value in (
+        ("preserve", "pll.aux.option", 1),
+        ("duplicate", "pll.control.bypass", 0),
+        ("conflict", "pll.control.bypass", 1),
+    ):
+        config.write_text(json.dumps(data | {
+            "ralf": model.name,
+            "nodes": data["nodes"] | {"pll": data["nodes"]["pll"] | {"regs": regs}},
+            "extra_regs": [{"path": path, "value": value}],
+        }), encoding="utf-8")
+        output = work / f"pll-address-{label}"
+        status, log = render(executable, family, config, output)
+        if label == "conflict":
+            markers = ("extra_regs[0].value", "register_binding", "nodes['pll'].regs['bypass']",
+                       "pll.control.bypass", "0x100")
+            if status != 1 or output.exists() or any(marker not in log for marker in markers):
+                raise ValueError(f"an extra write overrode a programmed PLL bit: {log}")
+            continue
+        if status:
+            raise ValueError(f"valid {label} write was rejected: {log}")
+        pair = tuple((output / name).read_bytes() for name in ("pll_mini.c", "pll_mini.h"))
+        if label == "duplicate" and pair != products[0]:
+            raise ValueError("an already programmed PLL bit produced a duplicate configuration step")
+        if label == "preserve" and (
+            b"REG_PLL_AUX_ADDR" not in pair[0]
+            or b"cpu_config_write(step->addr, (data & ~0x20000000) | step->value);" not in pair[0]
+            or pair[0].index(b"cpu_config_read(&data, step->addr);") < pair[0].index(b"if (pll_mini_wait_lock(")
+        ):
+            raise ValueError("the post-lock update did not preserve the PLL register")
+    return 1
 
 
 def check_pll_narrow_coefficients(executable: str, family: Path, work: Path, data: dict) -> int:

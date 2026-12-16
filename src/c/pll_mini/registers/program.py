@@ -11,6 +11,7 @@ from node.synthesis import SynthesizedNode
 from node.errors import node_context
 from reg_paths import reg_key_to_c_ident
 from .c_expr import shift_operand
+from .patches import FieldPatch
 
 if TYPE_CHECKING:
     from registers.resolve import TreeResolve
@@ -23,6 +24,9 @@ class WritePartTemplate:
     value_expr: str
     comment: str
     binding_key: str
+
+    def value(self, assignments: dict[str, int]) -> int:
+        return int(self.value_expr) if _is_int_literal(self.value_expr) else assignments[self.value_expr]
 
 
 def _c_compact_hex32(value: int) -> str:
@@ -51,21 +55,17 @@ class WriteTemplate:
     slot_id: str
 
     def shared_bit_conflict(self, assignments: dict[str, int]):
-        def value(part: WritePartTemplate) -> int:
-            expr = part.value_expr
-            return int(expr) if _is_int_literal(expr) else assignments[expr]
-
         covered = 0
         previous = []
         for part in self.parts:
             mask = _field_mask(part.width) << part.lsb
             if mask & covered:
-                current = value(part)
+                current = part.value(assignments)
                 for other, other_mask in previous:
                     overlap = mask & other_mask
                     if not overlap:
                         continue
-                    earlier = value(other)
+                    earlier = other.value(assignments)
                     if ((current << part.lsb) ^ (earlier << other.lsb)) & overlap:
                         return other.binding_key, earlier, part.binding_key, current, overlap
             previous.append((part, mask))
@@ -218,6 +218,7 @@ class InstancePlan:
 class ProgramBundle:
     function_plans: tuple[FunctionPlan, ...]
     instances: tuple[InstancePlan, ...]
+    programmed: tuple[FieldPatch, ...]
 
     @cached_property
     def code(self):
@@ -542,6 +543,7 @@ def build_program(
 
     kind_plans: list[FunctionPlan] = []
     instances: list[InstancePlan] = []
+    programmed: list[FieldPatch] = []
 
     for group_key in sorted(groups.keys()):
         nodes = groups[group_key]
@@ -550,16 +552,6 @@ def build_program(
         template_node = nodes[0]
         slot_specs = unique_slot_specs_in_order(template_node.slot_specs(index))
         write_templates_raw = template_node.write_templates(index)
-        if index.require_access:
-            write_keys = dict.fromkeys(
-                part.binding_key for write in write_templates_raw for part in write.parts
-            )
-            for node in nodes:
-                for key in write_keys:
-                    index.resolve(
-                        node.regs[key], location=reg_location(node.name, key),
-                        operation="read-modify-write",
-                    )
         write_templates, addr_params, addr_param_slot_ids = (
             _consolidate_program_addr_params(
                 variant, write_templates_raw, nodes, index, slot_specs
@@ -571,8 +563,15 @@ def build_program(
         assignments_by_freq = {branch.freq_hz: dict(branch.assignments) for branch in branches}
         for node in nodes:
             assignments = assignments_by_freq[resolved.by_name[node.name].resolved_freq]
+            refs = {}
             for write in write_templates:
                 write.validate_shared_bits(node, assignments)
+                for part in write.parts:
+                    key = part.binding_key
+                    location = reg_location(node.name, key)
+                    if key not in refs:
+                        refs[key] = index.resolve(node.regs[key], location=location, operation="read-modify-write")
+                    programmed.append(FieldPatch(refs[key], part.value(assignments), node.name, "", location))
         fn_name = (template_node.function_prefix + variant) + (
             f"_{subgroup}" if subgroup > 1 else ""
         )
@@ -611,4 +610,5 @@ def build_program(
     return ProgramBundle(
         function_plans=tuple(kind_plans),
         instances=tuple(instances),
+        programmed=tuple(programmed),
     )

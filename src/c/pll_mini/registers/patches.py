@@ -30,9 +30,8 @@ def bind_extra_regs(index: RegModelIndex, entries: Sequence[ExtraRegEntry]) -> t
     return tuple(patches)
 
 
-def visible_patches(patches: Sequence[FieldPatch]) -> Iterator[FieldPatch]:
+def visible_patches(patches: Sequence[FieldPatch], *, covered: int = 0) -> Iterator[FieldPatch]:
     """Keep only the last assignment to each bit of one register."""
-    covered = 0
     for patch in reversed(patches):
         ref = patch.field_ref
         mask = ref.effective_mask

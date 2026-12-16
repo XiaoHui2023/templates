@@ -148,6 +148,10 @@ class FieldRef:
     width: Optional[int]
 
     @property
+    def path(self) -> str:
+        return f"{self.reg.path}.{field_part_label(self.field, self.offset, self.width)}"
+
+    @property
     def effective_lsb(self) -> int:
         if self.offset is None:
             return self.field.lsb
@@ -278,6 +282,13 @@ class RegModelIndex:
             raise self._binding_error(
                 location, f"value={value!r} 超出字段可写范围 0..{maximum}", value,
             )
+
+    def validate_access(self, ref: FieldRef, operation: AccessOperation, *, location: InputLocation) -> None:
+        if self.require_access:
+            try:
+                self._check_access(ref, ref.path, operation)
+            except ValueError as exc:
+                raise self._binding_error(location, str(exc), ref.path) from exc
 
     def _binding_error(self, location: InputLocation, message: str, value: object):
         if self.source is not None:

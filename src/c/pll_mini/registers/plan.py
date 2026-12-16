@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, List, Sequence, Protocol
 
-from diagnostics import reg_location
+from diagnostics import field_error, reg_location
 
 if TYPE_CHECKING:
     from model.nodes import Tree
@@ -45,10 +45,16 @@ class RegWriteStep:
     parts: tuple[FieldPartView, ...]
     step_index: int
     addr_pad_width: int = 0
+    read_back: bool = False
 
     @property
     def addr_macro(self) -> str:
         return self.reg.addr_macro
+
+    @property
+    def c_clear_mask(self) -> str:
+        mask = sum(((1 << part.width) - 1) << part.lsb for part in self.parts)
+        return f"0x{mask:X}"
 
     @property
     def c_config_step_lines(self) -> str:
@@ -83,6 +89,10 @@ class ConfigPlan:
     instances: tuple[object, ...]
     steps: tuple[RegWriteStep, ...]
     code: CodeSections = CodeSections()
+
+    @property
+    def read_back_steps(self) -> tuple[RegWriteStep, ...]:
+        return tuple(step for step in self.steps if step.read_back)
 
 
 class SettingsView(Protocol):
@@ -130,7 +140,9 @@ def _patch_to_part_view(patch: FieldPatch) -> FieldPartView:
     )
 
 
-def merge_field_patches(patches: List[FieldPatch]) -> List[RegWriteStep]:
+def merge_field_patches(
+    patches: List[FieldPatch], index: RegModelIndex, *, programmed: Sequence[FieldPatch] = (),
+) -> List[RegWriteStep]:
     """把 field 赋值合并为按 32 位寄存器的一次写。
 
     同一寄存器的多个 field 即使中间夹了其它寄存器，也合并到首次出现的位置。
@@ -143,15 +155,46 @@ def merge_field_patches(patches: List[FieldPatch]) -> List[RegWriteStep]:
     for patch in patches:
         by_reg.setdefault(patch.field_ref.reg.address, []).append(patch)
 
+    previous_by_reg: dict[int, list[FieldPatch]] = {}
+    for patch in programmed:
+        address = patch.field_ref.reg.address
+        if address in by_reg:
+            previous_by_reg.setdefault(address, []).append(patch)
+
     steps = []
-    for group in by_reg.values():
+    for address, group in by_reg.items():
         first_patch = group[0]
+        previous = previous_by_reg.get(address)
+        remaining = tuple(visible_patches(group))
+        if previous:
+            preserved = tuple(visible_patches(previous))
+            for patch in remaining:
+                ref = patch.field_ref
+                for earlier in preserved:
+                    peer = earlier.field_ref
+                    overlap = ref.effective_mask & peer.effective_mask
+                    difference = (patch.value << ref.effective_lsb) ^ (earlier.value << peer.effective_lsb)
+                    if overlap & difference:
+                        raise field_error(
+                            patch.location, "register_binding",
+                            f"{ref.path}={patch.value} conflicts with "
+                            f"nodes[{earlier.node_name!r}].regs[{earlier.location[-1]!r}] "
+                            f"({peer.path}={earlier.value}) after programming address 0x{address:X}",
+                            patch.value,
+                        )
+            protected_mask = sum(patch.field_ref.effective_mask for patch in preserved)
+            remaining = tuple(visible_patches(group, covered=protected_mask))
+            if not remaining:
+                continue
+            for patch in remaining:
+                index.validate_access(patch.field_ref, "read-modify-write", location=patch.location)
         steps.append(
             RegWriteStep(
                 node_name=first_patch.node_name,
                 reg=first_patch.field_ref.reg,
-                parts=tuple(sorted(map(_patch_to_part_view, visible_patches(group)), key=lambda part: part.lsb)),
+                parts=tuple(sorted(map(_patch_to_part_view, remaining), key=lambda part: part.lsb)),
                 step_index=0,
+                read_back=bool(previous),
             )
         )
     return steps
@@ -277,7 +320,11 @@ def build_config_plan(
         instances=tuple(
             item for bundle in bundles if bundle for item in bundle.instances
         ),
-        steps=_with_step_indexes(merge_field_patches(patches)),
+        steps=_with_step_indexes(merge_field_patches(
+            patches, index, programmed=tuple(
+                patch for bundle in bundles if bundle for patch in bundle.programmed
+            ),
+        )),
         code=CodeSections(
             **{
                 field: tuple(
