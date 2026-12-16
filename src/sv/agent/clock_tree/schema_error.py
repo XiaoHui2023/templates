@@ -2,6 +2,19 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import ValidationError
+from pydantic_core import PydanticCustomError
+
+
+def field_error(
+    location: tuple[str, ...], code: str, message: str, value: object,
+) -> ValidationError:
+    return ValidationError.from_exception_data("Input", [{
+        "loc": location,
+        "type": PydanticCustomError(code, "{message}", {"message": message}),
+        "input": value,
+    }])
+
 
 class SchemaErrorText:
     """用户配置校验报错文本的统一格式入口。"""

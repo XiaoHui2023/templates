@@ -358,11 +358,7 @@ class Tree(BaseModel):
                     raise ValueError(f"节点 {previous!r} 和 {name!r} 生成相同的 SV 名字 {node.sv_name!r}")
         for name, sources in self.sv_sources_by_node.items():
             for source in sources:
-                peer = self.nodes.get(source.name)
-                if peer is None:
-                    raise ValueError(f"节点 {name!r} 的 source 引用不存在: {source.name!r}")
-                if source.output and source.output not in peer.output_groups:
-                    raise ValueError(f"节点 {name!r} 的 source 输出不存在: {source.endpoint}")
+                source.validate_target(self.nodes[name], self.nodes)
         for node in self.nodes.values():
             node._prepare_bindings()
         return self

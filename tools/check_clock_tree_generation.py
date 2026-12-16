@@ -205,6 +205,26 @@ def check_external_graph(executable: str, work: Path) -> int:
             or 'cpu_leaf.set_source("", ref_axi_root["out"]);' not in tree
             or "cpu_leaf_tap_default" not in products["connect.sv"]):
         raise ValueError("external graph lost a source, logical name, plugin, or interface")
+    bad_endpoints = (
+        ("bare-array", {"cpu/leaf": sink | {"source": root_name}},
+         "nodes['cpu/leaf'].source", "须指定输出"),
+        ("bad-input-port", {"cpu/leaf": sink | {"source": {"test": f"{root_name}[missing]"}}},
+         "nodes['cpu/leaf'].source.test", "missing"),
+        ("bare-array-redirect", {"cpu/leaf": sink | {"source": "ref/link"},
+                                "ref/link": {"kind": "from", "source": root_name}},
+         "nodes['ref/link'].source", "须指定输出"),
+        ("indexed-scalar", {"cpu/leaf": sink | {"source": "xtal[core]"},
+                            "xtal": {"kind": "source", "frequence": 24_000_000}},
+         "nodes['cpu/leaf'].source", "没有具名输出"),
+    )
+    for label, consumers, field, reason in bad_endpoints:
+        (work / "external-sink.json").write_text(json.dumps(consumers), encoding="utf-8")
+        result = render(executable, work, label, config)
+        output = diagnostics(result)
+        markers = ("ValidationError", "clock_topology", field, reason, "external-sink.json")
+        if (not result.returncode or (work / label).exists()
+                or any(marker not in output for marker in markers)):
+            raise ValueError(f"expected a located topology error before generation ({label}): {output}")
     invalid = (
         ("ref_axi_root", nodes | {"ref_axi_root": root}),
         ("source", nodes | {"cpu/leaf": sink | {"source": f"{root_name}[missing]"}}),
@@ -248,7 +268,7 @@ def check_external_graph(executable: str, work: Path) -> int:
             or any(marker not in output for marker in markers)
             or sorted(markers, key=output.index) != list(markers)):
         raise ValueError(f"expected independent errors with field and import locations: {output}")
-    return len(invalid) + 5
+    return len(bad_endpoints) + len(invalid) + 5
 
 
 def check_optional_load(executable: str, work: Path) -> None:

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from schema_error import field_error
+
 if TYPE_CHECKING:
     from .base import Node
 
@@ -17,11 +19,29 @@ class SourceRef:
     def endpoint(self) -> str:
         return f"{self.name}[{self.output}]" if self.output else self.name
 
+    def validate_target(self, owner: Node, nodes: dict[str, Node]) -> None:
+        target = nodes.get(self.name)
+        if target is None:
+            message = f"引用节点 {self.name!r} 不存在"
+        elif target.exclude or self.output in (target.outputs or ("",)):
+            return
+        elif not self.output:
+            message = f"引用节点 {self.name!r} 须指定输出；可选输出为 {target.outputs!r}"
+        elif not target.outputs:
+            message = f"引用节点 {self.name!r} 没有具名输出；请使用 {self.name!r}"
+        else:
+            message = f"引用节点 {self.name!r} 的输出 {self.output!r} 不存在；可选输出为 {target.outputs!r}"
+        location = ("nodes", owner.name, "source")
+        if isinstance(owner.source, dict):
+            location += (self.input_key,)
+        raise field_error(location, "clock_topology", message, self.endpoint)
+
 
 class GraphEdit:
     """Apply plugin graph edits before validating the generated topology."""
 
     def __init__(self, nodes: dict[str, Node]):
+        self._input_nodes = nodes
         self.nodes = dict(nodes)
         self._redirects: dict[str, dict[str, SourceRef]] = {}
         self._resolved: dict[tuple[str, str], SourceRef] = {}
@@ -65,14 +85,7 @@ class GraphEdit:
             if upstream is None:
                 raise ValueError(f"source 重定向引用的输出不存在: 节点 {key[0]!r}，输出 {key[1]!r}")
             if upstream.name not in self._redirects:
-                original = SourceRef(name, output).endpoint
-                target = self.nodes.get(upstream.name)
-                if target is None:
-                    raise ValueError(f"source 重定向 {original!r} 引用不存在: {upstream.endpoint!r}")
-                if (not target.exclude and (target.outputs or upstream.output)
-                        and upstream.output not in target.outputs):
-                    raise ValueError(f"source 重定向 {original!r} 引用的输出不存在: "
-                                     f"节点 {upstream.name!r}，输出 {upstream.output!r}")
+                upstream.validate_target(self._input_nodes[key[0]], self.nodes)
                 break
             key = (upstream.name, upstream.output)
         else:
