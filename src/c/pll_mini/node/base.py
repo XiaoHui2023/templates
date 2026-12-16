@@ -170,7 +170,7 @@ class NodeBase(BaseModel):
         """返回寄存器规划需要的节点状态。"""
         return {}
 
-    def fit(self, tree, model, settings) -> None:
+    def fit(self, tree, model, settings, *, reg_index=None) -> None:
         """在图频率确定后补齐器件参数。"""
 
     def verify(self, tree, model, tolerance: float) -> list:

@@ -53,9 +53,10 @@ class PllScNode(SynthesizedNode):
     kind: Literal["pll_sc"] = "pll_sc"
     pll_kind: Literal["sc"] = Field(default="sc", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance):
+    def search(self, ref, targets, settings, tolerance, *, accept=None):
         lo, hi, den = tolerance
-        return search_pll_sc(
+        search = search_pll_sc if accept is None else _search_pll_sc_uncached
+        return search(
             ref,
             targets[""],
             fbdiv_min=settings.pll_sc_fbdiv_min,
@@ -63,6 +64,7 @@ class PllScNode(SynthesizedNode):
             tol_lo=lo,
             tol_hi=hi,
             tol_den=den,
+            **({"accept": accept} if accept is not None else {}),
         )
 
     def configuration(self, vars_map):
@@ -169,6 +171,7 @@ def _search_pll_sc_uncached(
     tol_lo: int,
     tol_hi: int,
     tol_den: int,
+    accept=None,
 ) -> dict[str, int] | None:
     if ref_hz <= 0 or out_hz <= 0:
         return None
@@ -192,10 +195,13 @@ def _search_pll_sc_uncached(
                             "postdiv2": postdiv2,
                         }
                         error = abs(actual - out_hz)
+                        if best is not None and error >= best[0]:
+                            continue
+                        if accept is not None and not accept(coeffs):
+                            continue
                         if error == 0:
                             return coeffs
-                        if best is None or error < best[0]:
-                            best = (error, coeffs)
+                        best = (error, coeffs)
     return best[1] if best is not None else None
 
 

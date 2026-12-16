@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from model.consolver import _SmtBuilder, solve_tree_with_consolver
 from model.freq_graph import output_ports
 from model.nodes import Tree
@@ -99,7 +101,9 @@ def resolve_tree(
 
     for node in tree.nodes_ordered:
         try:
-            node.fit(tree, model, plugin_settings)
+            node.fit(tree, model, plugin_settings, reg_index=reg_index)
+        except ValidationError:
+            raise
         except (ValueError, RuntimeError) as exc:
             artifact = failure_artifact("fit_error", exc, node=node.name)
             raise RuntimeError(

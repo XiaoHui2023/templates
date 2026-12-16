@@ -536,9 +536,12 @@ def check_pll_shared_write(executable: str, family: Path, work: Path, data: dict
     config = work / "pll-stage.yaml"
     config.write_text(f"ralf: {json.dumps(data['ralf'])}\n"
                       f"nodes: !include {nodes.name} {overlay.name}\n", encoding="utf-8")
-    for role in ("enr", "prediv"):
-        path = regs[role] + ("[0]" if role == "prediv" else "")
-        overlay.write_text(json.dumps({"pll": {"regs": {"enp": path}}}), encoding="utf-8")
+    for role, binding, path in (
+        ("enr", "enp", regs["enr"]),
+        ("prediv", "enp", regs["prediv"] + "[0]"),
+        ("fbdiv", "p", regs["fbdiv"] + "[2:0]"),
+    ):
+        overlay.write_text(json.dumps({"pll": {"regs": {binding: path}}}), encoding="utf-8")
         output = work / f"pll-stage-{role}"
         status, log = render(executable, family, config, output)
         if role == "prediv":
@@ -549,10 +552,48 @@ def check_pll_shared_write(executable: str, family: Path, work: Path, data: dict
             if status:
                 raise ValueError(f"compatible shared PLL bit was rejected: {log}")
             source = (output / "pll_mini.c").read_text(encoding="utf-8")
-            if ("enr = 1;" not in source or "enp = 1;" not in source
-                    or not re.search(r"\| enr // enr\s+\| enp; // enp", source)):
+            if role == "fbdiv":
+                coefficients = {key: int(value) for key, value in re.findall(r"\b(fbdiv|p) = (\d+);", source)}
+                fbdiv, p = (coefficients[name] for name in ("fbdiv", "p"))
+                if fbdiv & 7 != p or 24_000_000 * fbdiv // (p + 1) != 96_000_000:
+                    raise ValueError(f"unexpected constrained DW coefficients: {coefficients}")
+            elif ("enr = 1;" not in source or "enp = 1;" not in source
+                  or not re.search(r"\| enr // enr\s+\| enp; // enp", source)):
                 raise ValueError("compatible assignments were not programmed together")
     return 1
+
+
+def check_pll_narrow_coefficients(executable: str, family: Path, work: Path, data: dict) -> int:
+    sc = data["nodes"]["pll"]
+    inno_regs = {role: f"blk_pll_inno.{role}.{role}" for role in ("lock", "pd", "refdiv", "fbdiv")}
+    for group in ("0", "1"):
+        for role in ("postdiv1", "postdiv2"):
+            inno_regs[f"{role}[{group}]"] = f"blk_pll_inno.{role}_{group}.{role}_{group}"
+    inno = sc | {"pll_kind": "inno", "freq": {"0": 48_000_000, "1": 48_000_000}, "regs": inno_regs}
+    for variant, pll, key, hz in (
+        ("sc", sc, "postdiv2", 60_000_000),
+        ("inno", inno, "postdiv2[0]", 48_000_000),
+    ):
+        regs = pll["regs"] | {key: pll["regs"][key] + "[0]"}
+        output = work / f"pll-fit-{variant}"
+        config = work / f"pll-fit-{variant}.json"
+        config.write_text(json.dumps(data | {"nodes": data["nodes"] | {
+            "pll": pll | {"regs": regs},
+            "out": {"kind": "clk", "source": "pll" if variant == "sc" else "pll[0]", "freq": hz},
+        }}), encoding="utf-8")
+        status, log = render(executable, family, config, output)
+        if status:
+            raise ValueError(f"valid {variant} alternative rejected: {log}")
+        source = (output / "pll_mini.c").read_text(encoding="utf-8")
+        cfg = {key: int(value) for key, value in re.findall(r"\b(\w+) = (\d+);", source)}
+        for suffix in ("",) if variant == "sc" else ("_0", "_1"):
+            raw = tuple(cfg[f"{role}{suffix}"] for role in ("postdiv1", "postdiv2"))
+            offsets = 0 if variant == "sc" else 1
+            first, second = (item + offsets for item in raw)
+            if ((suffix != "_1" and raw[1] != 1)
+                    or 24_000_000 * cfg["fbdiv"] // (cfg["refdiv"] * first * second) != hz):
+                raise ValueError(f"invalid {variant} frequencies after decoding generated fields: {cfg}")
+    return 0
 
 
 def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> int:
@@ -1103,7 +1144,8 @@ def main() -> None:
         diagnostics = [independent.submit(check, executable, family, work, data) for check in
                        (check_kind_diagnostics, check_logical_names,
                         check_located_graph_and_binding_errors, check_mux_input_numbers,
-                        check_node_metadata, check_ratio_binding, check_pll_shared_write)]
+                        check_node_metadata, check_ratio_binding, check_pll_shared_write,
+                        check_pll_narrow_coefficients)]
         load_protocol = independent.submit(check_divider_load, executable, family, work, data)
         overlaps = independent.submit(check_step_overlaps, executable, family, work)
         config = work / "input.json"

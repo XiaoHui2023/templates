@@ -5,7 +5,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Sequence
 
 from diagnostics import field_error, reg_location
-from load.regmodel import RegModelIndex
+from load.regmodel import RegModelIndex, reg_bound_max
 from node.base import NodeBase
 from node.synthesis import SynthesizedNode
 from node.errors import node_context
@@ -51,7 +51,7 @@ class WriteTemplate:
     reg_path: str
     slot_id: str
 
-    def validate_shared_bits(self, node: SynthesizedNode, assignments: dict[str, int]) -> None:
+    def shared_bit_conflict(self, assignments: dict[str, int]):
         def value(part: WritePartTemplate) -> int:
             expr = part.value_expr
             return int(expr) if _is_int_literal(expr) else assignments[expr]
@@ -68,16 +68,31 @@ class WriteTemplate:
                         continue
                     earlier = value(other)
                     if ((current << part.lsb) ^ (earlier << other.lsb)) & overlap:
-                        path = node.regs[part.binding_key]
-                        peer = node.regs[other.binding_key]
-                        raise field_error(
-                            reg_location(node.name, part.binding_key), "register_binding",
-                            f"one write assigns conflicting bits 0x{overlap:X}: "
-                            f"{other.binding_key}={earlier} ({peer}), {part.binding_key}={current} ({path})",
-                            path,
-                        )
+                        return other.binding_key, earlier, part.binding_key, current, overlap
             previous.append((part, mask))
             covered |= mask
+        return None
+
+    def validate_shared_bits(self, node: SynthesizedNode, assignments: dict[str, int]) -> None:
+        conflict = self.shared_bit_conflict(assignments)
+        if conflict is not None:
+            other, earlier, role, current, overlap = conflict
+            path = node.regs[role]
+            raise field_error(
+                reg_location(node.name, role), "register_binding",
+                f"one write assigns conflicting bits 0x{overlap:X}: "
+                f"{other}={earlier} ({node.regs[other]}), {role}={current} ({path})",
+                path,
+            )
+
+    def has_shared_bits(self) -> bool:
+        combined = 0
+        for part in self.parts:
+            mask = _field_mask(part.width) << part.lsb
+            if combined & mask:
+                return True
+            combined |= mask
+        return False
 
     @property
     def value_var(self) -> str:
@@ -263,6 +278,36 @@ class ProgramBundle:
 
 
 SlotSpec = tuple[str, tuple[str, ...]]
+
+
+def candidate_binding_checks(node: SynthesizedNode, index: RegModelIndex, config: dict[str, int]):
+    fields = tuple(
+        (key, index.resolve(node.regs[key], location=reg_location(node.name, key)))
+        for key in config
+    )
+    limits = tuple((key, reg_bound_max(ref)) for key, ref in fields)
+    identifiers = tuple((key, reg_key_to_c_ident(key)) for key in config)
+    shared_writes = tuple(write for write in node.write_templates(index) if write.has_shared_bits())
+
+    def assignments(candidate):
+        return {identifier: candidate[key] for key, identifier in identifiers}
+
+    def accepts(candidate):
+        if any(not 0 <= candidate[key] <= maximum for key, maximum in limits):
+            return False
+        if shared_writes:
+            values = assignments(candidate)
+            return all(write.shared_bit_conflict(values) is None for write in shared_writes)
+        return True
+
+    def validate(candidate):
+        for key, ref in fields:
+            index.validate_value(ref, candidate[key], location=reg_location(node.name, key))
+        values = assignments(candidate)
+        for write in shared_writes:
+            write.validate_shared_bits(node, values)
+
+    return accepts, validate
 
 
 def slot_param_name(slot_id: str) -> str:

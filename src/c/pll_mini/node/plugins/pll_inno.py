@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import product
 
 from diagnostics import reg_location
 from model.arithmetic import freq_within_tolerance
@@ -60,9 +61,9 @@ class PllInnoNode(SynthesizedNode):
     kind: Literal["pll_inno"] = "pll_inno"
     pll_kind: Literal["inno"] = Field(default="inno", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance):
+    def search(self, ref, targets, settings, tolerance, *, accept=None):
         lo, hi, den = tolerance
-        return search_pll_inno(ref, targets, tol_lo=lo, tol_hi=hi, tol_den=den)
+        return search_pll_inno(ref, targets, tol_lo=lo, tol_hi=hi, tol_den=den, accept=accept)
 
     def diagnose(self, ref, targets, settings, tolerance):
         lo, hi, den = tolerance
@@ -206,6 +207,7 @@ def search_pll_inno(
     tol_lo: int,
     tol_hi: int,
     tol_den: int,
+    accept=None,
 ) -> dict[str, int] | None:
     if ref_hz <= 0:
         return None
@@ -213,8 +215,9 @@ def search_pll_inno(
     if not active_groups:
         return None
 
-    per_group = {
-        group_id: _inno_group_candidates(
+    per_group = {}
+    for group_id, target_hz in active_groups.items():
+        matches = _iter_inno_group_candidates(
             ref_hz,
             group_id,
             target_hz,
@@ -222,8 +225,13 @@ def search_pll_inno(
             tol_hi=tol_hi,
             tol_den=tol_den,
         )
-        for group_id, target_hz in active_groups.items()
-    }
+        candidates = {}
+        if accept is None:
+            candidates.update((key, [item]) for key, item in _best_inno_group_candidates(matches).items())
+        else:
+            for item in matches:
+                candidates.setdefault((item.refdiv, item.fbdiv), []).append(item)
+        per_group[group_id] = candidates
     shared_keys: set[tuple[int, int]] | None = None
     for candidates in per_group.values():
         keys = set(candidates)
@@ -232,24 +240,22 @@ def search_pll_inno(
         return None
 
     best: tuple[int, int, dict[str, int]] | None = None
+    defaults = {f"postdiv{divider}_{group}": 1 for group in group_out_hz for divider in (1, 2)}
     for refdiv, fbdiv in sorted(shared_keys):
-        vars_map: dict[str, int] = {"refdiv": refdiv, "fbdiv": fbdiv}
-        total_error = 0
-        worst_error = 0
-        for group_id, candidates in per_group.items():
-            item = candidates[(refdiv, fbdiv)]
-            vars_map[f"postdiv1_{group_id}"] = item.postdiv1
-            vars_map[f"postdiv2_{group_id}"] = item.postdiv2
-            total_error += item.abs_error_hz
-            worst_error = max(worst_error, item.abs_error_hz)
-        for group_id in group_out_hz:
-            p1_key = f"postdiv1_{group_id}"
-            p2_key = f"postdiv2_{group_id}"
-            if p1_key not in vars_map:
-                vars_map[p1_key] = 1
-                vars_map[p2_key] = 1
-        if best is None or (total_error, worst_error) < (best[0], best[1]):
-            best = (total_error, worst_error, vars_map)
+        for items in product(*(candidates[(refdiv, fbdiv)] for candidates in per_group.values())):
+            errors = tuple(item.abs_error_hz for item in items)
+            score = sum(errors), max(errors)
+            if best is not None and score >= best[:2]:
+                continue
+            vars_map = defaults | {"refdiv": refdiv, "fbdiv": fbdiv}
+            for item in items:
+                vars_map[f"postdiv1_{item.group}"] = item.postdiv1
+                vars_map[f"postdiv2_{item.group}"] = item.postdiv2
+            if accept is not None and not accept(vars_map):
+                continue
+            if score == (0, 0):
+                return vars_map
+            best = (*score, vars_map)
     return best[2] if best is not None else None
 
 
@@ -331,7 +337,30 @@ def _inno_group_candidates(
     tol_hi: int,
     tol_den: int,
 ) -> dict[tuple[int, int], PllCandidateError]:
+    return _best_inno_group_candidates(_iter_inno_group_candidates(
+        ref_hz, group_id, target_hz, tol_lo=tol_lo, tol_hi=tol_hi, tol_den=tol_den,
+    ))
+
+
+def _best_inno_group_candidates(items):
     candidates: dict[tuple[int, int], PllCandidateError] = {}
+    for item in items:
+        key = item.refdiv, item.fbdiv
+        old = candidates.get(key)
+        if old is None or item.abs_error_hz < old.abs_error_hz:
+            candidates[key] = item
+    return candidates
+
+
+def _iter_inno_group_candidates(
+    ref_hz: int,
+    group_id: str,
+    target_hz: int,
+    *,
+    tol_lo: int,
+    tol_hi: int,
+    tol_den: int,
+):
     hw_min = max(1, (target_hz * tol_lo + tol_den - 1) // tol_den)
     hw_max = (target_hz * tol_hi) // tol_den
     for refdiv in range(1, 64):
@@ -351,8 +380,7 @@ def _inno_group_candidates(
                     tol_den=tol_den,
                 ):
                     continue
-                key = (refdiv, fbdiv)
-                item = PllCandidateError(
+                yield PllCandidateError(
                     group=group_id,
                     target_hz=target_hz,
                     actual_hz=actual,
@@ -361,10 +389,6 @@ def _inno_group_candidates(
                     postdiv1=postdiv1,
                     postdiv2=postdiv2,
                 )
-                old = candidates.get(key)
-                if old is None or item.abs_error_hz < old.abs_error_hz:
-                    candidates[key] = item
-    return candidates
 
 
 def _inno_best_shared_candidate(

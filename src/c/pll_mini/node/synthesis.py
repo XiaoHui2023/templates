@@ -103,7 +103,7 @@ class SynthesizedNode(NodeBase):
                     f"(=> {act(name)} (= {freq(port)} {fixed}))",
                 )
 
-    def fit(self, tree, model, settings):
+    def fit(self, tree, model, settings, *, reg_index=None):
         from model.arithmetic import freq_tolerance_bounds
         from model.freq_graph import Port, parent_port_for_child, static_port_hz
 
@@ -125,9 +125,23 @@ class SynthesizedNode(NodeBase):
                 f"nodes[{self.name!r}] {self.kind}: "
                 + self.diagnose(ref, targets, settings, tolerance)
             )
+        if reg_index is not None:
+            from registers.program import candidate_binding_checks
+
+            configuration = self.configuration(coefficients)
+            accepts, validate = candidate_binding_checks(self, reg_index, configuration)
+            if not accepts(configuration):
+                alternative = self.search(
+                    ref, targets, settings, tolerance,
+                    accept=lambda candidate: accepts(self.configuration(candidate)),
+                )
+                if alternative is None:
+                    validate(configuration)
+                else:
+                    coefficients = alternative
         values["coefficients"] = coefficients
 
-    def search(self, ref, targets, settings, tolerance):
+    def search(self, ref, targets, settings, tolerance, *, accept=None):
         raise NotImplementedError
 
     def diagnose(self, ref, targets, settings, tolerance):

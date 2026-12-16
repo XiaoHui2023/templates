@@ -48,12 +48,11 @@ class PllTciNode(SynthesizedNode):
     kind: Literal["pll_tci"] = "pll_tci"
     pll_kind: Literal["tci"] = Field(default="tci", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance):
-        lo, hi, den = tolerance
-        return search_pll_tci(
-            ref,
-            targets[""],
-        )
+    def search(self, ref, targets, settings, tolerance, *, accept=None):
+        coefficients = search_pll_tci(ref, targets[""])
+        if coefficients is not None and (accept is None or accept(coefficients)):
+            return coefficients
+        return None
 
     def configuration(self, vars_map):
         clkf = vars_map["clkf"]
