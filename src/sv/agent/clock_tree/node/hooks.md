@@ -6,6 +6,7 @@
 
 | 方法 | 输入与结果 |
 | --- | --- |
+| `rewrite_graph(node, graph)` | 字段校验后、拓扑校验和寄存器绑定前调整节点图；默认不改动 |
 | `binding_assignments(registers)` | 校验当前输出组的寄存器，返回额外SV成员赋值 |
 | `sv_assignments()` | 返回显式属性对应的SV成员赋值 |
 | `normalize_outputs(outputs)` | 校验或补充输出组 |
@@ -13,6 +14,10 @@
 | `register_encoding(role, access)` | 返回稳态控制编码表达式；reset、load等触发字段返回None |
 
 新增全局设置时继承 NodePluginSettings，向 `PLUGIN_SETTINGS` 登记作用域。模板通过 `plugin_value` 读取回退值；十进制容差用 `plugin_fraction` 转成整数分子、分母。
+
+图钩子按输入顺序调用一次。通过 `graph.nodes` 读写已校验的节点映射；新增节点需先用 `Node.model_validate`。删除节点且要把下游改接其他节点时，调用 `graph.redirect(name, outputs)`，由框架在所有钩子完成后统一解析引用链。新加的节点不再触发本轮图钩子。
+
+图钩子不参与 SV 调度。生成、寄存器绑定和检查只使用改写后的图。只在 Python 改图、不留下 SV 实例的插件无需添加 SV 文件或 filelist 项。
 
 共享寄存器比较的是最终写入编码，不是节点的分频比。表达式直接使用随机成员和整数运算，不能调用寄存器读回或有副作用的函数。
 

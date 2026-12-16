@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import re
-from typing import Any
+from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict, ValidationInfo, model_validator
+from pydantic import BaseModel, ConfigDict
 
-_SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+if TYPE_CHECKING:
+    from .base import Node
+    from .graph import GraphEdit
 
 
 def require_registers(registers: dict[str, str], required: tuple[str, ...], optional: tuple[str, ...] = ()) -> None:
@@ -56,7 +57,11 @@ def sv_literal(value: object) -> str:
 class NodePluginConfig(BaseModel):
     """节点插件声明的显式配置字段。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
+
+    def rewrite_graph(self, node: Node, graph: GraphEdit) -> None:
+        """Edit the typed node graph before resolving links and register bindings."""
+        pass
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查绑定要求并返回由绑定方式决定的成员值。
@@ -111,34 +116,6 @@ class NodePluginConfig(BaseModel):
             str | None: 可参与约束的表达式；复位、触发等字段返回 None
         """
         return None
-
-
-class OpaqueNodePluginConfig(NodePluginConfig):
-    """未在 Python 注册的节点保留其显式配置并交给 SV 编译检查。"""
-
-    model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="after")
-    def _validate_values(self, info: ValidationInfo) -> "OpaqueNodePluginConfig":
-        kind = (info.context or {}).get("kind")
-        for field, value in (self.__pydantic_extra__ or {}).items():
-            if not _SV_ID.match(field):
-                raise ValueError(f"kind {kind!r} 的插件属性 {field!r} 须为合法 SystemVerilog 名字")
-            try:
-                sv_literal(value)
-            except ValueError as exc:
-                raise ValueError(
-                    f"kind {kind!r} 的插件属性 {field!r} 不支持 {type(value).__name__}；"
-                    "SV 赋值只接受 bool、int、float 或 str"
-                ) from exc
-        return self
-
-    def sv_assignments(self) -> list[tuple[str, str]]:
-        """导出不透明节点的全部显式成员赋值。"""
-        return [
-            (field, sv_literal(value))
-            for field, value in sorted((self.__pydantic_extra__ or {}).items())
-        ]
 
 
 class NodePluginSettings(BaseModel):

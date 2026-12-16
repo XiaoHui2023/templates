@@ -74,11 +74,11 @@ nodes:
 
 ### Node
 
-已注册插件的节点可以直接写自定义字段，例如 `owner: rtl` 或 `notes: [bringup]`。这些字段不参与代码生成。公共字段和插件字段仍按原规则校验，`output_config` 只接受插件字段。未注册的插件仍将自定义属性作为 SV 成员赋值。
+节点顶层可附带任意未声明字段，值可为标量、对象、列表或 `null`。例如 `notes: [{owner: rtl}]` 或 `name: {label: CPU}` 都不会影响生成。公共字段和插件声明的字段仍校验；`output_config` 只接受对应插件的字段。
 
-直接引入外部节点文件时，建议启用 `strict_kinds`，并在 `kind_aliases` 中登记已确认等价的类型。别名不会转换端口或寄存器语义。已注册插件只读取声明的属性；`control_connections` 等附加信息不会生成 SV。寄存器绑定应按节点或输出填写 `reg`、`regs` 或 `output_regs`。
+直接引入外部节点文件时，建议启用 `strict_kinds`，并在 `kind_aliases` 中登记已确认等价的类型。别名不会转换端口或寄存器语义。寄存器绑定按节点或输出填写 `reg`、`regs` 或 `output_regs`，不从 `control_connections` 推断。
 
-仅有 SV 实现、未注册 Python 插件时，可保持 `strict_kinds: false`。额外属性会作为 SV 成员赋值，只能填写布尔值、整数、实数或字符串。
+未注册的类型在非严格模式下仅使用公共字段，仍生成对应 SV 类的引用。自定义 SV 成员需要通过 Python 插件声明，不能靠附加字段透传。
 
 #### 公共字段
 
@@ -99,11 +99,12 @@ nodes:
 
 #### 插件配置
 
-插件字段与公共字段平级，由对应 Python 插件定义和校验。已注册插件的字段拼错或多写会报错。不再使用 `config` 容器。
+插件字段与公共字段平级，由对应 Python 插件定义和校验。未声明的拼写不会生效，不使用 `config` 容器。
 
 | `kind` | 字段 |
 | --- | --- |
 | `source`、`source_pad` | `frequence` |
+| `from` | 无插件专属字段，使用公共的 `source` 和 `outputs` |
 | `pll_sc`、`pll_dw`、`pll_inno`、`pll_tci` | `frequence`、`enabled`；`pll_inno` 还支持 `group_id` |
 | `clk` | `frequence`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_frequence`、`unfix_enabled` |
 | `cell` | `cell_kind`、`frequence`、`enabled` |
@@ -119,6 +120,19 @@ nodes:
 mux 的选择值来自 source 的实际键集合。键使用非负整数的十进制字符串；例如只有 `"2"`、`"5"` 时，只允许选择 2 或 5。省略 max_sel 不增加上限，填写后只缩小该集合。
 
 `inv_mux` 与 `mux` 使用相同的选择配置和检查，不执行反相检查；切换等待使用 `settings.plugin.mux`。
+
+#### 虚拟连线
+
+`from` 只转接 `source`。下面的 `leaf` 会直接连接 `xtal`；不会生成 `ref_link` 的实例、接口或寄存器绑定。
+
+```yaml
+nodes:
+  xtal: {kind: source, frequence: 24000000}
+  ref_link: {kind: from, source: xtal}
+  leaf: {kind: clk, source: ref_link, path: dut.clk}
+```
+
+可连续引用多个 `from`。多路转接时，`outputs: [core, bus]` 与 `source: {core: "pll[core]", bus: xtal}` 使用同一组键，下游用 `ref_link[core]` 选择线路。循环、找不到的前级或输出会在生成前报错。排除 `from` 或其最终上游时，对应的下游连接不生成。
 
 ## 固定节点与可编程节点
 

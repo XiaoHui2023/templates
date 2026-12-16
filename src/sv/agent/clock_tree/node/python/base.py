@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, ValidationInfo, computed_field, field_validator, model_validator
 
 from schema_error import ERR
 
 from .config import NodePluginConfig
+from .graph import GraphEdit, SourceRef
 from .registry import parse_plugin_config
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
@@ -75,15 +76,6 @@ def validate_dot_path(value: str, *, field: str) -> str:
 
 
 @dataclass(frozen=True)
-class SourceRef:
-    """一个解析后的上游引用。"""
-
-    name: str
-    output: str = ""
-    input_key: str = ""
-
-
-@dataclass(frozen=True)
 class SvNodeSlot:
     """一个展开后的 SV 节点实例。"""
 
@@ -114,7 +106,7 @@ SourceValue = Optional[Union[str, Dict[str, str]]]
 class Node(BaseModel):
     """插件无关的图、端口与寄存器声明。"""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="ignore")
 
     kind: str = Field(..., min_length=1, description="对应的 SystemVerilog 节点插件名")
     exclude: bool = Field(default=False, description="排除该节点，不生成实例、接口和寄存器绑定")
@@ -180,45 +172,27 @@ class Node(BaseModel):
                 raise ValueError(f"{ERR.field('source')} 前级引用 {endpoint!r} 须为器件名或器件名[输出名]")
         return value
 
-    def _parse_plugin_values(
-        self, values: Dict[str, object], overrides: Dict[str, object] | None = None
-    ) -> NodePluginConfig:
-        """校验插件属性，避免覆盖公共成员。
-
-        Args:
-            values: 节点属性
-            overrides: 输出组的插件配置覆盖
-
-        Returns:
-            NodePluginConfig: 插件校验后的属性
-
-        Raises:
-            ValueError: 属性无效或与公共成员重名
-        """
-        for field in (*values, *(overrides or {})):
-            if field.startswith("_") or field in type(self).model_fields or hasattr(type(self), field):
-                raise ValueError(f"{ERR.field(field)} 不能覆盖节点公共成员")
-        config = parse_plugin_config(self.kind, values, overrides)
-        for field in type(config).model_fields:
-            if field in type(self).model_fields or hasattr(type(self), field):
-                raise ValueError(f"插件字段 {ERR.field(field)} 与节点公共成员重名")
-        return config
-
-    @model_validator(mode="after")
-    def _parse_plugin_configs(self) -> "Node":
-        """将公共字段之外的顶层属性交给节点插件校验。"""
-        values = self.__pydantic_extra__ or {}
-        self._plugin_config = self._parse_plugin_values(values)
-        self.outputs = self._plugin_config.normalize_outputs(self.outputs)
-        unknown_outputs = set(self.output_config) | set(self.output_regs)
-        unknown_outputs.difference_update(self.outputs)
+    @model_validator(mode="wrap")
+    @classmethod
+    def _parse_plugin_configs(cls, values: Any, handler: ModelWrapValidatorHandler[Node]) -> Node:
+        node = handler(values)
+        if isinstance(values, cls):
+            return node
+        node._plugin_config = parse_plugin_config(node.kind, values)
+        node.outputs = node._plugin_config.normalize_outputs(node.outputs)
+        unknown_outputs = (node.output_config.keys() | node.output_regs.keys()) - set(node.outputs)
         if unknown_outputs:
             raise ValueError(f"输出组不存在: {sorted(unknown_outputs)!r}")
-        self._output_plugin_configs = {
-            output: self._parse_plugin_values(values, overrides)
-            for output, overrides in self.output_config.items()
+        node._output_plugin_configs = {
+            output: parse_plugin_config(node.kind, values, overrides)
+            for output, overrides in node.output_config.items()
         }
-        return self
+        return node
+
+    def _bind_name(self, name: str) -> None:
+        if not _NODE_NAME.fullmatch(name):
+            raise ValueError(f"'nodes' {name!r} 须为 SystemVerilog 名字或由 '/' 分隔的多个名字")
+        self._name = name
 
     @computed_field
     @property
@@ -296,11 +270,6 @@ class Node(BaseModel):
                 self._binding_assignments[output] = config.binding_assignments(self.regs_for_output(output))
             except ValueError as exc:
                 name = f"{self.name}[{output}]" if output else self.name
-                if (self.model_extra or {}).get("control_connections") and not self.regs_for_output(output):
-                    raise ValueError(
-                        f"节点 {name!r}: {exc}；'control_connections' 不参与寄存器绑定，"
-                        "请按 RTL 位定义填写 'reg' 或 'regs'"
-                    ) from exc
                 raise ValueError(f"节点 {name!r}: {exc}") from exc
 
     @computed_field
@@ -363,16 +332,30 @@ class Tree(BaseModel):
     nodes: Dict[str, Node] = Field(description="按输入顺序保存的通用节点声明")
 
     @model_validator(mode="after")
-    def _name_nodes(self) -> "Tree":
+    def _prepare_graph(self) -> "Tree":
+        for name, node in self.nodes.items():
+            node._bind_name(name)
+        graph = GraphEdit(self.nodes)
+        for name, node in tuple(self.nodes.items()):
+            if graph.nodes.get(name) is node and not node.exclude:
+                node._plugin_config.rewrite_graph(node, graph)
+        self.nodes = graph.finish()
         sv_names = {}
         for name, node in self.nodes.items():
-            if not _NODE_NAME.fullmatch(name):
-                raise ValueError(f"'nodes' {name!r} 须为 SystemVerilog 名字或由 '/' 分隔的多个名字")
-            node._name = name
+            if node.name != name:
+                node._bind_name(name)
             if not node.exclude:
                 previous = sv_names.setdefault(node.sv_name, name)
                 if previous != name:
                     raise ValueError(f"节点 {previous!r} 和 {name!r} 生成相同的 SV 名字 {node.sv_name!r}")
+        for name, sources in self.sv_sources_by_node.items():
+            for source in sources:
+                peer = self.nodes.get(source.name)
+                if peer is None:
+                    raise ValueError(f"节点 {name!r} 的 source 引用不存在: {source.name!r}")
+                if source.output and source.output not in peer.output_groups:
+                    raise ValueError(f"节点 {name!r} 的 source 输出不存在: {source.endpoint}")
+        for node in self.nodes.values():
             node._prepare_bindings()
         return self
 
@@ -433,23 +416,3 @@ class Tree(BaseModel):
                     slots.append(SvPortSlot(node.name, output, access, role, port_key, path, instance,
                         f"PATH_DISABLE_{suffix}", suffix, f"_PATH_DISABLE_{suffix}"))
         return slots
-
-
-def validate_nodes_graph(nodes: Dict[str, Node]) -> None:
-    """验证已生成节点之间的 source 引用。
-
-    Args:
-        nodes: 根输入中解析出的节点映射
-
-    Raises:
-        ValueError: 前级节点或输出组不存在
-    """
-    tree = Tree(nodes=nodes)
-    generated = tree.sv_node_names
-    for name, sources in tree.sv_sources_by_node.items():
-        for source in sources:
-            if source.name not in generated:
-                raise ValueError(f"节点 {name!r} 的 source 引用不存在: {source.name!r}")
-            peer = tree.nodes[source.name]
-            if source.output and source.output not in peer.output_groups:
-                raise ValueError(f"节点 {name!r} 的 source 输出不存在: {source.name}[{source.output}]")

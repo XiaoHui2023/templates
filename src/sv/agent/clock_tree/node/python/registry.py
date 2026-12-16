@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from typing import TypeAlias
 
-from .config import NodePluginConfig, NodePluginSettings, OpaqueNodePluginConfig, OpaqueNodePluginSettings
+from .config import NodePluginConfig, NodePluginSettings, OpaqueNodePluginSettings
 from .plugins.cell import CellConfig
 from .plugins.clk import ClkConfig
 from .plugins.clk_div_with_clken import ClkDivWithClkenConfig, ClkDivWithClkenSettings
 from .plugins.div_div import DivDivConfig, DivDivSettings
 from .plugins.div_div_r import DivDivRConfig
 from .plugins.div_dto import DivDtoConfig, DivDtoSettings
+from .plugins.from_node import FromConfig
 from .plugins.gate import GateConfig, GateSettings
 from .plugins.inv import InvConfig
 from .plugins.inv_cell import InvCellConfig
@@ -25,8 +26,6 @@ from .plugins._families import DividerSettings, InverterSettings, PllSettings
 PluginConfigType: TypeAlias = type[NodePluginConfig]
 PluginSettingsType: TypeAlias = type[NodePluginSettings]
 
-_RETIRED_NODE_FIELDS = {"config", "disable", "generate", "present"}
-
 PLUGIN_CONFIGS: dict[str, PluginConfigType] = {
     "cell": CellConfig,
     "clk": ClkConfig,
@@ -34,6 +33,7 @@ PLUGIN_CONFIGS: dict[str, PluginConfigType] = {
     "div_div": DivDivConfig,
     "div_div_r": DivDivRConfig,
     "div_dto": DivDtoConfig,
+    "from": FromConfig,
     "gate": GateConfig,
     "inv": InvConfig,
     "inv_cell": InvCellConfig,
@@ -63,22 +63,13 @@ PLUGIN_SETTINGS: dict[str, PluginSettingsType] = {
 def parse_plugin_config(
     kind: str, values: dict[str, object], overrides: dict[str, object] | None = None
 ) -> NodePluginConfig:
-    """按显式注册表校验一个节点配置。
-
-    Args:
-        kind: 节点声明的插件名
-        values: 节点属性，含自定义字段
-        overrides: 输出组的插件配置覆盖
-
-    Returns:
-        NodePluginConfig: 已校验的插件配置；未知插件保留不透明映射
-    """
-    config_type = PLUGIN_CONFIGS.get(kind, OpaqueNodePluginConfig)
-    if config_type is not OpaqueNodePluginConfig:
-        fields = config_type.model_fields
-        values = {key: value for key, value in values.items()
-                  if key in fields or key in _RETIRED_NODE_FIELDS}
-    return config_type.model_validate(values | overrides if overrides else values, context={"kind": kind})
+    """Parse declared plugin fields from the flat node and optional output overrides."""
+    config_type = PLUGIN_CONFIGS.get(kind, NodePluginConfig)
+    if overrides:
+        unknown = overrides.keys() - config_type.model_fields.keys()
+        if unknown:
+            raise ValueError(f"'output_config' 含未声明的插件字段 {sorted(unknown)!r}")
+    return config_type.model_validate(values | overrides if overrides else values)
 
 
 def parse_plugin_settings(scope: str, values: dict[str, object]) -> NodePluginSettings:

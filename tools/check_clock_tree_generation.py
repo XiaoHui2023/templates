@@ -73,7 +73,9 @@ def render(executable: str, work: Path, name: str, data: dict | Path) -> subproc
 def check_node_fields(executable: str, work: Path, data: dict, expected: dict[str, str]) -> int:
     nodes = data["nodes"]
     sink = nodes["sink"]
-    metadata = {"owner": "rtl", "notes": [{"stage": "bringup"}, None]}
+    metadata = {"owner": "rtl", "notes": [{"stage": "bringup"}, None], "disable": False,
+                "name": {"label": "not the node name"}, "_plugin_config": [False, {"a": 1}],
+                "non-SV field": None, "model_dump": {"ignored": True}, "control_connections": [{"raw": 1}]}
     annotated = data | {"nodes": nodes | {"sink": sink | metadata}}
     result = render(executable, work, "node-metadata", annotated)
     if result.returncode or read_output(work / "node-metadata") != expected:
@@ -81,17 +83,75 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
                          + (result.stdout + result.stderr).decode(errors="replace"))
 
     invalid = (
-        ("frequence", {"frequence": "invalid"}),
-        ("path", {"path": ["dut", "clk"]}),
-        ("disable", {"disable": False}),
-        ("notes", {"output_config": {"leaf": {"notes": ["bringup"]}}}),
+        (".frequence", {"frequence": "invalid"}),
+        (".path", {"path": ["dut", "clk"]}),
+        ("'notes'", {"output_config": {"leaf": {"notes": ["bringup"]}}}),
     )
     for i, (field, overrides) in enumerate(invalid):
         candidate = data | {"nodes": nodes | {"sink": sink | metadata | overrides}}
         result = render(executable, work, f"invalid-node-{i}", candidate)
         output = (result.stdout + result.stderr).decode(errors="replace")
-        if not result.returncode or f".{field}" not in output or "ValidationError" not in output:
+        if not result.returncode or field not in output or "ValidationError" not in output:
             raise ValueError(f"expected validation error for {field}: {output}")
+    return len(invalid)
+
+
+def check_graph_rewrite(executable: str, work: Path) -> int:
+    settings = {"strict_kinds": True, "direct_config": True, "class_regmodel": "regmodel_t"}
+    root = {"kind": "source", "frequence": 24_000_000, "outputs": ["core", "bus"]}
+    mux = {"kind": "mux", "sel": 2, "source": {"2": "root[core]", "5": "root[bus]"}}
+    leaf = {"kind": "clk", "source": "root[core]", "path": "dut.clk"}
+    nodes = {"root": root, "sel_node": mux, "leaf": leaf}
+    aliases = {
+        "root/core": {"kind": "from", "source": "root[core]", "path": "unused.path"},
+        "routes": {"kind": "from", "outputs": ["cpu", "bus"],
+                   "source": {"cpu": "root/core", "bus": "root[bus]"}},
+        "unused": {"kind": "from", "source": "root[bus]"},
+    }
+    source = dict(aliases, root=root, sel_node=mux | {"source": {"2": "routes[cpu]", "5": "routes[bus]"}},
+                  leaf=leaf | {"source": "link_0"})
+    source.update({f"link_{i}": {"kind": "from", "source": f"link_{i + 1}" if i < 1199 else "routes[cpu]"}
+                   for i in range(1200)})
+    excluded = {"root": root | {"exclude": True}, "leaf": leaf}
+    through_excluded = excluded | {"leaf": leaf | {"source": "alias"},
+                                    "alias": {"kind": "from", "source": "root[core]"}}
+    for i, (direct, rewritten) in enumerate(((nodes, source), (excluded, through_excluded))):
+        expected, actual = f"graph-direct-{i}", f"graph-rewritten-{i}"
+        for name, graph in ((expected, direct), (actual, rewritten)):
+            result = render(executable, work, name, {"settings": settings, "nodes": graph})
+            if result.returncode:
+                raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+        if read_output(work / expected) != read_output(work / actual):
+            raise ValueError("virtual connections changed the generated physical tree")
+
+    invalid = (
+        ("重定向成环", {"alias": {"source": "next_link"}, "next_link": {"source": "alias"}}),
+        ("'nonexistent'", {"alias": {"source": "nonexistent"}}),
+        ("'missing'", {"alias": {"source": "root[missing]"}}),
+        ("'root'", {"alias": {"source": "root"}}),
+        ("'missing'", {"alias": {"source": "routes[missing]"},
+                               "routes": {"outputs": ["cpu"], "source": {"cpu": "root[core]"}}}),
+        ("'outputs'", {"alias": {"outputs": ["cpu"], "source": {"bus": "root[core]"}}}),
+        ("需要一个", {"alias": {}}),
+    )
+    for i, (message, edits) in enumerate(invalid):
+        data = {"settings": settings, "nodes": nodes | {key: {"kind": "from"} | change
+                                                        for key, change in edits.items()}}
+        result = render(executable, work, f"bad-rewrite-{i}", data)
+        output = (result.stdout + result.stderr).decode(errors="replace")
+        if not result.returncode or message not in output or "ValidationError" not in output:
+            raise ValueError(f"expected graph error {message}: {output}")
+
+    external = nodes | {"external": {"kind": "my_sv_plugin", "source": "root[bus]"}}
+    for name, graph in (("opaque-plain", external),
+                        ("opaque-metadata", external | {"external": external["external"] |
+                            {"notes": [{"k": None}], "stray-field": 123, "name": "ignored"}})):
+        result = render(executable, work, name, {"nodes": graph})
+        if result.returncode:
+            raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+    plain = read_output(work / "opaque-plain")
+    if plain != read_output(work / "opaque-metadata") or "clk_tree_my_sv_plugin external;" not in plain["node/base/tree.sv"]:
+        raise ValueError("SV-only nodes must ignore metadata and keep their declared class reference")
     return len(invalid)
 
 
@@ -125,16 +185,7 @@ def check_external_graph(executable: str, work: Path) -> int:
         output = (result.stdout + result.stderr).decode(errors="replace")
         if result.returncode == 0 or field not in output or "ValidationError" not in output:
             raise ValueError(f"expected validation error for {field}: {output}")
-    opaque = {"custom_tap": {"kind": "external_tap", "rtl_ports": {"sense": "dut.tap"}}}
-    result = render(executable, work, "invalid-opaque-field", {
-        "settings": {"class_regmodel": "regmodel_t"}, "nodes": opaque,
-    })
-    output = (result.stdout + result.stderr).decode(errors="replace")
-    if result.returncode == 0 or any(token not in output for token in (
-        "ValidationError", "custom_tap", "external_tap", "'rtl_ports'", "dict",
-    )):
-        raise ValueError(f"expected unsupported SV field type diagnostic: {output}")
-    return len(invalid) + 1
+    return len(invalid)
 
 
 def check_optional_load(executable: str, work: Path) -> None:
@@ -179,11 +230,12 @@ def main() -> None:
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)
         check_optional_load(executable, work)
+        rejected_rewrites = check_graph_rewrite(executable, work)
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)
     print(json.dumps({"passed": True, "family": FAMILY,
                       "profiles": {name: len(products) for name, products in results.items()},
-                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields + rejected_external}))
+                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields + rejected_external + rejected_rewrites}))
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict, List
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, computed_field, field_validator, model_validator
 
-from node.python.base import Node, Tree, validate_nodes_graph
+from node.python.base import Node, Tree
 from node.python.registry import PLUGIN_CONFIGS, parse_plugin_settings
 from reg_paths import RegBindingRow, analyze_reg_bindings, any_reg_configured
 from schema_error import ERR
@@ -173,11 +173,11 @@ class Models(BaseModel):
                     "请核对 RTL 后声明 'kind_aliases' 或注册插件"
                 )
             value = normalized
-        return Tree.model_validate({"nodes": value}).nodes
+        return value
 
     @model_validator(mode="after")
     def _validate_model(self) -> "Models":
-        validate_nodes_graph(self.nodes)
+        self.nodes = self.tree.nodes
         if any_reg_configured(self.tree) and not self.settings.class_regmodel:
             raise ValueError(f"任意节点配置了 {ERR.fields('reg', 'regs')} 时须填写 {ERR.field('settings.class_regmodel')}")
         self._cache["reg_analysis"] = analyze_reg_bindings(self.tree)
