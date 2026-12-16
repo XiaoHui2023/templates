@@ -271,6 +271,48 @@ def check_external_graph(executable: str, work: Path) -> int:
     return len(bad_endpoints) + len(invalid) + 5
 
 
+def check_binding_locations(executable: str, work: Path) -> int:
+    settings = {"class_regmodel": "regmodel_t"}
+    root = {"xtal": {"kind": "source", "frequence": 24_000_000}}
+    gate = {"kind": "gate", "source": "xtal", "outputs": ["out"]}
+    node = "sys/gate"
+    base = work / "binding-base.json"
+    overlay = work / "binding-overlay.json"
+    config = work / "binding-layered.yaml"
+    config.write_text(f"settings: {json.dumps(settings)}\nnodes: !include {base.name} {overlay.name}\n",
+                      encoding="utf-8")
+    layered = gate | {"reg": "blk.ctrl.legacy", "regs": {"reg": "blk.ctrl.base"}}
+    base.write_text(json.dumps(root | {node: layered}), encoding="utf-8")
+    overlay.write_text(json.dumps({node: {"output_regs": {"out": {"reg": "blk.ctrl.selected"}}}}),
+                       encoding="utf-8")
+    original = render(executable, work, "binding-original", {
+        "settings": settings, "nodes": root | {node: gate | {"reg": "blk.ctrl.selected"}},
+    })
+    composed = render(executable, work, "binding-composed", config)
+    products = read_output(work / "binding-composed")
+    if (original.returncode or composed.returncode or products != read_output(work / "binding-original")
+            or 'sys_gate["out"].f_reg.field = regmodel.blk.ctrl.selected;' not in products["node/base/tree.sv"]):
+        raise ValueError("layered bindings changed the winning register: "
+                         + diagnostics(original) + diagnostics(composed))
+    invalid = (
+        (gate | {"reg": "blk..en"}, {}, "reg", base.name, "blk..en"),
+        (gate | {"regs": {"reg": "blk.en[0:1]"}}, {}, "regs.reg", base.name, "0:1"),
+        (layered, {"output_regs": {"out": {"reg": "blk\n.ctrl.en"}}},
+         "output_regs.out.reg", overlay.name, r"blk\n.ctrl.en"),
+    )
+    for i, (binding, overrides, field, origin, value) in enumerate(invalid):
+        base.write_text(json.dumps(root | {node: binding}), encoding="utf-8")
+        overlay.write_text(json.dumps({node: overrides}), encoding="utf-8")
+        label = f"bad-binding-{i}"
+        result = render(executable, work, label, config)
+        output = diagnostics(result)
+        markers = ("ValidationError", "register_binding", "nodes['sys/gate']." + field, origin, value)
+        if (not result.returncode or (work / label).exists()
+                or any(marker not in output for marker in markers)):
+            raise ValueError(f"expected the winning binding field and source ({label}): {output}")
+    return len(invalid)
+
+
 def check_optional_load(executable: str, work: Path) -> None:
     nodes = {"xtal": {"kind": "source", "frequence": 24_000_000}}
     for name, roles in (("div", ("div",)), ("dto", ("step", "bypass"))):
@@ -318,13 +360,15 @@ def main() -> None:
             results[name] = read_output(work / name)
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)
+        rejected_bindings = check_binding_locations(executable, work)
         check_optional_load(executable, work)
         rejected_rewrites = check_graph_rewrite(executable, work)
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)
     print(json.dumps({"passed": True, "family": FAMILY,
                       "profiles": {name: len(products) for name, products in results.items()},
-                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields + rejected_external + rejected_rewrites}))
+                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields
+                      + rejected_external + rejected_bindings + rejected_rewrites}))
 
 
 if __name__ == "__main__":

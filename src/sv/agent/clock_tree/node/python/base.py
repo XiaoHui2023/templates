@@ -102,6 +102,12 @@ class SvPortSlot:
     disable_macro_suffix: str
 
 
+@dataclass(frozen=True)
+class RegisterInput:
+    path: str
+    location: tuple[str, ...]
+
+
 SourceValue = Optional[Union[str, Dict[str, str]]]
 
 
@@ -265,18 +271,15 @@ class Node(BaseModel):
         values.update(self._binding_assignments.get(output, []))
         return sorted(values.items())
 
-    def _prepare_bindings(self) -> None:
-        """按输出组检查插件绑定并保存补充赋值。"""
-        self._binding_assignments.clear()
-        if self.exclude:
-            return
-        for output in self.output_groups or [""]:
-            config = self._output_plugin_configs.get(output, self._plugin_config)
-            try:
-                self._binding_assignments[output] = config.binding_assignments(self.regs_for_output(output))
-            except ValueError as exc:
-                name = f"{self.name}[{output}]" if output else self.name
-                raise ValueError(f"节点 {name!r}: {exc}") from exc
+    def prepare_output_bindings(self, output: str, registers: dict[str, RegisterInput]) -> None:
+        """Check the effective roles and cache the resulting SV assignments."""
+        config = self._output_plugin_configs.get(output, self._plugin_config)
+        try:
+            paths = {role: binding.path for role, binding in registers.items()}
+            self._binding_assignments[output] = config.binding_assignments(paths)
+        except ValueError as exc:
+            name = f"{self.name}[{output}]" if output else self.name
+            raise ValueError(f"节点 {name!r}: {exc}") from exc
 
     @computed_field
     @property
@@ -285,19 +288,19 @@ class Node(BaseModel):
         outputs = self.output_groups or [""]
         return {output: self.assignments_for_output(output) for output in outputs}
 
-    def regs_for_output(self, output: str) -> Dict[str, str]:
-        """返回一个输出实例使用的寄存器字段。
-
-        Args:
-            output: 输出组名称；非数组节点传空字符串
-
-        Returns:
-            Dict[str, str]: 按输出组覆盖后的寄存器字段
-        """
-        values = dict(self.regs)
+    def register_inputs(self, output: str) -> dict[str, RegisterInput]:
+        """Return effective register roles with the winning input locations."""
+        node_location = ("nodes", self.name)
+        values = {
+            role: RegisterInput(path, (*node_location, "regs", role))
+            for role, path in self.regs.items()
+        }
         if self.reg:
-            values.setdefault("reg", self.reg)
-        values.update(self.output_regs.get(output, {}))
+            values.setdefault("reg", RegisterInput(self.reg, (*node_location, "reg")))
+        values.update({
+            role: RegisterInput(path, (*node_location, "output_regs", output, role))
+            for role, path in self.output_regs.get(output, {}).items()
+        })
         return values
 
     def register_encoding(self, output: str, role: str, access: str) -> str | None:
@@ -359,8 +362,6 @@ class Tree(BaseModel):
         for name, sources in self.sv_sources_by_node.items():
             for source in sources:
                 source.validate_target(self.nodes[name], self.nodes)
-        for node in self.nodes.values():
-            node._prepare_bindings()
         return self
 
     @computed_field

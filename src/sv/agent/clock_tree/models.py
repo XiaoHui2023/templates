@@ -9,8 +9,8 @@ from pydantic_core import PydanticCustomError
 
 from node.python.base import Node, Tree
 from node.python.registry import PLUGIN_CONFIGS, parse_plugin_settings
-from reg_paths import RegBindingRow, analyze_reg_bindings, any_reg_configured
-from schema_error import ERR
+from reg_paths import RegBindingRow, analyze_reg_bindings
+from schema_error import ERR, field_error
 
 _SV_TYPE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 
@@ -173,9 +173,13 @@ class Models(BaseModel):
     @model_validator(mode="after")
     def _validate_model(self) -> "Models":
         self.nodes = self.tree.nodes
-        if any_reg_configured(self.tree) and not self.settings.class_regmodel:
-            raise ValueError(f"任意节点配置了 {ERR.fields('reg', 'regs')} 时须填写 {ERR.field('settings.class_regmodel')}")
-        self._cache["reg_analysis"] = analyze_reg_bindings(self.tree)
+        rows, constraints = analyze_reg_bindings(self.tree)
+        if rows and not self.settings.class_regmodel:
+            raise field_error(
+                ("settings", "class_regmodel"), "register_binding",
+                "存在寄存器绑定时需要声明寄存器模型类型", self.settings.class_regmodel,
+            )
+        self._cache["reg_analysis"] = rows, constraints
         return self
 
     @computed_field

@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, List, Optional
 
+from schema_error import field_error
+
 if TYPE_CHECKING:
     from node.python.base import Tree
 
@@ -36,14 +38,14 @@ class RegBindingRow:
         return self.path, self.offset, self.width
 
 
-def parse_reg_path(raw: str, *, ctx: str) -> RegPathSpec:
+def parse_reg_path(raw: str) -> RegPathSpec:
     text = raw.strip()
     if not text:
-        raise ValueError(f"{ctx} 寄存器路径不得为空")
+        raise ValueError("寄存器路径不得为空")
     match = _REG_BIT_SUFFIX.search(text)
     base = text[:match.start()] if match else text
-    if not base or any(not _SV_ID.match(part) for part in base.split(".")):
-        raise ValueError(f"{ctx} 寄存器路径 {raw!r} 须为合法层次 SystemVerilog 名字")
+    if not base or any(not _SV_ID.fullmatch(part) for part in base.split(".")):
+        raise ValueError(f"寄存器路径 {raw!r} 不是合法层次 SystemVerilog 名字")
     if not match:
         return RegPathSpec(base, None, None)
     body = match.group("body").strip()
@@ -59,14 +61,7 @@ def parse_reg_path(raw: str, *, ctx: str) -> RegPathSpec:
             raise ValueError
         return RegPathSpec(base, bit, 1)
     except ValueError as exc:
-        raise ValueError(f"{ctx} 寄存器切片 {body!r} 非法") from exc
-
-
-def any_reg_configured(tree: Tree) -> bool:
-    return any(
-        node.regs_for_output("") or any(node.output_regs.values())
-        for node in tree.nodes_ordered
-    )
+        raise ValueError(f"寄存器切片 {body!r} 非法") from exc
 
 
 def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[tuple[str, str]]]:
@@ -85,10 +80,15 @@ def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[tuple[st
     for node in tree.nodes_ordered:
         for output in node.output_groups or [""]:
             access = node.sv_access(output)
-            for key, raw_path in sorted(node.regs_for_output(output).items()):
-                if not _SV_ID.match(key):
-                    raise ValueError(f"节点 {node.name!r} 的 regs 键 {key!r} 须为合法 SystemVerilog 名字")
-                spec = parse_reg_path(raw_path, ctx=f"节点 {node.name!r} regs[{key!r}]")
+            registers = node.register_inputs(output)
+            node.prepare_output_bindings(output, registers)
+            for key, binding in sorted(registers.items()):
+                try:
+                    if not _SV_ID.fullmatch(key):
+                        raise ValueError(f"寄存器角色 {key!r} 不是合法 SystemVerilog 名字")
+                    spec = parse_reg_path(binding.path)
+                except ValueError as exc:
+                    raise field_error(binding.location, "register_binding", str(exc), binding.path) from exc
                 rows.append(RegBindingRow(access, f"f_{key}", spec.path, spec.offset, spec.width,
                     node.name, key, encoding=node.register_encoding(output, key, access)))
     groups: dict[tuple[str, Optional[int], Optional[int]], list[RegBindingRow]] = {}
