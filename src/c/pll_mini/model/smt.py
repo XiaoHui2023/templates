@@ -27,3 +27,9 @@ def symbol(namespace: str, *parts: str) -> str:
 def port_suffix(port) -> str:
     """返回约束标签中的输出名称。"""
     return port.group or "out"
+
+
+def bit_window(expr: str, offset: int, width: int) -> str:
+    """Extract an unsigned bit window from an SMT integer."""
+    shifted = f"(div {expr} {1 << offset})" if offset else expr
+    return f"(mod {shifted} {1 << width})"

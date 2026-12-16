@@ -9,6 +9,7 @@ from model.nodes import Tree
 from model.solve_model import SolveModel
 from model.verify import raise_on_verify_issues, verify_solve_model
 from node.errors import graph_context, node_context
+from .patches import FieldPatch
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ def resolve_tree(
     debug_consolver_smt_path: Path | None = None,
     reg_index=None,
     plugin_settings=None,
+    extra_patches: tuple[FieldPatch, ...] | None = None,
 ) -> TreeResolve:
     """求解频率图、调用插件参数推算并回放验证。
 
@@ -64,6 +66,7 @@ def resolve_tree(
         timeout_ms=solve_timeout_ms,
         debug_smt_path=debug_consolver_smt_path,
         reg_index=reg_index,
+        extra_patches=extra_patches,
     )
     if plugin_settings is None:
         from node.registry import default_plugin_settings
@@ -72,7 +75,7 @@ def resolve_tree(
 
     def failure_artifact(stage, error, **details):
         builder = _SmtBuilder(
-            tree, period_tolerance=period_tolerance, reg_index=reg_index
+            tree, period_tolerance=period_tolerance, reg_index=reg_index, extra_patches=extra_patches,
         )
         path = builder.failure_path(debug_consolver_smt_path)
         builder.write_debug(

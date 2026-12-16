@@ -6,12 +6,12 @@ from typing import TYPE_CHECKING, List, Sequence, Protocol
 from diagnostics import reg_location
 
 if TYPE_CHECKING:
-    from model.nodes import ExtraRegEntry, Tree
+    from model.nodes import Tree
     from .resolve import TreeResolve
 from node.errors import node_context
 from .c_expr import shift_operand
+from .patches import FieldPatch, visible_patches
 from load.regmodel import (
-    FieldRef,
     Reg,
     RegModelIndex,
     field_part_label,
@@ -85,16 +85,6 @@ class ConfigPlan:
     code: CodeSections = CodeSections()
 
 
-@dataclass
-class _FieldPatch:
-    """Pending field assignment before register-level merge."""
-
-    node_name: str
-    field_ref: FieldRef
-    value: int
-    note: str
-
-
 class SettingsView(Protocol):
     """Read-only access to settings declared by plugins."""
 
@@ -109,35 +99,20 @@ def _patch(
     value: int,
     note: str,
     reg_key: str | None = None,
-) -> _FieldPatch:
+) -> FieldPatch:
     location = reg_location(node_name, reg_key)
     ref = index.resolve(raw_path, location=location, operation="write")
     index.validate_value(ref, value, location=location)
-    return _FieldPatch(
+    return FieldPatch(
         node_name=node_name,
         field_ref=ref,
         value=value,
         note=note,
+        location=location,
     )
 
 
-def _extra_reg_patch(
-    index: RegModelIndex,
-    entry: ExtraRegEntry,
-    *,
-    idx: int,
-) -> _FieldPatch:
-    ref = index.resolve(entry.path, location=("extra_regs", idx, "path"), operation="write")
-    index.validate_value(ref, entry.value, location=("extra_regs", idx, "value"))
-    return _FieldPatch(
-        node_name="extra_regs",
-        field_ref=ref,
-        value=entry.value,
-        note=f"{entry.path}={entry.value}",
-    )
-
-
-def _patch_to_part_view(patch: _FieldPatch) -> FieldPartView:
+def _patch_to_part_view(patch: FieldPatch) -> FieldPartView:
     ref = patch.field_ref
     label = field_part_label(ref.field, ref.offset, ref.width)
     note = patch.note.strip() if patch.note else ""
@@ -155,32 +130,7 @@ def _patch_to_part_view(patch: _FieldPatch) -> FieldPartView:
     )
 
 
-def _step_parts(group: Sequence[_FieldPatch]) -> tuple[FieldPartView, ...]:
-    covered = 0
-    parts = []
-    for patch in reversed(group):
-        ref = patch.field_ref
-        mask = ref.effective_mask
-        visible = mask & ~covered
-        covered |= mask
-        if visible == mask:
-            parts.append(_patch_to_part_view(patch))
-            continue
-        while visible:
-            lsb = (visible & -visible).bit_length() - 1
-            end = lsb + 1
-            while visible & (1 << end):
-                end += 1
-            width = end - lsb
-            part_ref = replace(ref, offset=lsb - ref.field.lsb, width=width)
-            parts.append(_patch_to_part_view(replace(
-                patch, field_ref=part_ref, value=patch.value >> (lsb - ref.effective_lsb), note="",
-            )))
-            visible &= ~part_ref.effective_mask
-    return tuple(sorted(parts, key=lambda part: part.lsb))
-
-
-def merge_field_patches(patches: List[_FieldPatch]) -> List[RegWriteStep]:
+def merge_field_patches(patches: List[FieldPatch]) -> List[RegWriteStep]:
     """把 field 赋值合并为按 32 位寄存器的一次写。
 
     同一寄存器的多个 field 即使中间夹了其它寄存器，也合并到首次出现的位置。
@@ -189,7 +139,7 @@ def merge_field_patches(patches: List[_FieldPatch]) -> List[RegWriteStep]:
     if not patches:
         return []
 
-    by_reg: dict[str, list[_FieldPatch]] = {}
+    by_reg: dict[str, list[FieldPatch]] = {}
     for patch in patches:
         by_reg.setdefault(patch.field_ref.reg.path, []).append(patch)
 
@@ -200,7 +150,7 @@ def merge_field_patches(patches: List[_FieldPatch]) -> List[RegWriteStep]:
             RegWriteStep(
                 node_name=first_patch.node_name,
                 reg=first_patch.field_ref.reg,
-                parts=_step_parts(group),
+                parts=tuple(sorted(map(_patch_to_part_view, visible_patches(group)), key=lambda part: part.lsb)),
                 step_index=0,
             )
         )
@@ -290,7 +240,7 @@ def build_config_plan(
     index: RegModelIndex,
     settings: SettingsView,
     resolved: TreeResolve,
-    extra_regs: Sequence[ExtraRegEntry] = (),
+    extra_patches: Sequence[FieldPatch] = (),
 ) -> ConfigPlan:
     """Collect plugin contributions and merge ordinary register initialization."""
     nodes = tree.nodes_ordered
@@ -302,7 +252,7 @@ def build_config_plan(
     for node in groups.values():
         with node_context(node, "plan"):
             bundles.append(node.build_plan_group(nodes, index, resolved))
-    dev_patches: List[_FieldPatch] = []
+    dev_patches: List[FieldPatch] = []
     for node in sorted(nodes, key=lambda item: item.plan_priority):
         with node_context(node, "plan"):
             dev_patches.extend(
@@ -310,10 +260,9 @@ def build_config_plan(
             )
 
     dev_reg_paths = {patch.field_ref.reg.path for patch in dev_patches}
-    extra_only_patches: List[_FieldPatch] = []
-    extra_shared_patches: List[_FieldPatch] = []
-    for idx, entry in enumerate(extra_regs):
-        patch = _extra_reg_patch(index, entry, idx=idx)
+    extra_only_patches: List[FieldPatch] = []
+    extra_shared_patches: List[FieldPatch] = []
+    for patch in extra_patches:
         if patch.field_ref.reg.path in dev_reg_paths:
             extra_shared_patches.append(patch)
         else:

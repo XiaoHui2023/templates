@@ -28,6 +28,7 @@ from registers.plan import (
 from load.ralf_load import load_regmodel_from_ralf
 from load.regmodel import Reg, RegModelIndex
 from registers.resolve import TreeResolve, resolve_tree
+from registers.patches import FieldPatch, bind_extra_regs
 from load.tools import log_stage_done, log_stage_start
 
 _ModelCacheKey = tuple[str, str, tuple[str, ...], Path | None]
@@ -131,6 +132,7 @@ class Models(BaseModel):
 
     _regmodel: List[Reg] = PrivateAttr(default_factory=list)
     _reg_index: RegModelIndex | None = PrivateAttr(default=None)
+    _extra_patches: tuple[FieldPatch, ...] = PrivateAttr(default=())
     _tree: Tree | None = PrivateAttr(default=None)
     _tree_resolve: TreeResolve | None = PrivateAttr(default=None)
     _config_plan: ConfigPlan | None = PrivateAttr(default=None)
@@ -185,6 +187,7 @@ class Models(BaseModel):
         log_stage_done("models", "load", "regmodel", started_at, regs=len(regs))
         object.__setattr__(self, "_regmodel", regs)
         object.__setattr__(self, "_reg_index", index)
+        object.__setattr__(self, "_extra_patches", bind_extra_regs(index, self.extra_regs))
         return self
 
     @property
@@ -229,6 +232,7 @@ class Models(BaseModel):
                         s.debug_consolver_smt_path
                     ),
                     reg_index=self._reg_index,
+                    extra_patches=self._extra_patches,
                 )
             except RuntimeError as exc:
                 log_stage_done(
@@ -274,7 +278,7 @@ class Models(BaseModel):
                 self._reg_index,
                 s,
                 self.tree_resolve,
-                self.extra_regs,
+                self._extra_patches,
             )
             log_stage_done(
                 "models",

@@ -11,10 +11,11 @@ from load.regmodel import RegModelIndex, reg_bound_max
 from load.tools import consolver_path, run_consolver_solve
 from model.arithmetic import freq_tolerance_bounds
 from node.errors import graph_context, node_context
+from registers.patches import FieldPatch, bind_extra_regs, visible_patches
 
 from .freq_graph import Port, output_ports, parse_port_ref, required_frequencies
 from .nodes import Tree
-from .smt import act as _act, freq as _freq, safe_name, symbol
+from .smt import act as _act, bit_window, freq as _freq, safe_name, symbol
 from .solve_model import SolveModel
 
 
@@ -36,12 +37,14 @@ def solve_tree_with_consolver(
     timeout_ms: int | None = None,
     debug_smt_path: Path | None = None,
     reg_index: RegModelIndex | None = None,
+    extra_patches: tuple[FieldPatch, ...] | None = None,
 ) -> SolveModel:
     """求解插件生成的频率图，并在失败时保存可复现诊断。"""
     builder = _SmtBuilder(
         tree,
         period_tolerance=period_tolerance,
         reg_index=reg_index,
+        extra_patches=extra_patches,
     )
     smt2 = builder.render()
     if debug_smt_path is not None:
@@ -109,17 +112,22 @@ class _SmtBuilder:
         *,
         period_tolerance: float,
         reg_index: RegModelIndex | None,
+        extra_patches: tuple[FieldPatch, ...] | None = None,
     ) -> None:
         """绑定图、容差及可选寄存器索引。"""
         self.tree = tree
         self.required_freqs = required_frequencies(tree)
         self.tol_lo, self.tol_hi, self.tol_den = freq_tolerance_bounds(period_tolerance)
         self.reg_index = reg_index
+        if extra_patches is None:
+            extra_patches = bind_extra_regs(reg_index, tree.extra_regs) if reg_index is not None else ()
+        self.extra_patches = extra_patches
         self.constraints: list[NamedConstraint] = []
         self.decls: dict[str, str] = {}
         self.symbol_nodes: dict[str, set[str]] = {}
         self.controls: list[dict[str, object]] = []
         self.controls_by_symbol: dict[str, list[dict[str, object]]] = {}
+        self.extra_constraints: list[tuple[dict[str, object], str, int]] = []
         self.consumers: dict[Port, list[tuple[str, str]]] = {}
         for name, node in tree.nodes.items():
             for key, raw in node.input_refs().items():
@@ -326,10 +334,14 @@ class _SmtBuilder:
                     "symbol": symbol,
                     "encoding": expr,
                     "maximum": reg_bound_max(ref),
+                    "input_path": f"nodes[{name!r}]." + ("reg" if role == "reg" else f"regs.{role}"),
                 }
                 self.controls.append(control)
                 by_symbol.setdefault(symbol, []).append(control)
                 field_slices.setdefault(key[:2], {})[key[2:]] = symbol
+
+        if self.extra_patches:
+            self._collect_extra_constraints(field_slices)
 
         merged = False
         for field, slices in field_slices.items():
@@ -358,12 +370,36 @@ class _SmtBuilder:
         start = component[0][0]
         shared = symbol("register_slice", *field, str(start))
         for lsb, width, old_symbol in component:
-            offset = lsb - start
-            shifted = f"(div {shared} {1 << offset})" if offset else shared
+            window = bit_window(shared, lsb - start, width)
             for control in self.controls_by_symbol[old_symbol]:
                 control["symbol"] = shared
-                control["storage_expr"] = f"(mod {shifted} {1 << width})"
+                control["storage_expr"] = window
         return True
+
+    def _collect_extra_constraints(
+        self, field_slices: dict[tuple[str, str], dict[tuple[int, int], str]]
+    ) -> None:
+        by_field: dict[tuple[str, str], list[FieldPatch]] = {}
+        for patch in self.extra_patches:
+            ref = patch.field_ref
+            field = (ref.reg.path, ref.field.name)
+            if field in field_slices:
+                by_field.setdefault(field, []).append(patch)
+        for field, patches in by_field.items():
+            for patch in visible_patches(patches):
+                ref = patch.field_ref
+                for (lsb, width), name in field_slices[field].items():
+                    start = max(lsb, ref.effective_lsb)
+                    count = min(lsb + width, ref.effective_lsb + ref.effective_width) - start
+                    if count <= 0:
+                        continue
+                    # Equal slices already share a solver value; pin that value once.
+                    control = self.controls_by_symbol[name][0]
+                    expr = control["encoding"]
+                    if count != width:
+                        expr = bit_window(expr, start - lsb, count)
+                    value = (patch.value >> (start - ref.effective_lsb)) & ((1 << count) - 1)
+                    self.extra_constraints.append((control, f"(= {expr} {value})", patch.location[1]))
 
     def _shared_register_constraints(self) -> None:
         """使用已解析的字段生成无条件范围与共享编码约束。"""
@@ -376,10 +412,7 @@ class _SmtBuilder:
                 expr = node.control_domain(
                     self, role, control["encoding"], control["maximum"]
                 )
-            field_path = f"nodes[{name!r}]." + (
-                "reg" if role == "reg" else f"regs.{role}"
-            )
-            self._add(f"{name}__register_range__{role}", expr, paths=(field_path,))
+            self._add(f"{name}__register_range__{role}", expr, paths=(control["input_path"],))
         for symbol, controls in by_symbol.items():
             if len(controls) < 2:
                 continue
@@ -388,11 +421,15 @@ class _SmtBuilder:
             for control in controls:
                 name, role, expr = control["node"], control["role"], control["encoding"]
                 self.current_node = name
-                field_path = f"nodes[{name!r}]." + (
-                    "reg" if role == "reg" else f"regs.{role}"
-                )
                 self._add(
                     f"{name}__register_encoding__{role}",
                     f"(= {control.get('storage_expr', symbol)} {expr})",
-                    paths=(field_path,),
+                    paths=(control["input_path"],),
                 )
+        for control, expr, idx in self.extra_constraints:
+            self.current_node = control["node"]
+            self._add(
+                f"{self.current_node}__extra_register__{control['role']}",
+                expr,
+                paths=(control["input_path"], f"extra_regs[{idx}].path", f"extra_regs[{idx}].value"),
+            )

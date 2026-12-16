@@ -565,6 +565,17 @@ def step_terms(source: str) -> list[tuple[str, list[tuple[str, str]]]]:
             for name, expr in re.findall(r"\{\s*(REG_\w+_ADDR)\s*,([^}]+)\}", steps)]
 
 
+def step_word(output: Path, address: str) -> int:
+    source = (output / "pll_mini.c").read_text(encoding="utf-8")
+    words = [terms for name, terms in step_terms(source) if name == address]
+    if len(words) != 1:
+        raise ValueError(f"{address}: expected one write, got {words}")
+    word = 0
+    for value, shift in words[0]:
+        word |= int(value, 16) << int(shift)
+    return word
+
+
 def check_step_overlaps(executable: str, family: Path, work: Path) -> None:
     model = work / "step-overlaps.ralf"
     model.write_text(
@@ -645,19 +656,67 @@ def check_shared_control_slices(executable: str, family: Path, work: Path, data:
             continue
         if status:
             raise ValueError(f"{label}: {log}")
-        source = (output / "pll_mini.c").read_text(encoding="utf-8")
-        words = [terms for name, terms in step_terms(source) if name == "REG_BLK_DIV0_CTRL_ADDR"]
-        if len(words) != 1:
-            raise ValueError(f"{label}: expected one write, got {words}")
-        word = 0
-        for value, shift in words[0]:
-            word |= int(value, 16) << int(shift)
+        word = step_word(output, "REG_BLK_DIV0_CTRL_ADDR")
         if word >> 8 != expected:
             raise ValueError(f"{label}: expected field {expected}, got {word >> 8}")
         has_projection = "register_slice__" in smt.read_text(encoding="utf-8")
         if has_projection != (label == "compatible"):
             raise ValueError(f"{label}: the solver must only project distinct overlapping slices")
     return 1
+
+
+def check_solved_extra_regs(executable: str, family: Path, work: Path, data: dict) -> int:
+    div_field = "blk_div0.ctrl.div"
+    divider = {
+        "kind": "div", "source": "ref",
+        "regs": {"rst": "blk_div0.ctrl.rst", "div": f"{div_field}[3:0]"},
+    }
+    selector = {
+        "kind": "mux", "source": {"0": "ref", "1": "backup"},
+        "reg": "blk_mux_clk.sel.sel", "init_sel": 0,
+    }
+    cases = (
+        ("freq_conflict", divider, 12_000_000, [(f"{div_field}[1:0]", 2)], None),
+        ("source_conflict", selector, 24_000_000, [(selector["reg"], 1)], None),
+        ("ordered_bits", divider, 12_000_000,
+         [(f"{div_field}[3:0]", 3), (f"{div_field}[1:0]", 1)], 1),
+        ("compatible_bits", divider, 8_000_000, [(f"{div_field}[1:0]", 2)], 2),
+    )
+    rejected = 0
+    for label, control, frequency, extras, expected in cases:
+        config = work / f"solved-extra-{label}.json"
+        smt = config.with_suffix(".smt2")
+        config.write_text(json.dumps({
+            "ralf": data["ralf"],
+            "nodes": {
+                "ref": data["nodes"]["xtal"],
+                "backup": data["nodes"]["xtal"],
+                "control": control,
+                "out": {"kind": "clk", "source": "control", "freq": frequency},
+            },
+            "extra_regs": [{"path": path, "value": value} for path, value in extras],
+            "settings": {"debug_consolver_smt_path": smt.name},
+        }), encoding="utf-8")
+        output = work / config.stem
+        status, log = render(executable, family, config, output)
+        if expected is None:
+            if status != 1 or output.exists() or "solve/unsat" not in log:
+                raise ValueError(f"{label}: expected an unsatisfiable override: {log}")
+            payload = json.loads(smt.with_suffix(".json").read_text(encoding="utf-8"))
+            result = payload["result"]
+            required = {"extra_regs[0].path", "extra_regs[0].value",
+                        "nodes['control'].reg" if label == "source_conflict" else "nodes['control'].regs.div"}
+            conflicts = [row for row in result["conflicts"] if "__extra_register__" in row["rule"]]
+            if result["status"] != "unsat" or not any(required <= set(row["paths"]) for row in conflicts):
+                raise ValueError(f"{label}: missing winning override or node binding from diagnostic core")
+            rejected += 1
+            continue
+        if status:
+            raise ValueError(f"{label}: {log}")
+        word = step_word(output, "REG_BLK_DIV0_CTRL_ADDR")
+        if word >> 8 != expected:
+            raise ValueError(f"{label}: expected final control bits {expected}, got {word >> 8}")
+    return rejected
 
 
 def check_divider_load(executable: str, family: Path, work: Path, data: dict) -> None:
@@ -717,6 +776,7 @@ def main() -> None:
         word = independent.submit(check_register_word, executable, family, work, data)
         access = independent.submit(check_ralf_access, executable, family, work, data)
         shared_slices = independent.submit(check_shared_control_slices, executable, family, work, data)
+        solved_extras = independent.submit(check_solved_extra_regs, executable, family, work, data)
         diagnostics = [independent.submit(check, executable, family, work, data) for check in
                        (check_kind_diagnostics, check_logical_names, check_virtual_links,
                         check_located_graph_and_binding_errors,
@@ -752,6 +812,7 @@ def main() -> None:
         rejected += word.result()
         rejected += access.result()
         rejected += shared_slices.result()
+        rejected += solved_extras.result()
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 
 
