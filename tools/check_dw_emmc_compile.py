@@ -79,13 +79,29 @@ def compile_filelist(output, uvm, controller, *, bad_order=False):
         ral.write_text("\n".join(fixture_ral(controller)) + "\n", encoding="ascii")
         agent_source = (output / "component/agent.sv").read_text(encoding="utf-8")
         prefix = re.search(r"^class (\w+_)agent extends", agent_source, re.M)[1]
+        phase_override = ""
+        phase_use = ""
+        if (output / "top/link_clock_interface.sv").is_file():
+            phase_override = f"""class fixture_phase_callback extends {prefix}callback;
+    virtual task apply_link_phase(input int bus_speed_mode, input int frequency_hz,
+                                  input longint one_way_delay_fs);
+    endtask
+endclass
+"""
+            phase_use = f"""
+        phase_callback = phase_override;
+        phase_callback.apply_link_phase(0, 200000000, 350000);"""
+        phase_declarations = (
+            f"    {prefix}callback phase_callback;\n    fixture_phase_callback phase_override = new();\n"
+            if phase_override else ""
+        )
         top = work / "fixture_top.sv"
-        top.write_text(f"""module fixture_top;
+        top.write_text(f"""{phase_override}module fixture_top;
     {prefix}agent agent;
     {prefix}interface vif();
-    initial begin
+{phase_declarations}    initial begin
         agent = new();
-        agent.settings.vif = vif;
+        agent.settings.vif = vif;{phase_use}
         agent.sqr.rw_test();
     end
 endmodule

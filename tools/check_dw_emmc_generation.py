@@ -1,5 +1,6 @@
 """Check conditional DW eMMC products against their compile lists."""
 
+from concurrent.futures import ProcessPoolExecutor
 from itertools import product
 import json
 from pathlib import Path
@@ -65,6 +66,7 @@ def verify(files, controller, card, dma, clock):
     power_up = files["sequence/operation/power_up/op.sv"]
     switch_bus = files["sequence/flow/switch_bus.sv"]
     freq_set = files["sequence/operation/frequence_set/op.sv"]
+    callback = files["component/callback.sv"]
     service_path = "top/link_clock_interface.sv"
     if (service_path in sources) != (card == "emmc"):
         raise ValueError("link clock measurement service must only exist for eMMC")
@@ -90,17 +92,49 @@ def verify(files, controller, card, dma, clock):
                       r"p_sequencer\.set_frequence\(freq_set_request\.frequence\);", freq_set)
         or not re.search(r"link_delay_fs = p_sequencer\.vif\.monitor_if\.link_clock_if\.measured_delay_fs;\s*"
                          r"if \(link_delay_fs < 0\)\s*return;", freq_set)
-        or not re.search(r"one_way_deg = 360\.0 \* real'\(link_delay_fs\) \* real'\(frequency_hz\) / 1\.0e15;\s*"
-                         r"cb\.apply_link_phase\([^;]*one_way_deg, 2\.0 \* one_way_deg, applied\);", freq_set)
+        or not re.search(r"cb\.apply_link_phase\(int'\(ctx\.bus_speed_mode_cur\), frequency_hz, link_delay_fs\);"
+                         r"\s*endtask", freq_set)
         or freq_set.count("cb.apply_link_phase(") != 1
         or "apply_link_phase == local::auto_clock_phase;" not in phase_flow
         or speed_flow.count(phase_route) != 1
         or not re.search(r"freq_set_seq\.apply_link_phase = apply_link_phase;\s*`uvm_rand_send\(freq_set_seq\)", switch_bus)
     ):
         raise ValueError("link phase must use the frequency request before applying that same frequency")
+    if card == "emmc" and not re.search(
+        r'virtual task apply_link_phase\(\s*input int bus_speed_mode,\s*input int frequency_hz,'
+        r'\s*input longint one_way_delay_fs\s*\);\s*`uvm_fatal\("CLOCK_PHASE",'
+        r' "apply_link_phase callback must be overridden"\)\s*endtask', callback,
+    ):
+        raise ValueError("link phase callback must take only independent inputs and require a platform override")
     if card != "emmc" and any(re.search(r"\b(?:auto_clock_phase|apply_link_phase|measure_link_delay|measure_active_clock|link_clock_if|link_delay_fs)\b",
                                        files[path]) for path in sources):
         raise ValueError("phase code leaked outside eMMC")
+
+
+def build_profile(job):
+    """Render and elaborate a profile in its own directory and process."""
+    executable, work, (controller, card), dma, clock = job
+    name = f"{controller}-{card}-dma{int(dma)}-monitor{int(clock)}"
+    output = work / name
+    config = work / f"{name}.yaml"
+    config.write_text(json.dumps({"controller_ip": controller, "card_type": card, "enable_dma": dma,
+                                 "monitored_clocks": [{"name": CLOCK, "enable": clock}]}), encoding="utf-8")
+    result = subprocess.run([executable, str(FAMILY), str(config), str(output)],
+                            capture_output=True, timeout=25)
+    if result.returncode:
+        raise RuntimeError(f"{name}: {result.stderr.decode(errors='replace')}")
+    files = {p.relative_to(output).as_posix(): p.read_text(encoding="utf-8")
+             for p in output.rglob("*") if p.is_file()}
+    try:
+        verify(files, controller, card, dma, clock)
+    except ValueError as error:
+        raise ValueError(f"{name}: {error}") from error
+    uvm = toolchain()
+    compile_filelist(output, uvm, controller)
+    reorder_rejected = (controller, card, dma, clock) == ("mshc", "emmc", False, False)
+    if reorder_rejected:
+        compile_filelist(output, uvm, controller, bad_order=True)
+    return controller, card, dma, clock, name, files, reorder_rejected
 
 
 def main():
@@ -109,29 +143,12 @@ def main():
     self_test()
     order_self_test()
     executable = renderer()
-    uvm = toolchain()
-    with tempfile.TemporaryDirectory(prefix="dw-emmc-generation-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="dw-emmc-generation-") as temporary, \
+         ProcessPoolExecutor(max_workers=4) as pool:
         work = Path(temporary)
-        for (controller, card), dma, clock in product(CONTROLLERS, (False, True), (False, True)):
-            config = work / "input.yaml"
-            name = f"{controller}-{card}-dma{int(dma)}-monitor{int(clock)}"
-            output = work / name
-            config.write_text(json.dumps({"controller_ip": controller, "card_type": card, "enable_dma": dma,
-                                         "monitored_clocks": [{"name": CLOCK, "enable": clock}]}), encoding="utf-8")
-            result = subprocess.run([executable, str(FAMILY), str(config), str(output)],
-                                    capture_output=True, timeout=25)
-            if result.returncode:
-                raise RuntimeError(result.stderr.decode(errors="replace"))
-            files = {p.relative_to(output).as_posix(): p.read_text(encoding="utf-8")
-                     for p in output.rglob("*") if p.is_file()}
-            try:
-                verify(files, controller, card, dma, clock)
-            except ValueError as error:
-                raise ValueError(f"{name}: {error}") from error
-            compile_filelist(output, uvm, controller)
-            if (controller, card, dma, clock) == ("mshc", "emmc", False, False):
-                compile_filelist(output, uvm, controller, bad_order=True)
-                rejected += 1
+        jobs = ((executable, work, *profile) for profile in product(CONTROLLERS, (False, True), (False, True)))
+        for controller, card, dma, clock, name, files, reorder_rejected in pool.map(build_profile, jobs):
+            rejected += int(reorder_rejected)
             reports[name] = len(files)
             if not dma and not clock:
                 bad_order = files["all.f"].splitlines()
@@ -163,7 +180,14 @@ def main():
                             "remaining = settings.boot_cfg.power_up_time_ns * 1ns;")},
                         {"sequence/base.sv": files["sequence/base.sv"].replace(
                             "root_map.set_auto_predict(1);", "root_map.set_auto_predict(0);")},
-                        {freq_set: files[freq_set].replace("2.0 * one_way_deg", "one_way_deg")},
+                        {"component/callback.sv": files["component/callback.sv"].replace(
+                            "input longint one_way_delay_fs", "input longint one_way_delay_fs, output bit applied")},
+                        {"component/callback.sv": files["component/callback.sv"].replace(
+                            "input longint one_way_delay_fs", "input longint one_way_delay_fs, input longint period_fs")},
+                        {"component/callback.sv": files["component/callback.sv"].replace(
+                            '`uvm_fatal("CLOCK_PHASE", "apply_link_phase callback must be overridden")', "")},
+                        {freq_set: files[freq_set].replace(
+                            "frequency_hz, link_delay_fs);", "frequency_hz, 2 * link_delay_fs);")},
                         {freq_set: files[freq_set].replace(
                             "apply_measured_link_phase(freq_set_request.frequence);",
                             "apply_measured_link_phase(200000000);")},

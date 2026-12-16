@@ -18,7 +18,7 @@ class {{ class_prefix }}frequence_set_operation_seq extends {{ class_prefix }}ba
     // Applies a valid initialization measurement before changing frequency.
     extern task body();
 {%- if is_emmc %}
-    // Converts the cached propagation delay and invokes the platform callback.
+    // 将缓存的传播延迟交给平台回调。
     extern local task apply_measured_link_phase(input int frequency_hz);
 {%- endif %}
 
@@ -46,9 +46,7 @@ endtask
 task {{ class_prefix }}frequence_set_operation_seq::apply_measured_link_phase(input int frequency_hz);
     uvm_callback_iter#({{ class_prefix }}sequencer, {{ class_prefix }}callback) callbacks;
     {{ class_prefix }}callback cb;
-    longint period_fs, link_delay_fs;
-    real one_way_deg;
-    bit applied;
+    longint link_delay_fs;
 
     link_delay_fs = p_sequencer.vif.monitor_if.link_clock_if.measured_delay_fs;
     if (link_delay_fs < 0)
@@ -64,11 +62,7 @@ task {{ class_prefix }}frequence_set_operation_seq::apply_measured_link_phase(in
         return;
     end
 
-    period_fs = 64'sd1_000_000_000_000_000 / longint'(frequency_hz);
-    one_way_deg = 360.0 * real'(link_delay_fs) * real'(frequency_hz) / 1.0e15;
-    cb.apply_link_phase(int'(ctx.bus_speed_mode_cur), period_fs, one_way_deg, 2.0 * one_way_deg, applied);
-    if (!applied)
-        `uvm_error("CLOCK_PHASE", "callback did not apply the joint phase adjustment")
+    cb.apply_link_phase(int'(ctx.bus_speed_mode_cur), frequency_hz, link_delay_fs);
 endtask
 {%- endif %}
 

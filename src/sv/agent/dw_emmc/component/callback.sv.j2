@@ -17,15 +17,13 @@ class {{ class_prefix }}callback extends uvm_callback;
     extern virtual task cpu_write(input bit[63:0] addr, input bit[31:0] data, input uvm_path_e path);
 {%- if is_emmc %}
 
-    // Applies clock corrections before set_frequence; period_fs is the target period.
+    // 在设置目标频率前配置平台相位。
     virtual task apply_link_phase(
         input int bus_speed_mode,
-        input longint period_fs,
-        input real one_way_deg,
-        input real estimated_round_trip_deg,
-        output bit applied
+        input int frequency_hz,
+        input longint one_way_delay_fs
     );
-        applied = 0;
+        `uvm_fatal("CLOCK_PHASE", "apply_link_phase callback must be overridden")
     endtask
 {%- endif %}
 endclass
