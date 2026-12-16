@@ -123,7 +123,7 @@ mux 的选择值来自 source 的实际键集合。键使用非负整数的十�
 
 #### 虚拟连线
 
-`from` 只转接 `source`。下面的 `leaf` 会直接连接 `xtal`；不会生成 `ref_link` 的实例、接口或寄存器绑定。
+`from` 只转接 `source`。通过 `reg`、`regs` 或 `output_regs` 添加寄存器绑定会报错。下面的 `leaf` 直接连接 `xtal`，不生成 `ref_link` 实例或接口。
 
 ```yaml
 nodes:

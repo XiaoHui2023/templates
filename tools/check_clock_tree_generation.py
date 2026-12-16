@@ -116,7 +116,8 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
     nodes = {"root": root, "sel_node": mux, "leaf": leaf}
     root_alias = "root/core\nlink"
     aliases = {
-        root_alias: {"kind": "from", "source": "root[core]", "path": "unused.path"},
+        root_alias: {"kind": "from", "source": "root[core]", "path": "unused.path",
+                     "control_connections": {"enable": "not_a_binding"}},
         "routes": {"kind": "from", "outputs": ["cpu", "bus"],
                    "source": {"cpu": root_alias, "bus": "root[bus]"}},
         "unused": {"kind": "from", "source": "root[bus]"},
@@ -168,8 +169,34 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
                                                         for key, change in edits.items()}}
         result = render(executable, work, f"bad-rewrite-{i}", data)
         output = diagnostics(result)
-        if not result.returncode or message not in output or "ValidationError" not in output:
+        if (not result.returncode or (work / f"bad-rewrite-{i}").exists()
+                or message not in output or "ValidationError" not in output):
             raise ValueError(f"expected graph error {message}: {output}")
+
+    authority = work / "virtual-authority.json"
+    named_link = {"kind": "from", "outputs": ["cpu"], "source": {"cpu": "root[core]"}}
+    authority.write_text(
+        json.dumps(nodes | {"link_0": {"kind": "from", "source": "root[core]"}, "routes": named_link}),
+        encoding="utf-8",
+    )
+    binding_cases = (
+        ("link_0", "reg", {"reg": "control.field"}),
+        ("link_0", "regs.sel", {"regs": {"sel": "control.field"}}),
+        ("routes", "output_regs.cpu.sel", {"output_regs": {"cpu": {"sel": "control.field"}}}),
+    )
+    for i, (node, field, binding) in enumerate(binding_cases):
+        name = f"virtual-binding-{i}"
+        overlay = work / f"{name}-overlay.json"
+        overlay.write_text(json.dumps({node: binding}), encoding="utf-8")
+        config = work / f"{name}.yaml"
+        config.write_text(f"settings: {json.dumps(settings)}\n"
+                          f"nodes: !include {authority.name} {overlay.name}\n", encoding="utf-8")
+        result = render(executable, work, name, config)
+        output = diagnostics(result)
+        markers = (f"nodes.{node}.{field}", "register_binding", overlay.name, "control.field")
+        if (result.returncode != 1 or (work / name).exists()
+                or any(marker not in output for marker in markers)):
+            raise ValueError(f"expected a located virtual register binding error: {output}")
 
     external = nodes | {"external": {"kind": "my_sv_plugin", "source": "root[bus]"}}
     for name, graph in (("opaque-plain", external),
@@ -181,7 +208,7 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
     plain = read_output(work / "opaque-plain")
     if plain != read_output(work / "opaque-metadata") or "clk_tree_my_sv_plugin external;" not in plain["node/base/tree.sv"]:
         raise ValueError("SV-only nodes must ignore metadata and keep their declared class reference")
-    return len(invalid) + 1
+    return len(invalid) + len(binding_cases) + 1
 
 
 def check_external_graph(executable: str, work: Path) -> int:
