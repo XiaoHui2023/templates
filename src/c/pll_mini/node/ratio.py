@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Dict, Optional
 
+from diagnostics import field_error
 from model.freq_graph import Port, parent_port_for_child
 from model.smt import act as _act
 from model.smt import freq as _freq
@@ -113,6 +114,10 @@ class QuotientNode(NodeBase):
                 )
         if self.fixed_required and self.ratio is None:
             raise ValueError(f"nodes[{name!r}].ratio is required")
+        if self.source and self.ratio is None and not self.regs:
+            raise field_error(
+                ("source",), "register_binding", "有前级的分频节点须指定 regs 或固定 ratio", self.source,
+            )
         if self.ratio is not None:
             if (
                 self.configured_maximum is not None

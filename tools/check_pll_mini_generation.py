@@ -925,6 +925,25 @@ def check_divider_load(executable: str, family: Path, work: Path, data: dict) ->
         raise ValueError("incorrect DTO load control")
 
 
+def check_ratio_binding(executable: str, family: Path, work: Path, data: dict) -> int:
+    config = work / "ratio-binding.yaml"
+    source = work / "ratio-binding-nodes.json"
+    config.write_text(f"ralf: {json.dumps(data['ralf'])}\nnodes: !include {source.name}\n", encoding="utf-8")
+    for kind in ("div_n", "dto_n"):
+        nodes = {
+            "ref": {"kind": "source", "freq": 24_000_000},
+            "divider": {"kind": kind, "source": "ref", "control_connections": {"div_cfg": "metadata"}},
+            "out": {"kind": "clk", "source": "divider", "freq": 12_000_000},
+        }
+        source.write_text(json.dumps(nodes), encoding="utf-8")
+        output = work / f"{kind}-without-ratio-binding"
+        status, log = render(executable, family, config, output)
+        markers = ("ValidationError", "nodes.divider.source", "register_binding", source.name)
+        if status != 1 or output.exists() or any(marker not in log for marker in markers):
+            raise ValueError(f"expected a missing {kind} ratio binding to be rejected: {log}")
+    return 2
+
+
 def check_dto_quantization(executable: str, family: Path, work: Path, data: dict, *,
                            init_ratio: int | None) -> int:
     dto = {"kind": "dto_n", "source": "dto_ref", "regs": {
@@ -1000,7 +1019,7 @@ def main() -> None:
         diagnostics = [independent.submit(check, executable, family, work, data) for check in
                        (check_kind_diagnostics, check_logical_names, check_virtual_links,
                         check_located_graph_and_binding_errors, check_mux_input_numbers,
-                        check_node_metadata)]
+                        check_node_metadata, check_ratio_binding)]
         load_protocol = independent.submit(check_divider_load, executable, family, work, data)
         overlaps = independent.submit(check_step_overlaps, executable, family, work)
         config = work / "input.json"

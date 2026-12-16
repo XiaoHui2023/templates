@@ -209,7 +209,7 @@ gate 在本工具中必定开启，不接受 `open` 字段；寄存器开启极�
 | `source` | `str` | | 前级引用。 |
 | `ratio` | `int` | | 固定分频比，不配置寄存器；`div_r` 必填，其它型号上限为 64。 |
 | `init_ratio` | `int` | | 可编程初始分频比，不与 `ratio` 共用；同时填写 `regs`。 |
-| `regs` | `dict` | `{}` | 键由 `div_kind` 决定；`div_r` 保持为空。 |
+| `regs` | `dict` | `{}` | 键由 `div_kind` 决定。有 `source` 且未填写 `ratio` 时必填。`div_r` 保持为空。 |
 
 #### div / div_n
 
