@@ -359,7 +359,7 @@ def check_binding_locations(executable: str, work: Path) -> int:
     return len(invalid)
 
 
-def check_optional_load(executable: str, work: Path) -> None:
+def check_optional_load(executable: str, work: Path) -> int:
     nodes = {"xtal": {"kind": "source", "frequence": 24_000_000}}
     for name, roles in (("div", ("div",)), ("dto", ("step", "bypass"))):
         for mode, extra_roles in (("direct", ()), ("latched", ("load",))):
@@ -368,9 +368,12 @@ def check_optional_load(executable: str, work: Path) -> None:
                 "kind": f"div_{name}", "source": "xtal",
                 "regs": {role: f"{node}_ctrl.{role}" for role in ("rst", *roles, *extra_roles)},
             }
-    result = render(executable, work, "divider-load", {
+    for limit in (128, 32_768):
+        nodes[f"wide_{limit}"] = nodes["direct_div"] | {"max_ratio": limit, "ratio": limit}
+    data = {
         "settings": {"class_regmodel": "regmodel_t", "direct_config": True}, "nodes": nodes,
-    })
+    }
+    result = render(executable, work, "divider-load", data)
     if result.returncode:
         raise ValueError(diagnostics(result))
     tree = read_output(work / "divider-load")["node/base/tree.sv"]
@@ -378,6 +381,23 @@ def check_optional_load(executable: str, work: Path) -> None:
         if (f"direct_{name}.f_rst" not in tree or f"direct_{name}.f_load" in tree
                 or f"latched_{name}.f_load" not in tree):
             raise ValueError(f"incorrect optional load bindings for {name}")
+    for limit in (128, 32_768):
+        if f"wide_{limit}.max_ratio = {limit};" not in tree:
+            raise ValueError(f"divider limit {limit} was not emitted")
+    invalid = (
+        ({"max_ratio": "128"}, "nodes.wide_128.max_ratio", "int_type"),
+        ({"max_ratio": 0}, "nodes.wide_128.max_ratio", "greater_than_equal"),
+        ({"ratio": 129}, "nodes.wide_128.ratio", "ratio_range"),
+    )
+    for i, (updates, loc, error) in enumerate(invalid):
+        name = f"divider-envelope-invalid-{i}"
+        result = render(executable, work, name, data | {
+            "nodes": nodes | {"wide_128": nodes["wide_128"] | updates},
+        })
+        log = diagnostics(result)
+        if result.returncode != 1 or (work / name).exists() or loc not in log or error not in log:
+            raise ValueError(f"expected a located divider range error: {log}")
+    return len(invalid)
 
 
 def main() -> None:
@@ -407,14 +427,14 @@ def main() -> None:
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)
         rejected_bindings = check_binding_locations(executable, work)
-        check_optional_load(executable, work)
+        rejected_dividers = check_optional_load(executable, work)
         rejected_rewrites = check_graph_rewrite(executable, work)
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)
     print(json.dumps({"passed": True, "family": FAMILY,
                       "profiles": {name: len(products) for name, products in results.items()},
                       "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields
-                      + rejected_external + rejected_bindings + rejected_rewrites}))
+                      + rejected_external + rejected_bindings + rejected_rewrites + rejected_dividers}))
 
 
 if __name__ == "__main__":
