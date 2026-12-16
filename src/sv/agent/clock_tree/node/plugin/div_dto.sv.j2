@@ -9,10 +9,12 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
     {{ settings.class_prefix }}reg f_step;
     localparam int STEP_WIDTH = 25;
     localparam longint STEP_MODULUS = 64'sd1 << STEP_WIDTH;
+    protected int bound_min_ratio;
 
     constraint cst_dto {
         _resolved_ratio > 0;
-        _resolved_ratio <= (1 << 25);
+        _resolved_ratio <= STEP_MODULUS;
+        _resolved_ratio != 1 -> _resolved_ratio >= bound_min_ratio;
     }
 
     // Initializes the DTO control fields.
@@ -23,6 +25,23 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
         f_load = new();
         f_bypass = new();
         f_step = new();
+        bound_min_ratio = 2;
+    endfunction
+
+    protected function longint step_limit_for_width(int width);
+        if (width < 1 || width > 32) begin
+            `uvm_fatal("CLK_TREE", $sformatf(
+                "dto %s step binding width %0d outside [1,32]", get_name(), width))
+            return 0;
+        end
+        return width < STEP_WIDTH ? (64'sd1 << width) : STEP_MODULUS;
+    endfunction
+
+    virtual function void post_register_bind();
+        longint limit;
+        limit = f_step.is_bound()
+            ? step_limit_for_width({{ settings.class_prefix }}reg_field_width(f_step)) : STEP_MODULUS;
+        bound_min_ratio = limit > 0 ? int'(STEP_MODULUS / limit) + 1 : int'(STEP_MODULUS) + 1;
     endfunction
 
     // Returns the folded accumulator frequency, or the input when bypassed.
@@ -89,12 +108,9 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
             return;
         end
         width = {{ settings.class_prefix }}reg_field_width(f_step);
-        if (width < 1 || width > 32) begin
-            `uvm_fatal("CLK_TREE", $sformatf(
-                "dto %s step binding width %0d outside [1,32]", get_name(), width))
+        step_limit = step_limit_for_width(width);
+        if (step_limit == 0)
             return;
-        end
-        step_limit = width < STEP_WIDTH ? (64'sd1 << width) : STEP_MODULUS;
         if (step_value < 0 || step_value >= step_limit) begin
             `uvm_fatal("CLK_TREE", $sformatf(
                 "dto %s step %0d outside 25-bit range or %0d-bit binding", get_name(), step_value, width))

@@ -376,7 +376,8 @@ def check_optional_load(executable: str, work: Path) -> int:
     result = render(executable, work, "divider-load", data)
     if result.returncode:
         raise ValueError(diagnostics(result))
-    tree = read_output(work / "divider-load")["node/base/tree.sv"]
+    generated = read_output(work / "divider-load")
+    tree = generated["node/base/tree.sv"]
     for name in ("div", "dto"):
         if (f"direct_{name}.f_rst" not in tree or f"direct_{name}.f_load" in tree
                 or f"latched_{name}.f_load" not in tree):
@@ -384,6 +385,11 @@ def check_optional_load(executable: str, work: Path) -> int:
     for limit in (128, 32_768):
         if f"wide_{limit}.max_ratio = {limit};" not in tree:
             raise ValueError(f"divider limit {limit} was not emitted")
+    if ("nodes[i].post_register_bind();" not in tree
+            or "_resolved_ratio <= bound_max_ratio;" not in generated["node/plugin/div_div.sv"]
+            or "_resolved_ratio != 1 -> _resolved_ratio >= bound_min_ratio;"
+            not in generated["node/plugin/div_dto.sv"]):
+        raise ValueError("divider solving did not account for the bound register width")
     invalid = (
         ({"max_ratio": "128"}, "nodes.wide_128.max_ratio", "int_type"),
         ({"max_ratio": 0}, "nodes.wide_128.max_ratio", "greater_than_equal"),
