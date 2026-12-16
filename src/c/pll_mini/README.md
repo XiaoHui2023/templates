@@ -207,7 +207,8 @@ gate 在本工具中必定开启，不接受 `open` 字段；寄存器开启极�
 | `kind` | `str` | `div` | |
 | `div_kind` | `str` | `div` | 取 `div`、`div_n`、`dto`、`dto_n`、`div_r`。 |
 | `source` | `str` | | 前级引用。 |
-| `ratio` | `int` | | 固定分频比，不配置寄存器；`div_r` 必填，其它型号上限为 64。 |
+| `ratio` | `int` | | 固定分频比，不配置寄存器。`div_r` 必填；`dto`、`dto_n` 的固定比值上限为 64。 |
+| `max_ratio` | `int` | 64 | 仅用于 `div`、`div_n`，限制固定、初始和求解的分频比。有寄存器时，写入 `regs.div` 的值是分频比减 1，不得超过字段能表示的范围。 |
 | `init_ratio` | `int` | | 可编程初始分频比，不与 `ratio` 共用；同时填写 `regs`。 |
 | `regs` | `dict` | `{}` | 键由 `div_kind` 决定。有 `source` 且未填写 `ratio` 时必填。`div_r` 保持为空。 |
 

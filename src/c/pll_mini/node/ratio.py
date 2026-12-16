@@ -35,6 +35,10 @@ class QuotientNode(NodeBase):
 
     plan_priority = 10
 
+    def ratio_upper_bounds(self) -> tuple[int, int | None]:
+        """Return the programmable and fixed ratio limits."""
+        return self.maximum_ratio, self.configured_maximum
+
     @classmethod
     def terminal_demand_from_config(cls, value, *, frequency: bool) -> bool:
         init = value.get("init_ratio") if isinstance(value, dict) else value.init_ratio
@@ -59,7 +63,7 @@ class QuotientNode(NodeBase):
         """保留已求解分频比，不替换非法配置值。"""
         ratio = self.ratio or model.values(self.name).get("ratio", 0)
         minimum = self.minimum_ratio
-        maximum = self.maximum_ratio
+        maximum, _ = self.ratio_upper_bounds()
         if (
             type(ratio) is not int
             or ratio < minimum
@@ -104,13 +108,14 @@ class QuotientNode(NodeBase):
     @model_validator(mode="after")
     def _validate_ratio_registers(self, info: ValidationInfo):
         name = _validation_node_name(self, info)
+        programmable_maximum, configured_maximum = self.ratio_upper_bounds()
         if self.init_ratio is not None:
             if not self.regs or self.ratio is not None:
                 raise ValueError(f"nodes[{name!r}].init_ratio requires regs and no fixed ratio")
-            if not self.minimum_ratio <= self.init_ratio <= self.maximum_ratio:
-                raise ValueError(
-                    f"nodes[{name!r}].init_ratio must be in "
-                    f"{self.minimum_ratio}..{self.maximum_ratio}"
+            if not self.minimum_ratio <= self.init_ratio <= programmable_maximum:
+                raise field_error(
+                    ("init_ratio",), "ratio_range",
+                    f"init_ratio must be in {self.minimum_ratio}..{programmable_maximum}", self.init_ratio,
                 )
         if self.fixed_required and self.ratio is None:
             raise ValueError(f"nodes[{name!r}].ratio is required")
@@ -120,11 +125,12 @@ class QuotientNode(NodeBase):
             )
         if self.ratio is not None:
             if (
-                self.configured_maximum is not None
-                and self.ratio > self.configured_maximum
+                configured_maximum is not None
+                and self.ratio > configured_maximum
             ):
-                raise ValueError(
-                    f"nodes[{name!r}].ratio must not exceed {self.configured_maximum}"
+                raise field_error(
+                    ("ratio",), "ratio_range",
+                    f"ratio must not exceed {configured_maximum}", self.ratio,
                 )
             if self.regs:
                 raise ValueError(f"nodes[{name!r}].regs must be empty with fixed ratio")
@@ -139,7 +145,7 @@ def add_node_constraints(builder, name: str, node) -> None:
     ratio = builder.variable(name, "ratio")
     builder._declare(ratio, "Int")
     minimum = node.minimum_ratio
-    maximum = node.maximum_ratio
+    maximum, _ = node.ratio_upper_bounds()
     upper = (
         f"(= {ratio} {node.ratio})"
         if node.ratio is not None

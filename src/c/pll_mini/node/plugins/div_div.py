@@ -13,8 +13,6 @@ from node.ratio import QuotientNode
 
 class DivDivNode(QuotientNode):
     minimum_ratio = 1
-    maximum_ratio = 64
-    configured_maximum = 64
     reg_keys = frozenset(("rst", "div"))
     optional_reg_keys = frozenset(("load",))
     input_forms = (
@@ -27,6 +25,10 @@ class DivDivNode(QuotientNode):
     div_kind: Literal["div", "div_n"] = Field(
         default="div", description="Device variant"
     )
+    max_ratio: int = Field(default=64, ge=1, le=1 << 30, strict=True)
+
+    def ratio_upper_bounds(self) -> tuple[int, int]:
+        return self.max_ratio, self.max_ratio
 
     def control_encodings(self, builder):
         if self.ratio is not None or not self.regs:
@@ -38,7 +40,7 @@ class DivDivNode(QuotientNode):
         if role == "div":
             return (
                 "true"
-                if maximum >= 63
+                if maximum >= self.max_ratio - 1
                 else f"(<= {builder.variable(self.name, 'ratio')} {maximum + 1})"
             )
         return super().control_domain(builder, role, encoding, maximum)

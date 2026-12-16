@@ -1095,6 +1095,46 @@ def check_divider_load(executable: str, family: Path, work: Path, data: dict) ->
         raise ValueError("incorrect DTO load control")
 
 
+def check_divider_max_ratio(executable: str, family: Path, work: Path, data: dict) -> int:
+    model = work / "divider-envelope.ralf"
+    model.write_text(
+        "block divider { bytes 4; register control @'h0 { bytes 4;"
+        " field rst @0 { bits 1; access rw; } field div @1 { bits 15; access rw; } } }\n",
+        encoding="utf-8",
+    )
+    divider = {"kind": "div_n", "source": "ref", "regs": {
+        "rst": "divider.control.rst", "div": "divider.control.div",
+    }}
+    config = work / "divider-envelope.json"
+    cases = (
+        ("identity", 128, {"init_ratio": 1}, 1, ()),
+        ("seven-bit", 128, {}, 128, ()),
+        ("fifteen-bit", 32_768, {"init_ratio": 32_768}, 32_768, ()),
+        ("limit", 128, {"init_ratio": 129}, 128, ("nodes.div.init_ratio", "ratio_range")),
+        ("width", 32_768, {"init_ratio": 32_768,
+          "regs": divider["regs"] | {"div": "divider.control.div[13:0]"}},
+         32_768, ("solve/unsat", "div")),
+    )
+    for label, maximum, overrides, ratio, markers in cases:
+        output = work / f"divider-envelope-{label}"
+        config.write_text(json.dumps({
+            "ralf": model.name,
+            "nodes": {
+                "ref": data["nodes"]["xtal"] | {"freq": 32_768_000},
+                "div": divider | {"max_ratio": maximum} | overrides,
+                "out": {"kind": "clk", "source": "div", "freq": 32_768_000 // ratio},
+            },
+            "settings": {"period_tolerance": 0},
+        }), encoding="utf-8")
+        status, log = render(executable, family, config, output)
+        if markers:
+            if status != 1 or output.exists() or any(marker not in log for marker in markers):
+                raise ValueError(f"expected divider range rejection ({label}): {log}")
+        elif status or step_word(output, "REG_DIVIDER_CONTROL_ADDR") != 1 | ((ratio - 1) << 1):
+            raise ValueError(f"divider did not encode ratio {ratio} as N-1: {log}")
+    return sum(bool(case[-1]) for case in cases)
+
+
 def check_ratio_binding(executable: str, family: Path, work: Path, data: dict) -> int:
     config = work / "ratio-binding.yaml"
     source = work / "ratio-binding-nodes.json"
@@ -1224,7 +1264,8 @@ def main() -> None:
                        (check_kind_diagnostics, check_logical_names,
                         check_located_graph_and_binding_errors, check_mux_input_numbers,
                         check_node_metadata, check_ratio_binding, check_pll_shared_write,
-                        check_pll_narrow_coefficients, check_pll_address_aliases)]
+                        check_pll_narrow_coefficients, check_pll_address_aliases,
+                        check_divider_max_ratio)]
         load_protocol = independent.submit(check_divider_load, executable, family, work, data)
         overlaps = independent.submit(check_step_overlaps, executable, family, work)
         config = work / "input.json"
