@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Sequence
 
-from load.regmodel import RegModelIndex, validate_field_value
+from diagnostics import reg_location
+from load.regmodel import RegModelIndex
 from node.base import NodeBase
 from node.synthesis import SynthesizedNode
 from node.errors import node_context
@@ -252,7 +253,7 @@ def keys_slot_specs(
     for key in keys:
         ref = index.resolve(
             node.regs[key],
-            ctx=f"program node {node.name!r} regs[{key!r}]",
+            location=reg_location(node.name, key),
         )
         reg_path = ref.reg.path
         if reg_path not in keys_by_reg:
@@ -305,7 +306,7 @@ def group_reg_write_templates(
     for key in keys:
         ref = index.resolve(
             template_node.regs[key],
-            ctx=f"program node {template_node.name!r} regs[{key!r}]",
+            location=reg_location(template_node.name, key),
         )
         reg_path = ref.reg.path
         part = WritePartTemplate(
@@ -352,7 +353,7 @@ def _slot_macro_maps(
         for slot_id, keys in slot_specs:
             ref = index.resolve(
                 node.regs[keys[0]],
-                ctx=f"program node {node.name!r} regs[{keys[0]!r}]",
+                location=reg_location(node.name, keys[0]),
             )
             macros[slot_id] = ref.reg.addr_macro
         maps.append(macros)
@@ -468,7 +469,7 @@ def _instance_addr_args_by_slots(
             )
         ref = index.resolve(
             node.regs[keys[0]],
-            ctx=f"program node {node.name!r} regs[{keys[0]!r}]",
+            location=reg_location(node.name, keys[0]),
         )
         args.append(ref.reg.addr_macro)
     return tuple(args)
@@ -502,10 +503,10 @@ def build_program(
         keys_by_register = {}
         with node_context(node, "plan"):
             for key in sorted(node.regs):
-                ctx = f"nodes[{node.name!r}].regs.{key}"
-                ref = index.resolve(node.regs[key], ctx=ctx)
+                location = reg_location(node.name, key)
+                ref = index.resolve(node.regs[key], location=location)
                 if key in cfg:
-                    validate_field_value(ref, cfg[key], ctx=ctx)
+                    index.validate_value(ref, cfg[key], location=location)
                 fields.append((key, ref.effective_lsb, ref.effective_width))
                 keys_by_register.setdefault(ref.reg.path, set()).add(key)
         layout = (
@@ -541,7 +542,7 @@ def build_program(
             for node in nodes:
                 for key in write_keys:
                     index.resolve(
-                        node.regs[key], ctx=f"nodes[{node.name!r}].regs.{key}",
+                        node.regs[key], location=reg_location(node.name, key),
                         operation="read-modify-write",
                     )
         write_templates, addr_params, addr_param_slot_ids = (

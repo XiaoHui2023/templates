@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from diagnostics import InputLocation, field_error
 from node.base import NodeBase
 
-from .source_ref import parse_source_endpoint, validate_source_ref
+from .source_ref import checked_source_endpoint, source_location, validate_source_ref
 
 
 def resolve_virtual_outputs(
@@ -21,29 +22,31 @@ def resolve_virtual_outputs(
     physical = {name: node for name, node in nodes.items() if name not in redirects}
     resolved: dict[tuple[str, str], str | None] = {}
 
-    def resolve(name: str, output: str, context: str, *, required: bool) -> str | None:
+    def resolve(name: str, output: str, location: InputLocation, reference: str, *, required: bool) -> str | None:
         key = (name, output)
         chain: set[tuple[str, str]] = set()
         while key not in resolved:
             alias, port = key
-            alias_context = f"nodes[{alias!r}].source[{port!r}]"
+            alias_location = source_location(nodes[alias], port)
             if key in chain:
-                raise ValueError(f"{alias_context}: virtual source cycle (from {context})")
+                raise field_error(alias_location, "clock_topology", "virtual source cycle", redirects[alias][port])
             chain.add(key)
             if key in removed_ports:
                 if not required:
                     endpoint = None
                     break
-                raise ValueError(f"{context}: virtual node {alias!r} output {port!r} was excluded")
+                raise field_error(location, "clock_topology",
+                                  f"virtual node {alias!r} output {port!r} was excluded", reference)
             raw = redirects[alias].get(port)
             if raw is None:
-                raise ValueError(f"{context}: virtual node {alias!r} has no output {port!r}")
-            peer, group = parse_source_endpoint(raw, ctx=alias_context)
+                raise field_error(location, "clock_topology",
+                                  f"virtual node {alias!r} has no output {port!r}", reference)
+            peer, group = checked_source_endpoint(raw, alias_location)
             if peer not in redirects:
                 if peer in omitted and not required:
                     endpoint = None
                     break
-                validate_source_ref(raw, physical, ctx=alias_context)
+                validate_source_ref(raw, physical, location=alias_location)
                 endpoint = f"{peer}[{group}]" if group else peer
                 break
             key = (peer, group)
@@ -56,10 +59,10 @@ def resolve_virtual_outputs(
         refs = node.input_refs()
         replacements = {}
         for key, raw in refs.items():
-            context = f"nodes[{name!r}].source[{key!r}]"
-            peer, port = parse_source_endpoint(raw, ctx=context)
+            location = source_location(node, key)
+            peer, port = checked_source_endpoint(raw, location)
             if peer in redirects:
-                replacement = resolve(peer, port, context, required=True)
+                replacement = resolve(peer, port, location, raw, required=True)
                 assert replacement is not None
                 replacements[key] = replacement
         if replacements:
@@ -67,7 +70,7 @@ def resolve_virtual_outputs(
 
     # Still diagnose malformed dormant links, except those cut by exclusion.
     for name, outputs in redirects.items():
-        for output in outputs:
+        for output, raw in outputs.items():
             if (name, output) not in resolved:
-                resolve(name, output, f"nodes[{name!r}].source[{output!r}]", required=False)
+                resolve(name, output, source_location(nodes[name], output), raw, required=False)
     return physical

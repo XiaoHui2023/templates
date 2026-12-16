@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from diagnostics import reg_location
 from model.arithmetic import freq_within_tolerance
 from reg_paths import reg_key_to_c_ident
 from registers.program import (
@@ -84,7 +85,7 @@ class PllDwNode(SynthesizedNode):
         keys_by_reg: dict[str, list[str]] = {}
         for key in PLL_DW_ORDER:
             ref = index.resolve(
-                self.regs[key], ctx=f"pll self {self.name!r} regs[{key!r}]"
+                self.regs[key], location=reg_location(self.name, key)
             )
             reg_path = ref.reg.path
             if reg_path not in keys_by_reg:
@@ -197,7 +198,7 @@ def _dw_write_templates(
         for key in keys:
             ref = index.resolve(
                 template_node.regs[key],
-                ctx=f"pll node {template_node.name!r} regs[{key!r}]",
+                location=reg_location(template_node.name, key),
             )
             reg_path = ref.reg.path
             parts.append(

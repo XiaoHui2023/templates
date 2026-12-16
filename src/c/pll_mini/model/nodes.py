@@ -13,10 +13,11 @@ from pydantic import (
     model_validator,
 )
 from pydantic_core import InitErrorDetails, PydanticCustomError
+from diagnostics import field_error
 from node.base import NodeBase
 from node.registry import PLUGIN_TYPES, normalize_node_item, parse_node
 from model.graph_rewrite import resolve_virtual_outputs
-from model.source_ref import parse_source_endpoint, validate_node_name, validate_nodes_source_refs
+from model.source_ref import parse_source_endpoint, source_location, validate_node_name, validate_nodes_source_refs
 from reg_paths import validate_reg_path
 
 Node = SerializeAsAny[NodeBase]
@@ -312,4 +313,8 @@ def validate_nodes_graph(nodes: Dict[str, Node]) -> None:
                 if peer in remaining
             )
         cycle = chain[chain.index(current) :] + [current]
-        raise ValueError("nodes.source 存在循环引用: " + " -> ".join(cycle))
+        node = nodes[cycle[0]]
+        key, raw = next((key, raw) for key, raw in node.input_refs().items()
+                        if parse_source_endpoint(raw, ctx="source")[0] == cycle[1])
+        raise field_error(source_location(node, key), "clock_topology",
+                          "循环引用: " + " -> ".join(cycle), raw)

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, List, Sequence, Protocol
 
+from diagnostics import reg_location
+
 if TYPE_CHECKING:
     from model.nodes import ExtraRegEntry, Tree
     from .resolve import TreeResolve
@@ -13,7 +15,6 @@ from load.regmodel import (
     Reg,
     RegModelIndex,
     field_part_label,
-    validate_field_value,
 )
 
 
@@ -107,9 +108,11 @@ def _patch(
     raw_path: str,
     value: int,
     note: str,
+    reg_key: str | None = None,
 ) -> _FieldPatch:
-    ref = index.resolve(raw_path, ctx=f"node {node_name!r}", operation="write")
-    validate_field_value(ref, value, ctx=f"nodes[{node_name!r}] {raw_path}")
+    location = reg_location(node_name, reg_key)
+    ref = index.resolve(raw_path, location=location, operation="write")
+    index.validate_value(ref, value, location=location)
     return _FieldPatch(
         node_name=node_name,
         field_ref=ref,
@@ -124,13 +127,8 @@ def _extra_reg_patch(
     *,
     idx: int,
 ) -> _FieldPatch:
-    ref = index.resolve(entry.path, ctx=f"extra_regs[{idx}].path", operation="write")
-    max_val = (1 << ref.effective_width) - 1
-    if entry.value < 0 or entry.value > max_val:
-        raise ValueError(
-            f"extra_regs[{idx}].value {entry.value} 超出路径 {entry.path!r} "
-            f"可写范围 0..{max_val}"
-        )
+    ref = index.resolve(entry.path, location=("extra_regs", idx, "path"), operation="write")
+    index.validate_value(ref, entry.value, location=("extra_regs", idx, "value"))
     return _FieldPatch(
         node_name="extra_regs",
         field_ref=ref,

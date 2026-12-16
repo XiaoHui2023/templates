@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from diagnostics import reg_location
 from reg_paths import reg_key_to_c_ident
 from registers.program import (
     WriteTemplate,
@@ -129,7 +130,7 @@ def _tci_write_templates(
         sid = slot_id_for_reg_key(key, slot_specs)
         ref = index.resolve(
             template_node.regs[key],
-            ctx=f"pll node {template_node.name!r} regs[{key!r}]",
+            location=reg_location(template_node.name, key),
         )
         templates.append(
             WriteTemplate(

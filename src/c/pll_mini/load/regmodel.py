@@ -7,6 +7,8 @@ from typing import Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from diagnostics import InputLocation, field_error
+
 _C_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _DOT_PATH = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)+$")
 _REG_BIT_SUFFIX = re.compile(r"\[(?P<body>[^\]]+)\]$")
@@ -183,13 +185,6 @@ def reg_bound_max(ref: FieldRef) -> int:
     return (1 << w) - 1
 
 
-def validate_field_value(ref: FieldRef, value: int, *, ctx: str) -> None:
-    """拒绝超出字段有效位宽的值，不在生成时静默截断。"""
-    maximum = reg_bound_max(ref)
-    if type(value) is not int or not 0 <= value <= maximum:
-        raise ValueError(f"{ctx}: value={value!r} 超出字段可写范围 0..{maximum}")
-
-
 def parse_field_path(raw: str, *, ctx: str) -> Tuple[str, str, Optional[int], Optional[int]]:
     """解析节点 reg 点分路径与可选比特后缀。
 
@@ -267,22 +262,37 @@ class RegModelIndex:
         return list(self._regs)
 
     def resolve(
-        self, raw_path: str, *, ctx: str, operation: AccessOperation | None = None
+        self, raw_path: str, *, location: InputLocation, operation: AccessOperation | None = None
     ) -> FieldRef:
-        ctx = f"[binding] {ctx}"
+        try:
+            return self._resolve(raw_path, operation)
+        except ValueError as exc:
+            raise self._binding_error(location, str(exc), raw_path) from exc
+
+    def validate_value(self, ref: FieldRef, value: int, *, location: InputLocation) -> None:
+        maximum = reg_bound_max(ref)
+        if type(value) is not int or not 0 <= value <= maximum:
+            raise self._binding_error(
+                location, f"value={value!r} 超出字段可写范围 0..{maximum}", value,
+            )
+
+    def _binding_error(self, location: InputLocation, message: str, value: object):
         if self.source is not None:
-            ctx += f" (RALF input: {self.source})"
-        register_path, field_name, offset, width = parse_field_path(raw_path, ctx=ctx)
+            message += f"\nRALF input: {self.source}"
+        return field_error(location, "register_binding", message, value)
+
+    def _resolve(self, raw_path: str, operation: AccessOperation | None) -> FieldRef:
+        register_path, field_name, offset, width = parse_field_path(raw_path, ctx="register")
         reg = self._by_path.get(register_path)
         if reg is None:
             raise ValueError(
-                f"{ctx} 路径 {raw_path!r} 的寄存器段 {register_path!r} "
+                f"路径 {raw_path!r} 的寄存器段 {register_path!r} "
                 f"不在 regmodel 中"
             )
         fld = reg.field_by_name(field_name)
         if fld is None:
             raise ValueError(
-                f"{ctx} 路径 {raw_path!r} 的 field {field_name!r} "
+                f"路径 {raw_path!r} 的 field {field_name!r} "
                 f"不在 reg path {reg.path!r} 的 fields 中"
             )
         ref = FieldRef(reg=reg, field=fld, offset=offset, width=width)
@@ -290,28 +300,28 @@ class RegModelIndex:
             eff_w = ref.effective_width
             if offset < 0 or offset + eff_w > fld.width:
                 raise ValueError(
-                    f"{ctx} 路径 {raw_path!r} 的比特范围超出 field "
+                    f"路径 {raw_path!r} 的比特范围超出 field "
                     f"{field_name!r} 位宽 {fld.width}"
                 )
         msb = ref.effective_lsb + ref.effective_width - 1
         if msb >= 32:
             raise ValueError(
-                f"{ctx}: {raw_path!r} selects register bits [{msb}:{ref.effective_lsb}], "
+                f"{raw_path!r} selects register bits [{msb}:{ref.effective_lsb}], "
                 "outside the 32-bit register word [31:0]"
             )
         if self.require_access and operation is not None:
-            self._check_access(ref, raw_path, ctx, operation)
+            self._check_access(ref, raw_path, operation)
         return ref
 
     @staticmethod
-    def _check_access(ref: FieldRef, path: str, ctx: str, operation: AccessOperation) -> None:
+    def _check_access(ref: FieldRef, path: str, operation: AccessOperation) -> None:
         def require_mode(field: RegField, field_path: str, allowed: frozenset[str]) -> None:
             mode = field.access
             if mode is None or mode.lower() not in allowed:
                 declared = "undeclared" if mode is None else repr(mode)
                 modes = ", ".join(sorted(allowed))
                 raise ValueError(
-                    f"{ctx}: {field_path!r} access {declared} does not allow {operation}; "
+                    f"{field_path!r} access {declared} does not allow {operation}; "
                     f"expected {modes}"
                 )
 

@@ -53,6 +53,7 @@ class DivDivNode(QuotientNode):
                 index,
                 node_name=self.name,
                 raw_path=self.regs["rst"],
+                reg_key="rst",
                 value=0 if settings.div_reg_high_means_reset else 1,
                 note=f"{self.name} rst release",
             )
@@ -63,6 +64,7 @@ class DivDivNode(QuotientNode):
                 index,
                 node_name=self.name,
                 raw_path=self.regs["div"],
+                reg_key="div",
                 value=value,
                 note=f"{self.name} ratio={resolved.ratio} div={value}",
             )
@@ -73,6 +75,7 @@ class DivDivNode(QuotientNode):
                     index,
                     node_name=self.name,
                     raw_path=self.regs["load"],
+                    reg_key="load",
                     value=1,
                     note=f"{self.name} load",
                 )

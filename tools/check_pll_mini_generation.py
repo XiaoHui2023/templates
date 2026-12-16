@@ -215,12 +215,56 @@ def check_virtual_links(executable: str, family: Path, work: Path, data: dict) -
         }), encoding="utf-8")
         output = work / f"invalid-link-{index}"
         status, log = render(executable, family, config, output)
-        path = f"nodes.invalid_link{field}" if field == ".reg" else f"nodes['invalid_link']{field}"
+        path = f"nodes.invalid_link{field}"
         if not status or output.exists() or any(
             token not in log for token in (path, reason, config.name)
         ):
             raise ValueError(f"expected virtual link diagnostic {field}: {reason}: {log}")
     return len(cases)
+
+
+def check_located_graph_and_binding_errors(executable: str, family: Path, work: Path, data: dict) -> int:
+    graph = work / "location-graph.json"
+    graph.write_text(json.dumps({
+        "ref": data["nodes"]["xtal"],
+        "scope/core": {"kind": "gate", "source": "ref"},
+        "out": {"kind": "clk", "source": "scope/core", "freq": 24_000_000},
+    }), encoding="utf-8")
+    cases = (
+        ("source", "missing_peer", "clock_topology", "location-links.json"),
+        ("reg", "blk_gate0.en.missing_field", "register_binding", "location-bindings.json"),
+    )
+    for field, value, code, filename in cases:
+        overlay = work / filename
+        overlay.write_text(json.dumps({"scope/core": {field: value}}), encoding="utf-8")
+        config = work / f"location-{field}.yaml"
+        config.write_text(
+            f"ralf: {json.dumps(data['ralf'])}\nnodes: !include {graph.name} {filename}\n",
+            encoding="utf-8",
+        )
+        output = work / config.stem
+        status, log = render(executable, family, config, output)
+        parts = (f"nodes['scope/core'].{field}", value, code, filename)
+        if field == "reg":
+            parts += (Path(data["ralf"]).name,)
+        if (status != 1 or output.exists() or graph.name in log
+                or any(part not in log for part in parts)):
+            raise ValueError(f"expected {code} at {filename}: {log}")
+    for label, tag in (("0", "integer"), ("'00'", "padded")):
+        mux = work / "location-mux.yaml"
+        mux.write_text(
+            f"scope/mux: {{kind: mux, source: {{{label}: missing_peer}}, sel: 0}}\n"
+            "out: {kind: clk, source: scope/mux, freq: 24000000}\n",
+            encoding="utf-8",
+        )
+        config = work / "location-mux-entry.yaml"
+        config.write_text(f"ralf: {json.dumps(data['ralf'])}\nnodes: !include {mux.name}\n", encoding="utf-8")
+        output = work / f"location-mux-{tag}"
+        status, log = render(executable, family, config, output)
+        parts = (f"nodes['scope/mux'].source[{label}]", "clock_topology", mux.name)
+        if status != 1 or output.exists() or any(part not in log for part in parts):
+            raise ValueError(f"expected original mux input {label}: {log}")
+    return len(cases) + 2
 
 
 def check_layered_example(executable: str, family: Path, work: Path) -> int:
@@ -384,7 +428,7 @@ def check_register_word(executable: str, family: Path, work: Path, pll_input: di
         bad = work / f"bad-register-word-{index}"
         status, log = render(executable, family, config, bad)
         if not status or bad.exists() or any(
-            marker not in log for marker in ("[binding]", "boundary_gate", path, register_model.name, "32-bit")
+            marker not in log for marker in ("register_binding", "boundary_gate", path, register_model.name, "32-bit")
         ):
             failures.append(f"bad word binding {path!r}: exit={status}, C output={bad.exists()}\n{log}")
 
@@ -475,16 +519,16 @@ def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> 
     typed_ralf.write_text(gate_ralf("access ro;"), encoding="utf-8")
     reject("access-ro", gate_data | {"nodes": typed_nodes | {
         "access_gate": typed_nodes["access_gate"] | {"access": "rw"},
-    }}, "[binding]", "access_gate", "control.state.gate_en", "access 'ro'", "write")
+    }}, "register_binding", "access_gate", "control.state.gate_en", "access 'ro'", "write")
     reject("access-extra-ro", gate_data | {
         "nodes": {key: value for key, value in typed_nodes.items() if key != "access_gate"}
                  | {"dest": typed_nodes["dest"] | {"source": "ref"}},
         "extra_regs": [{"path": "control.state.gate_en", "value": 1}],
-    }, "[binding]", "extra_regs[0].path", "access 'ro'", "write")
+    }, "register_binding", "extra_regs[0].path", "access 'ro'", "write")
     typed_ralf.write_text(gate_ralf(""), encoding="utf-8")
-    reject("access-absent", gate_data, "[binding]", "access_gate", "undeclared", "write")
+    reject("access-absent", gate_data, "register_binding", "access_gate", "undeclared", "write")
     typed_ralf.write_text(gate_ralf("access w1c;"), encoding="utf-8")
-    reject("access-unsupported", gate_data, "[binding]", "access_gate", "access 'w1c'", "write")
+    reject("access-unsupported", gate_data, "register_binding", "access_gate", "access 'w1c'", "write")
 
     normal = Path(data["ralf"]).read_text(encoding="utf-8")
     pll_data = data | {"ralf": typed_ralf.name}
@@ -494,10 +538,10 @@ def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> 
         raise ValueError(f"the declared ro lock must remain readable: {log}")
     typed_ralf.write_text(normal.replace("field lock @0 { bits 1; access ro; }",
                                          "field lock @0 { bits 1; access wo; }"), encoding="utf-8")
-    reject("access-lock-wo", pll_data, "[binding]", "regs.lock", "access 'wo'", "read")
+    reject("access-lock-wo", pll_data, "register_binding", "regs.lock", "access 'wo'", "read")
     typed_ralf.write_text(normal.replace("field fbdiv @16 { bits 12; access rw; }",
                                          "field fbdiv @16 { bits 12; access ro; }"), encoding="utf-8")
-    reject("access-rmw-ro", pll_data, "[binding]", "regs.fbdiv", "access 'ro'", "read-modify-write")
+    reject("access-rmw-ro", pll_data, "register_binding", "regs.fbdiv", "access 'ro'", "read-modify-write")
     prefix, block, rest = normal.partition("block blk_pll_sc {")
     sc, separator, suffix = rest.partition("\nblock ")
     anchor = "field refdiv @0 { bits 6; access rw; }"
@@ -506,7 +550,7 @@ def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> 
     typed_ralf.write_text(prefix + block + sc.replace(
         anchor, anchor + "\n    field write_only @6 { bits 1; access wo; }",
     ) + separator + suffix, encoding="utf-8")
-    reject("access-rmw-unreadable-peer", pll_data, "[binding]", "blk_pll_sc.div.write_only",
+    reject("access-rmw-unreadable-peer", pll_data, "register_binding", "blk_pll_sc.div.write_only",
            "access 'wo'", "read-modify-write")
     return 7
 
@@ -614,6 +658,7 @@ def main() -> None:
         access = independent.submit(check_ralf_access, executable, family, work, data)
         diagnostics = [independent.submit(check, executable, family, work, data) for check in
                        (check_kind_diagnostics, check_logical_names, check_virtual_links,
+                        check_located_graph_and_binding_errors,
                         check_node_metadata)]
         load_protocol = independent.submit(check_divider_load, executable, family, work, data)
         overlaps = independent.submit(check_step_overlaps, executable, family, work)

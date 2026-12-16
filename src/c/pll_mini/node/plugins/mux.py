@@ -7,6 +7,7 @@ from model.smt import act as _act
 from model.smt import freq as _freq
 from pydantic import (
     Field,
+    PrivateAttr,
     ValidationInfo,
     computed_field,
     field_validator,
@@ -25,6 +26,7 @@ class MuxNode(NodeBase):
         "arm_": ("source", "sel"),
     }
     plan_priority = 30
+    _input_config_keys: dict[str, str | int | None] = PrivateAttr(default_factory=dict)
 
     @classmethod
     def terminal_demand_from_config(cls, value, *, frequency: bool) -> bool:
@@ -33,8 +35,10 @@ class MuxNode(NodeBase):
 
     @field_validator("source", mode="before")
     @classmethod
-    def _normalize_inputs(cls, value):
+    def _normalize_inputs(cls, value, info: ValidationInfo):
         """将输入编号统一为非负整数字符串，并拒绝重复编号。"""
+        if isinstance(info.context, dict):
+            info.context.pop("mux_input_keys", None)
         if not isinstance(value, dict):
             return value
         result = {}
@@ -45,8 +49,15 @@ class MuxNode(NodeBase):
                 raise ValueError(f"source 输入编号 {key!r} 应为非负整数") from exc
             if number < 0 or str(number) in result:
                 raise ValueError(f"source 输入编号 {key!r} 为负数或重复编号")
-            result[str(number)] = raw
+            normalized = str(number)
+            result[normalized] = raw
+            if normalized != key and isinstance(info.context, dict):
+                original = key if isinstance(key, (int, str)) else None
+                info.context.setdefault("mux_input_keys", {})[normalized] = original
         return result
+
+    def input_config_key(self, key: str) -> str | int | None:
+        return self._input_config_keys.get(key, key)
 
     def add_constraints(self, builder) -> None:
         """仅选中输入参与输出频率传播。"""
@@ -154,6 +165,8 @@ class MuxNode(NodeBase):
 
     @model_validator(mode="after")
     def _validate_mux(self, info: ValidationInfo) -> MuxNode:
+        if isinstance(info.context, dict) and "mux_input_keys" in info.context:
+            self._input_config_keys = info.context["mux_input_keys"]
         if self.init_sel is not None:
             name = _validation_node_name(self, info)
             if not self.reg or self.sel is not None:

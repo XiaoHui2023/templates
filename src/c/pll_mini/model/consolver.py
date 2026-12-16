@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from diagnostics import reg_location
 from load.regmodel import RegModelIndex, reg_bound_max
 from load.tools import consolver_path, run_consolver_solve
 from model.arithmetic import freq_tolerance_bounds
@@ -309,7 +310,7 @@ class _SmtBuilder:
                 encodings = node.control_encodings(self)
             for role, (path, expr) in encodings.items():
                 ref = self.reg_index.resolve(
-                    path, ctx=f"nodes[{name!r}].regs.{role}", operation="write"
+                    path, location=reg_location(name, None if role == "reg" else role), operation="write"
                 )
                 key = (
                     ref.reg.path,

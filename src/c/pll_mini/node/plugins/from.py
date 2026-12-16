@@ -4,7 +4,8 @@ from typing import Literal
 
 from pydantic import Field, StrictStr, ValidationInfo, field_validator
 
-from model.source_ref import parse_source_endpoint
+from diagnostics import field_error
+from model.source_ref import checked_source_endpoint
 
 from ..base import NodeBase
 
@@ -34,13 +35,15 @@ class FromNode(NodeBase):
 
     def virtual_outputs(self) -> dict[str, str]:
         refs = self.virtual_outputs_from_config(self)
-        ctx = f"nodes[{self.name!r}].source"
+        location = ("nodes", self.name, "source")
         if not self.outputs:
             if len(refs) != 1:
-                raise ValueError(f"{ctx}: a single-output link needs exactly one source")
+                raise field_error(location, "clock_topology",
+                                  "a single-output link needs exactly one source", self.source)
             return refs
         if set(self.outputs) != refs.keys() or len(self.outputs) != len(refs):
-            raise ValueError(f"{ctx}: source keys must match the unique outputs")
-        for output in self.outputs:
-            parse_source_endpoint(f"{self.name}[{output}]", ctx=f"nodes[{self.name!r}].outputs")
+            raise field_error(location, "clock_topology",
+                              "source keys must match the unique outputs", self.source)
+        for index, output in enumerate(self.outputs):
+            checked_source_endpoint(f"{self.name}[{output}]", ("nodes", self.name, "outputs", index))
         return refs

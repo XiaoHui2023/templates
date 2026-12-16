@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from diagnostics import reg_location
 from model.arithmetic import freq_within_tolerance
 from reg_paths import reg_key_to_c_ident
 from registers.program import (
@@ -471,7 +472,7 @@ def _inno_write_templates(
     templates: list[WriteTemplate] = []
     pd_ref = index.resolve(
         template_node.regs["pd"],
-        ctx=f"pll node {template_node.name!r} regs.pd",
+        location=reg_location(template_node.name, "pd"),
     )
     templates.append(
         WriteTemplate(

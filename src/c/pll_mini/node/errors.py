@@ -3,12 +3,16 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Iterator
 
+from pydantic import ValidationError
+
 
 @contextmanager
 def node_context(node, stage: str) -> Iterator[None]:
     """在插件调用失败时保留阶段、节点名及原始异常。"""
     try:
         yield
+    except ValidationError:
+        raise
     except Exception as exc:
         error_type = (
             ValueError

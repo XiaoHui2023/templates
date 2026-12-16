@@ -151,6 +151,7 @@ class ClkDivWithClkenNode(NodeBase):
                 index,
                 node_name=self.name,
                 raw_path=path,
+                reg_key=None if self.reg and key == "div" else key,
                 value=values[key],
                 note=f"{self.name} {key}={values[key]}",
             )

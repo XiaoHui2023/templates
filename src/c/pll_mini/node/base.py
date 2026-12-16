@@ -96,6 +96,10 @@ class NodeBase(BaseModel):
         """返回输入键与上游引用，单输入使用空键。"""
         return self.input_refs_from_config(self)
 
+    def input_config_key(self, key: str) -> str | int | None:
+        """Return the key in the input before plugin normalization."""
+        return key
+
     def replace_input_refs(self, refs: dict[str, str]) -> NodeBase:
         source = refs if isinstance(self.source, dict) else refs[""]
         return self.model_copy(update={"source": source})

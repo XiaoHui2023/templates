@@ -55,6 +55,7 @@ class DivDtoNode(QuotientNode):
                 index,
                 node_name=self.name,
                 raw_path=self.regs["rst"],
+                reg_key="rst",
                 value=0 if settings.dto_reg_high_means_reset else 1,
                 note=f"{self.name} rst release",
             )
@@ -71,6 +72,7 @@ class DivDtoNode(QuotientNode):
                     index,
                     node_name=self.name,
                     raw_path=self.regs[key],
+                    reg_key=key,
                     value=value,
                     note=note if key == ("load" if has_load else "step") else "",
                 )
