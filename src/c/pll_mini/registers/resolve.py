@@ -78,7 +78,7 @@ def resolve_tree(
     def failure_artifact(stage, error, **details):
         builder = _SmtBuilder(
             tree, period_tolerance=period_tolerance, reg_index=reg_index, extra_patches=extra_patches,
-            plugin_settings=plugin_settings,
+            plugin_settings=plugin_settings, refine_rates=model.refined_rates,
         )
         path = builder.failure_path(debug_consolver_smt_path)
         builder.write_debug(

@@ -13,6 +13,7 @@ class SolveModel:
     active: Dict[str, bool]
     port_freq: Dict[Port, int]
     node_values: Dict[str, dict[str, object]] = field(default_factory=dict)
+    refined_rates: bool = False
 
     def values(self, node_name: str) -> dict[str, object]:
         """返回由该节点插件管理的求解状态。"""

@@ -177,6 +177,10 @@ class NodeBase(BaseModel):
         """独立回放节点频率关系。"""
         return []
 
+    def needs_rate_refinement(self, tree, model, tolerance: float) -> bool:
+        """Ask for precise constraints after a nominal solve (None means unsat)."""
+        return False
+
     def static_hz(self, tree, model, group: str, upstream) -> int:
         """回放未求解路径上的固定频率。"""
         fixed = self.fixed_hz(group)

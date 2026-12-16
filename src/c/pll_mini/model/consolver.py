@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import asdict, dataclass
 from itertools import chain
 from pathlib import Path
+from time import monotonic
 
 from diagnostics import reg_location
 from load.regmodel import RegModelIndex, reg_bound_max
@@ -42,13 +43,37 @@ def solve_tree_with_consolver(
     plugin_settings=None,
 ) -> SolveModel:
     """求解插件生成的频率图，并在失败时保存可复现诊断。"""
-    builder = _SmtBuilder(
-        tree,
+    options = dict(
         period_tolerance=period_tolerance,
         reg_index=reg_index,
         extra_patches=extra_patches,
         plugin_settings=plugin_settings,
     )
+    started = monotonic()
+    builder = _SmtBuilder(tree, **options)
+    data, model = _solve_once(builder, debug_smt_path, timeout_ms)
+    if data["status"] != "unknown" and any(
+        node.needs_rate_refinement(tree, model, period_tolerance)
+        for node in tree.nodes.values()
+    ):
+        remaining = None if timeout_ms is None else timeout_ms - int((monotonic() - started) * 1000)
+        if remaining is not None and remaining <= 0:
+            data, model = {"status": "unknown", "reason": "rate refinement deadline exhausted"}, None
+        else:
+            builder = _SmtBuilder(tree, refine_rates=True, **options)
+            data, model = _solve_once(builder, debug_smt_path, remaining)
+    if model is not None:
+        return model
+
+    from report.constraints import diagnose_constraints
+
+    path = builder.failure_path(debug_smt_path)
+    report = diagnose_constraints(builder, data, timeout_ms=timeout_ms)
+    builder.write_debug(path, report)
+    raise RuntimeError(report["message"] + f"\nSMT: {path}\n映射: {path.with_suffix('.json')}")
+
+
+def _solve_once(builder, debug_smt_path: Path | None, timeout_ms: int | None) -> tuple[dict, SolveModel | None]:
     smt2 = builder.render()
     if debug_smt_path is not None:
         builder.write_debug(debug_smt_path)
@@ -65,30 +90,22 @@ def solve_tree_with_consolver(
         path = builder.failure_path(debug_smt_path)
         builder.write_debug(path, {"status": "tool_error", "error": str(exc)})
         raise RuntimeError(
-            f"[solve/tool_error] {exc}\n{graph_context(tree)}\nSMT: {path}\n映射: {path.with_suffix('.json')}"
+            f"[solve/tool_error] {exc}\n{graph_context(builder.tree)}\nSMT: {path}\n映射: {path.with_suffix('.json')}"
         ) from exc
-    status = data["status"]
-    if status != "sat":
-        from report.constraints import diagnose_constraints
-
-        path = builder.failure_path(debug_smt_path)
-        report = diagnose_constraints(builder, data, timeout_ms=timeout_ms)
-        builder.write_debug(path, report)
-        raise RuntimeError(
-            report["message"] + f"\nSMT: {path}\n映射: {path.with_suffix('.json')}"
-        )
+    if data["status"] != "sat":
+        return data, None
     raw_model = data.get("model")
     try:
         if not isinstance(raw_model, dict):
             raise ValueError("consolver 输出缺少 model 对象")
-        return builder.to_solve_model(raw_model)
+        return data, builder.to_solve_model(raw_model)
     except (TypeError, ValueError, RuntimeError) as exc:
         path = builder.failure_path(debug_smt_path)
         builder.write_debug(
             path, {"status": "model_error", "error": str(exc), "solver": data}
         )
         raise RuntimeError(
-            f"[solve/model_error] {exc}\n{graph_context(tree)}\nSMT: {path}"
+            f"[solve/model_error] {exc}\n{graph_context(builder.tree)}\nSMT: {path}"
         ) from exc
 
 
@@ -119,9 +136,11 @@ class _SmtBuilder:
         reg_index: RegModelIndex | None,
         extra_patches: tuple[FieldPatch, ...] | None = None,
         plugin_settings=None,
+        refine_rates: bool = False,
     ) -> None:
         """绑定图、容差及可选寄存器索引。"""
         self.tree = tree
+        self.refine_rates = refine_rates
         self.required_freqs = required_frequencies(tree)
         self.tol_lo, self.tol_hi, self.tol_den = freq_tolerance_bounds(period_tolerance)
         self.reg_index = reg_index
@@ -192,7 +211,7 @@ class _SmtBuilder:
 
     def to_solve_model(self, raw: dict[str, object]) -> SolveModel:
         """解码公共变量，并由插件读取自有变量。"""
-        model = SolveModel(active={}, port_freq={})
+        model = SolveModel(active={}, port_freq={}, refined_rates=self.refine_rates)
         for name, typ in self.decls.items():
             expected = {"Bool": bool, "Int": int}.get(typ)
             if name in raw and expected is not None and type(raw[name]) is not expected:

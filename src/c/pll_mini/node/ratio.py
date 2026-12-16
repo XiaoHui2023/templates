@@ -43,6 +43,9 @@ class QuotientNode(NodeBase):
         """生成整数分频关系与合法分频范围。"""
         add_node_constraints(builder, self.name, self)
 
+    def add_rate_constraints(self, builder, parent: Port, ratio: str, active: str) -> None:
+        add_quotient_rate_constraints(builder, self, parent, ratio, active)
+
     def read_solution(self, builder, raw, model) -> None:
         """读取求解器选定的分频比。"""
         symbol = builder.variable(self.name, "ratio")
@@ -148,8 +151,13 @@ def add_node_constraints(builder, name: str, node) -> None:
     except ValueError:
         builder._add(f"{name}__no_source_inactive", f"(not {act})")
         return
-    out = _freq(Port(name, ""))
     builder._add(f"{name}__parent_active", f"(=> {act} {_act(parent.node)})")
+    node.add_rate_constraints(builder, parent, ratio, act)
+
+
+def add_quotient_rate_constraints(builder, node, parent: Port, ratio: str, act: str) -> None:
+    name = node.name
+    out = _freq(Port(name, ""))
     target = node.fixed_hz() or builder.required_freqs.get(Port(name))
     if target is not None and target > 0:
         # Keep the quotient formula for solving/diagnostics; expose its linear bounds.

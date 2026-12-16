@@ -924,6 +924,41 @@ def check_divider_load(executable: str, family: Path, work: Path, data: dict) ->
         raise ValueError("incorrect DTO load control")
 
 
+def check_dto_quantization(executable: str, family: Path, work: Path, data: dict, *,
+                           init_ratio: int | None) -> int:
+    dto = {"kind": "dto_n", "source": "dto_ref", "regs": {
+        "rst": "blk_dto_n0.ctrl.rst",
+        "bypass": "blk_dto_n0.ctrl.bypass",
+        "step": "blk_dto_n0.ctrl.step",
+    }}
+    label = "solved-ratio" if init_ratio is None else "fixed-ratio"
+    if init_ratio is not None:
+        dto["init_ratio"] = init_ratio
+    config = work / f"dto-{label}.json"
+    for target in (30, 50):
+        nodes = {
+            "dto_ref": {"kind": "source", "freq": 1_000_000_000},
+            "quantized_dto": dto,
+            "dto_out": {"kind": "clk", "source": "quantized_dto", "freq": target},
+        }
+        config.write_text(json.dumps({"ralf": data["ralf"], "nodes": nodes}), encoding="utf-8")
+        output = work / f"dto-{label}-{target}"
+        status, log = render(executable, family, config, output)
+        if target == 50:
+            if (not status or output.exists() or "solve/unsat" not in log
+                    or "quantized_dto" not in log or "dto_out" not in log):
+                raise ValueError(f"expected DTO quantization rejection ({label}): {log}")
+            continue
+        if status:
+            raise ValueError(f"valid quantized frequency was rejected ({label}): {log}")
+        word = step_word(output, "REG_BLK_DTO_N0_CTRL_ADDR")
+        step = word >> 7
+        if ((word & 0x7F) != 1 or step != 1
+                or not 30 * 99 * (1 << 25) <= 1_000_000_000 * step * 100 <= 30 * 101 * (1 << 25)):
+            raise ValueError(f"emitted fields do not realize the quantized frequency: {word:#x}")
+    return 1
+
+
 def main() -> None:
     family = ROOT / FAMILY
     executable = renderer()
@@ -952,6 +987,8 @@ def main() -> None:
     with (tempfile.TemporaryDirectory(prefix="pll-mini-generation-", dir=workspace) as directory,
           ThreadPoolExecutor(max_workers=5) as independent):
         work = Path(directory)
+        dto = [independent.submit(check_dto_quantization, executable, family, work, data,
+                                  init_ratio=ratio) for ratio in (20_000_000, None)]
         address_aliases = independent.submit(check_physical_address_aliases, executable, family, work, data)
         fixed_controls = independent.submit(check_fixed_controls, executable, family, work, data)
         solved_extras = independent.submit(check_solved_extra_regs, executable, family, work, data)
@@ -987,7 +1024,7 @@ def main() -> None:
                 raise ValueError("missing lock budget or public failure path")
             profiles[label] = {"attempts": limit or 10000}
         rejected += check_import(executable, family, work, data)
-        rejected += sum(result.result() for result in diagnostics)
+        rejected += sum(result.result() for result in (*diagnostics, *dto))
         load_protocol.result()
         overlaps.result()
         rejected += layered.result()
