@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
-from typing import Any, Callable, Dict, List
+from typing import Annotated, Any, Callable, Dict, List
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, computed_field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, ValidationError, ValidationInfo, computed_field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from node.python.base import Node, Tree
 from node.python.registry import PLUGIN_CONFIGS, parse_plugin_settings
@@ -117,13 +118,32 @@ class Settings(BaseModel):
         return 1 if exponent >= 0 else 10 ** (-exponent)
 
 
+def resolve_node_kind(value: Any, info: ValidationInfo) -> Any:
+    settings = info.data.get("settings")
+    kind = value.get("kind") if isinstance(value, dict) else getattr(value, "kind", None)
+    if not settings or not isinstance(kind, str) or not _SV_TYPE.fullmatch(kind):
+        return value
+    resolved = settings.kind_aliases.get(kind, kind)
+    if settings.strict_kinds and resolved not in PLUGIN_CONFIGS:
+        raise ValidationError.from_exception_data("Node", [{
+            "loc": ("kind",),
+            "input": kind,
+            "type": PydanticCustomError(
+                "unknown_node_kind",
+                "未注册的 kind {kind}；请核对 RTL 后声明 'kind_aliases' 或注册插件",
+                {"kind": repr(kind)},
+            ),
+        }])
+    return dict(value) | {"kind": resolved} if resolved != kind else value
+
+
 class Models(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     _cache: Dict[str, Any] = PrivateAttr(default_factory=dict)
 
     settings: Settings = Field(default_factory=Settings)
-    nodes: Dict[str, Node] = Field(..., min_length=1)
+    nodes: Dict[str, Annotated[Node, BeforeValidator(resolve_node_kind)]] = Field(..., min_length=1)
 
     def _cached(self, key: str, factory: Callable[[], Any]) -> Any:
         if key not in self._cache:
@@ -149,31 +169,6 @@ class Models(BaseModel):
             default: Positive fallback value.
         """
         return self.settings.plugin_fraction(plugin_name, key, default)
-
-    @field_validator("nodes", mode="before")
-    @classmethod
-    def _validate_nodes(cls, value: Any, info: ValidationInfo) -> Any:
-        settings = info.data.get("settings")
-        if settings and isinstance(value, dict) and (settings.strict_kinds or settings.kind_aliases):
-            normalized = {}
-            unknown: dict[str, list[str]] = {}
-            for name, node in value.items():
-                kind = node.get("kind") if isinstance(node, dict) else getattr(node, "kind", None)
-                if isinstance(kind, str):
-                    resolved = settings.kind_aliases.get(kind, kind)
-                    if resolved != kind:
-                        node = dict(node) | {"kind": resolved}
-                    if settings.strict_kinds and resolved not in PLUGIN_CONFIGS:
-                        unknown.setdefault(kind, []).append(name)
-                normalized[name] = node
-            if unknown:
-                raise ValueError(
-                    f"未注册的 kind 与节点键: {unknown!r}；"
-                    f"已注册的 kind: {', '.join(sorted(PLUGIN_CONFIGS))}；"
-                    "请核对 RTL 后声明 'kind_aliases' 或注册插件"
-                )
-            value = normalized
-        return value
 
     @model_validator(mode="after")
     def _validate_model(self) -> "Models":

@@ -40,7 +40,7 @@ nodes:
 | `class_prefix` | `str` | `clk_tree_` | 类型名前缀。 |
 | `class_regmodel` | `str` | `""` | 寄存器模型类型名。 |
 | `direct_config` | `bool` | `false` | 启用独立的纯寄存器配置用法。 |
-| `strict_kinds` | `bool` | `true` | 生成前拒绝未注册的节点类型，并报告类型和节点键。 |
+| `strict_kinds` | `bool` | `true` | 在对应节点的 `kind` 字段报告未注册的类型，其他节点的字段错误仍会报告。 |
 | `kind_aliases` | `dict[str, str]` | `{}` | 外部类型名到已注册插件名的映射。 |
 | `min_freq_hz` | `int` | `15000` | 允许最低频率，单位 Hz。 |
 | `max_freq_hz` | `int` | `5000000000` | 允许最高频率，单位 Hz。 |

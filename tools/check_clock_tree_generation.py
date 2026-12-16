@@ -203,7 +203,8 @@ def check_external_graph(executable: str, work: Path) -> int:
         })
         output = diagnostics(result)
         if not result.returncode or any(token not in output for token in (
-            "ValidationError", "cpu/leaf", "unmapped_kind", "kind_aliases", f"{case}.json",
+            "ValidationError", "nodes['cpu/leaf'].kind", "unknown_node_kind",
+            "unmapped_kind", "kind_aliases", f"{case}.json",
         )) or (work / case).exists():
             raise ValueError(f"expected unknown kind before generation ({case}): {output}")
     result = render(executable, work, "invalid-kind-type", {
@@ -214,7 +215,21 @@ def check_external_graph(executable: str, work: Path) -> int:
         "ValidationError", "cpu/leaf", ".kind", "valid string", "invalid-kind-type.json",
     )) or "kind_aliases" in output:
         raise ValueError(f"expected kind field type error: {output}")
-    return len(invalid) + 4
+    domain = work / "invalid-domain.json"
+    other = work / "unknown-domain.json"
+    domain.write_text(json.dumps({"sys/typed": root | {"frequence": "bad"}}), encoding="utf-8")
+    other.write_text(json.dumps({"sys/unknown": {"kind": "unregistered"}}), encoding="utf-8")
+    config = work / "mixed-errors.yaml"
+    config.write_text(f"nodes: !include {domain.name} {other.name}\n", encoding="utf-8")
+    result = render(executable, work, config.stem, config)
+    output = diagnostics(result)
+    markers = ("nodes['sys/typed'].frequence", "int_parsing", domain.name,
+               "nodes['sys/unknown'].kind", "unknown_node_kind", other.name)
+    if (not result.returncode or (work / config.stem).exists()
+            or any(marker not in output for marker in markers)
+            or sorted(markers, key=output.index) != list(markers)):
+        raise ValueError(f"expected independent errors with field and import locations: {output}")
+    return len(invalid) + 5
 
 
 def check_optional_load(executable: str, work: Path) -> None:
