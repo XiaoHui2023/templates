@@ -391,6 +391,101 @@ def check_register_word(executable: str, family: Path, work: Path, pll_input: di
     return 2
 
 
+def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> int:
+    tool_name = "ralfconv.exe" if os.name == "nt" else "ralfconv"
+    solver_name = "consolver.exe" if os.name == "nt" else "consolver"
+    local = ROOT / ".codex/toolchain.local.json"
+    configured = json.loads(local.read_text(encoding="utf-8")) if local.is_file() else {}
+    converter = Path(os.environ.get("RALFCONV_BINDING_EXECUTABLE") or configured.get(
+        "ralfconv_binding", family / "bin" / tool_name,
+    ))
+    if not converter.is_file():
+        raise ValueError("RALF access tests require ralfconv with flat-binding support")
+    template = work / "access-template"
+    shutil.copytree(family, template, ignore=shutil.ignore_patterns("bin", "__pycache__", ".cursor"))
+    (template / "bin").mkdir()
+    shutil.copy2(converter, template / "bin" / tool_name)
+    shutil.copy2(family / "bin" / solver_name, template / "bin" / solver_name)
+
+    config = work / "access.json"
+    typed_ralf = work / "access-input.ralf"
+    typed_nodes = {
+        "ref": {"kind": "source", "freq": 24_000_000},
+        "access_gate": {"kind": "gate", "source": "ref", "reg": "control.state.gate_en"},
+        "dest": {"kind": "clk", "source": "access_gate", "freq": 24_000_000},
+    }
+    gate_data = {"ralf": typed_ralf.name, "nodes": typed_nodes}
+
+    def gate_ralf(access: str) -> str:
+        return ("block control { bytes 4; register state { bytes 4; "
+                f"field gate_en @0 {{ bits 1; {access} }} }} }}\n")
+
+    def generate(label: str, values: dict, *, strict: bool = True, target: Path = template):
+        output = work / label
+        config.write_text(json.dumps(values | {
+            "settings": values.get("settings", {}) | {"strict_ralf_access": strict},
+        }), encoding="utf-8")
+        status, log = render(executable, target, config, output)
+        return output, status, log
+
+    def reject(label: str, values: dict, *markers: str) -> None:
+        output, status, log = generate(label, values)
+        if not status or output.exists() or any(marker not in log for marker in markers):
+            raise ValueError(f"{label}: expected access diagnostic without output: {log}")
+
+    typed_ralf.write_text(gate_ralf("access rw;"), encoding="utf-8")
+    legacy, status, log = generate("access-legacy", gate_data, strict=False, target=family)
+    if status:
+        raise ValueError(log)
+    valid, status, log = generate("access-rw", gate_data)
+    filenames = ("pll_mini.c", "pll_mini.h")
+    if status or any((valid / f).read_bytes() != (legacy / f).read_bytes() for f in filenames):
+        raise ValueError(f"strict access changed the valid gate configuration: {log}")
+
+    typed_ralf.write_text(gate_ralf("access wo;"), encoding="utf-8")
+    writable, status, log = generate("access-wo", gate_data)
+    if status or any((writable / f).read_bytes() != (valid / f).read_bytes() for f in filenames):
+        raise ValueError(f"a direct write to wo must not require a read: {log}")
+
+    typed_ralf.write_text(gate_ralf("access ro;"), encoding="utf-8")
+    reject("access-ro", gate_data | {"nodes": typed_nodes | {
+        "access_gate": typed_nodes["access_gate"] | {"access": "rw"},
+    }}, "[binding]", "access_gate", "control.state.gate_en", "access 'ro'", "write")
+    reject("access-extra-ro", gate_data | {
+        "nodes": {key: value for key, value in typed_nodes.items() if key != "access_gate"}
+                 | {"dest": typed_nodes["dest"] | {"source": "ref"}},
+        "extra_regs": [{"path": "control.state.gate_en", "value": 1}],
+    }, "[binding]", "extra_regs[0].path", "access 'ro'", "write")
+    typed_ralf.write_text(gate_ralf(""), encoding="utf-8")
+    reject("access-absent", gate_data, "[binding]", "access_gate", "undeclared", "write")
+    typed_ralf.write_text(gate_ralf("access w1c;"), encoding="utf-8")
+    reject("access-unsupported", gate_data, "[binding]", "access_gate", "access 'w1c'", "write")
+
+    normal = Path(data["ralf"]).read_text(encoding="utf-8")
+    pll_data = data | {"ralf": typed_ralf.name}
+    typed_ralf.write_text(normal, encoding="utf-8")
+    output, status, log = generate("access-pll-normal", pll_data)
+    if status or b"REG_BLK_PLL_SC_STAT_ADDR" not in (output / "pll_mini.c").read_bytes():
+        raise ValueError(f"the declared ro lock must remain readable: {log}")
+    typed_ralf.write_text(normal.replace("field lock @0 { bits 1; access ro; }",
+                                         "field lock @0 { bits 1; access wo; }"), encoding="utf-8")
+    reject("access-lock-wo", pll_data, "[binding]", "regs.lock", "access 'wo'", "read")
+    typed_ralf.write_text(normal.replace("field fbdiv @16 { bits 12; access rw; }",
+                                         "field fbdiv @16 { bits 12; access ro; }"), encoding="utf-8")
+    reject("access-rmw-ro", pll_data, "[binding]", "regs.fbdiv", "access 'ro'", "read-modify-write")
+    prefix, block, rest = normal.partition("block blk_pll_sc {")
+    sc, separator, suffix = rest.partition("\nblock ")
+    anchor = "field refdiv @0 { bits 6; access rw; }"
+    if not block or not separator or sc.count(anchor) != 1:
+        raise ValueError("PLL RMW test could not identify its register")
+    typed_ralf.write_text(prefix + block + sc.replace(
+        anchor, anchor + "\n    field write_only @6 { bits 1; access wo; }",
+    ) + separator + suffix, encoding="utf-8")
+    reject("access-rmw-unreadable-peer", pll_data, "[binding]", "blk_pll_sc.div.write_only",
+           "access 'wo'", "read-modify-write")
+    return 7
+
+
 def check_divider_load(executable: str, family: Path, work: Path, data: dict) -> None:
     config = work / "divider-load.json"
     outputs = {}
@@ -442,10 +537,15 @@ def main() -> None:
     profiles = {}
     rejected = 0
     with (tempfile.TemporaryDirectory(prefix="pll-mini-generation-", dir=workspace) as directory,
-          ThreadPoolExecutor(max_workers=1) as independent):
+          ThreadPoolExecutor(max_workers=3) as independent):
         work = Path(directory)
         layered = independent.submit(check_layered_example, executable, family, work)
         word = independent.submit(check_register_word, executable, family, work, data)
+        access = independent.submit(check_ralf_access, executable, family, work, data)
+        diagnostics = [independent.submit(check, executable, family, work, data) for check in
+                       (check_kind_diagnostics, check_logical_names, check_virtual_links,
+                        check_node_metadata)]
+        load_protocol = independent.submit(check_divider_load, executable, family, work, data)
         config = work / "input.json"
         for label, limit in (("default", None), ("explicit", 3), ("zero", 0), ("larger_than_int", 2**31)):
             settings = {} if limit is None else {"lock_poll_attempts": limit}
@@ -468,13 +568,11 @@ def main() -> None:
                 raise ValueError("missing lock budget or public failure path")
             profiles[label] = {"attempts": limit or 10000}
         rejected += check_import(executable, family, work, data)
-        rejected += check_kind_diagnostics(executable, family, work, data)
-        rejected += check_logical_names(executable, family, work, data)
-        rejected += check_virtual_links(executable, family, work, data)
-        rejected += check_node_metadata(executable, family, work, data)
-        check_divider_load(executable, family, work, data)
+        rejected += sum(result.result() for result in diagnostics)
+        load_protocol.result()
         rejected += layered.result()
         rejected += word.result()
+        rejected += access.result()
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 
 

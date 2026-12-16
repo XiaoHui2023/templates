@@ -3,13 +3,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _C_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _DOT_PATH = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)+$")
 _REG_BIT_SUFFIX = re.compile(r"\[(?P<body>[^\]]+)\]$")
+AccessOperation = Literal["read", "write", "read-modify-write"]
+_ACCESS_MODES = {
+    "read": frozenset(("ro", "rw")),
+    "write": frozenset(("wo", "rw")),
+    "read-modify-write": frozenset(("rw",)),
+}
 
 
 class RegField(BaseModel):
@@ -18,6 +24,7 @@ class RegField(BaseModel):
     name: str = Field(..., min_length=1, description="field 名。")
     lsb: int = Field(..., ge=0, description="最低位索引。")
     width: int = Field(..., ge=1, le=32, description="位宽。")
+    access: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -251,9 +258,12 @@ def parse_field_path(raw: str, *, ctx: str) -> Tuple[str, str, Optional[int], Op
 class RegModelIndex:
     """由 regmodel 列表建立的寄存器与 field 查找表。"""
 
-    def __init__(self, regs: List[Reg], *, source: Path | None = None) -> None:
+    def __init__(
+        self, regs: List[Reg], *, source: Path | None = None, require_access: bool = False
+    ) -> None:
         self._regs = list(regs)
         self.source = source
+        self.require_access = require_access
         self._by_path: Dict[str, Reg] = {}
         for reg in regs:
             if reg.path in self._by_path:
@@ -264,7 +274,9 @@ class RegModelIndex:
     def regs(self) -> List[Reg]:
         return list(self._regs)
 
-    def resolve(self, raw_path: str, *, ctx: str) -> FieldRef:
+    def resolve(
+        self, raw_path: str, *, ctx: str, operation: AccessOperation | None = None
+    ) -> FieldRef:
         ctx = f"[binding] {ctx}"
         if self.source is not None:
             ctx += f" (RALF input: {self.source})"
@@ -295,4 +307,24 @@ class RegModelIndex:
                 f"{ctx}: {raw_path!r} selects register bits [{msb}:{ref.effective_lsb}], "
                 "outside the 32-bit register word [31:0]"
             )
+        if self.require_access and operation is not None:
+            self._check_access(ref, raw_path, ctx, operation)
         return ref
+
+    @staticmethod
+    def _check_access(ref: FieldRef, path: str, ctx: str, operation: AccessOperation) -> None:
+        def require_mode(field: RegField, field_path: str, allowed: frozenset[str]) -> None:
+            mode = field.access
+            if mode is None or mode.lower() not in allowed:
+                declared = "undeclared" if mode is None else repr(mode)
+                modes = ", ".join(sorted(allowed))
+                raise ValueError(
+                    f"{ctx}: {field_path!r} access {declared} does not allow {operation}; "
+                    f"expected {modes}"
+                )
+
+        require_mode(ref.field, path, _ACCESS_MODES[operation])
+        if operation == "read-modify-write":
+            for peer in ref.reg.fields:
+                if peer is not ref.field:
+                    require_mode(peer, f"{ref.reg.path}.{peer.name}", _ACCESS_MODES["read"])

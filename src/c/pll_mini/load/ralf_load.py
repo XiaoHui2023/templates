@@ -29,6 +29,7 @@ def load_regmodel_from_ralf(
     yaml_dir: Path | None = None,
     include_dirs: Sequence[str] = (),
     base_offset: int = 0,
+    require_access: bool = False,
 ) -> RegModelIndex:
     """读取 RALF 并经 ralfconv 转为 Reg 列表。"""
     ralf_path = _resolve_ralf_path(ralf, yaml_dir=yaml_dir)
@@ -37,6 +38,7 @@ def load_regmodel_from_ralf(
         ralf_path,
         include_dirs=inc_paths,
         base_offset=base_offset,
+        include_access=require_access,
     )
     rows = json.loads(text)
     if not isinstance(rows, list):
@@ -68,6 +70,8 @@ def load_regmodel_from_ralf(
                 raise ValueError(
                     f"寄存器 {path!r} field {name!r} 的 lsb/width 须为整数"
                 )
-            fields.append(RegField(name=name, lsb=lsb, width=width))
+            if require_access and "access" not in fld:
+                raise ValueError(f"RALF input {ralf_path}: no access attribute for {path}.{name}")
+            fields.append(RegField(name=name, lsb=lsb, width=width, access=fld.get("access")))
         regs.append(Reg(path=path, address=address, fields=fields))
-    return RegModelIndex(regs, source=ralf_path)
+    return RegModelIndex(regs, source=ralf_path, require_access=require_access)

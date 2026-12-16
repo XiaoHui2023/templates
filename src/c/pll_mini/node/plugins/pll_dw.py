@@ -206,6 +206,7 @@ def _dw_write_templates(
                     ref.effective_width,
                     reg_key_to_c_ident(key),
                     key,
+                    key,
                 )
             )
         templates.append(

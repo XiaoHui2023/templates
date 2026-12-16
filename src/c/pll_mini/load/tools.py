@@ -93,6 +93,7 @@ def run_ralfconv_flat(
     *,
     include_dirs: Sequence[Path] = (),
     base_offset: int = 0,
+    include_access: bool = False,
 ) -> str:
     """调用 ralfconv 把 RALF 转为 flat JSON 文本。"""
     exe = ralfconv_path()
@@ -105,7 +106,7 @@ def run_ralfconv_flat(
         "-i",
         str(ralf_path),
         "--format",
-        "flat",
+        "flat-binding" if include_access else "flat",
         "-b",
         str(base_offset),
     ]
@@ -136,7 +137,7 @@ def run_ralfconv_flat(
     )
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip()
-        raise RuntimeError(f"ralfconv 退出码 {proc.returncode}: {detail or '无输出'}")
+        raise RuntimeError(f"ralfconv {ralf_path}: exit {proc.returncode}: {detail or '无输出'}")
     return proc.stdout
 
 

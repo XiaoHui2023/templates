@@ -194,7 +194,8 @@ class SynthesizedNode(NodeBase):
 
     def ready_view(self, index):
         ref = index.resolve(
-            self.regs[self.ready_key], ctx=f"nodes[{self.name!r}].regs.{self.ready_key}"
+            self.regs[self.ready_key], ctx=f"nodes[{self.name!r}].regs.{self.ready_key}",
+            operation="read",
         )
         return ref.reg.addr_macro, f"0x{ref.effective_mask & 0xFFFFFFFF:X}"
 

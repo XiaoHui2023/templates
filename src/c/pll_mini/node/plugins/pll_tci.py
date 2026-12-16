@@ -140,6 +140,7 @@ def _tci_write_templates(
                         ref.effective_width,
                         value_expr,
                         comment,
+                        key,
                     ),
                 ),
                 ref.reg.path,

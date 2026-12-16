@@ -111,7 +111,7 @@ def _patch(
     value: int,
     note: str,
 ) -> _FieldPatch:
-    ref = index.resolve(raw_path, ctx=f"node {node_name!r}")
+    ref = index.resolve(raw_path, ctx=f"node {node_name!r}", operation="write")
     validate_field_value(ref, value, ctx=f"nodes[{node_name!r}] {raw_path}")
     return _FieldPatch(
         node_name=node_name,
@@ -127,7 +127,7 @@ def _extra_reg_patch(
     *,
     idx: int,
 ) -> _FieldPatch:
-    ref = index.resolve(entry.path, ctx=f"extra_regs[{idx}].path")
+    ref = index.resolve(entry.path, ctx=f"extra_regs[{idx}].path", operation="write")
     max_val = (1 << ref.effective_width) - 1
     if entry.value < 0 or entry.value > max_val:
         raise ValueError(

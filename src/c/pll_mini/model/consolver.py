@@ -308,7 +308,9 @@ class _SmtBuilder:
             with node_context(node, "controls"):
                 encodings = node.control_encodings(self)
             for role, (path, expr) in encodings.items():
-                ref = self.reg_index.resolve(path, ctx=f"nodes[{name!r}].regs.{role}")
+                ref = self.reg_index.resolve(
+                    path, ctx=f"nodes[{name!r}].regs.{role}", operation="write"
+                )
                 key = (
                     ref.reg.path,
                     ref.field.name,

@@ -10,6 +10,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    StrictBool,
     ValidationInfo,
     model_validator,
 )
@@ -89,6 +90,9 @@ class Settings(BaseModel):
         0,
         ge=0,
         description="寄存器整体偏移地址。",
+    )
+    strict_ralf_access: StrictBool = Field(
+        False, description="按 RALF 声明校验生成的寄存器读写。"
     )
 
     @model_validator(mode="after")
@@ -175,6 +179,7 @@ class Models(BaseModel):
             yaml_dir=yaml_dir,
             include_dirs=self.ralf_include_dirs,
             base_offset=0,
+            require_access=self.settings.strict_ralf_access,
         )
         regs = index.regs
         log_stage_done("models", "load", "regmodel", started_at, regs=len(regs))

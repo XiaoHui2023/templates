@@ -21,6 +21,7 @@ class WritePartTemplate:
     width: int
     value_expr: str
     comment: str
+    binding_key: str
 
 
 def _c_compact_hex32(value: int) -> str:
@@ -312,6 +313,7 @@ def group_reg_write_templates(
             width=ref.effective_width,
             value_expr=value_expr_for_key(key),
             comment=comment_for_key(key),
+            binding_key=key,
         )
         if groups and groups[-1][0] == reg_path:
             groups[-1][1].append(part)
@@ -532,6 +534,16 @@ def build_program(
         template_node = nodes[0]
         slot_specs = unique_slot_specs_in_order(template_node.slot_specs(index))
         write_templates_raw = template_node.write_templates(index)
+        if index.require_access:
+            write_keys = dict.fromkeys(
+                part.binding_key for write in write_templates_raw for part in write.parts
+            )
+            for node in nodes:
+                for key in write_keys:
+                    index.resolve(
+                        node.regs[key], ctx=f"nodes[{node.name!r}].regs.{key}",
+                        operation="read-modify-write",
+                    )
         write_templates, addr_params, addr_param_slot_ids = (
             _consolidate_program_addr_params(
                 variant, write_templates_raw, nodes, index, slot_specs
