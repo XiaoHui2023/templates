@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -486,6 +487,51 @@ def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> 
     return 7
 
 
+def check_step_overlaps(executable: str, family: Path, work: Path) -> None:
+    model = work / "step-overlaps.ralf"
+    model.write_text(
+        "block demo { bytes 16;\n"
+        + "".join(f" register {name} @'h{index * 4:X} {{ bytes 4; field value @0 {{ bits 8; }} }}\n"
+                  for index, name in enumerate(("split", "repeat", "gate")))
+        + "}\n",
+        encoding="utf-8",
+    )
+    config = work / "step-overlaps.json"
+    config.write_text(json.dumps({
+        "ralf": model.name,
+        "settings": {"gate_reg_high_means_open": True},
+        "nodes": {
+            "ref": {"kind": "source", "freq": 24_000_000},
+            "gate": {"kind": "gate", "source": "ref", "reg": "demo.gate.value[0]"},
+            "out": {"kind": "clk", "source": "gate", "freq": 24_000_000},
+        },
+        "extra_regs": [
+            {"path": "demo.split.value", "value": 255},
+            {"path": "demo.repeat.value", "value": 255},
+            {"path": "demo.gate.value[3:0]", "value": 9},
+            {"path": "demo.split.value[5:2]", "value": 0},
+            {"path": "demo.repeat.value[7:0]", "value": 0},
+        ],
+    }), encoding="utf-8")
+    output = work / "step-overlaps"
+    status, log = render(executable, family, config, output)
+    if status:
+        raise ValueError(log)
+    source = (output / "pll_mini.c").read_text(encoding="utf-8")
+    _, start, tail = source.partition("pll_mini_config_steps[] = {")
+    steps, end, _ = tail.partition("};")
+    steps = "\n".join(line.partition("//")[0] for line in steps.splitlines())
+    actual = [(name, re.findall(r"\((0x[0-9A-F]+)\s*<<\s*(\d+)\s*\)", expr))
+              for name, expr in re.findall(r"\{\s*REG_DEMO_(\w+)_ADDR\s*,([^}]+)\}", steps)]
+    expected = [
+        ("SPLIT", [("0x3", "0"), ("0x0", "2"), ("0x3", "6")]),
+        ("REPEAT", [("0x0", "0")]),
+        ("GATE", [("0x9", "0")]),
+    ]
+    if not start or not end or actual != expected:
+        raise ValueError(f"wrong step merge: {steps}")
+
+
 def check_divider_load(executable: str, family: Path, work: Path, data: dict) -> None:
     config = work / "divider-load.json"
     outputs = {}
@@ -546,6 +592,7 @@ def main() -> None:
                        (check_kind_diagnostics, check_logical_names, check_virtual_links,
                         check_node_metadata)]
         load_protocol = independent.submit(check_divider_load, executable, family, work, data)
+        overlaps = independent.submit(check_step_overlaps, executable, family, work)
         config = work / "input.json"
         for label, limit in (("default", None), ("explicit", 3), ("zero", 0), ("larger_than_int", 2**31)):
             settings = {} if limit is None else {"lock_poll_attempts": limit}
@@ -570,6 +617,7 @@ def main() -> None:
         rejected += check_import(executable, family, work, data)
         rejected += sum(result.result() for result in diagnostics)
         load_protocol.result()
+        overlaps.result()
         rejected += layered.result()
         rejected += word.result()
         rejected += access.result()

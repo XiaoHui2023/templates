@@ -13,7 +13,6 @@ from load.regmodel import (
     Reg,
     RegModelIndex,
     field_part_label,
-    pack_field_value,
     validate_field_value,
 )
 
@@ -42,8 +41,6 @@ class RegWriteStep:
 
     node_name: str
     reg: Reg
-    value: int
-    comment: str
     parts: tuple[FieldPartView, ...]
     step_index: int
     addr_pad_width: int = 0
@@ -160,11 +157,36 @@ def _patch_to_part_view(patch: _FieldPatch) -> FieldPartView:
     )
 
 
+def _step_parts(group: Sequence[_FieldPatch]) -> tuple[FieldPartView, ...]:
+    covered = 0
+    parts = []
+    for patch in reversed(group):
+        ref = patch.field_ref
+        mask = ref.effective_mask
+        visible = mask & ~covered
+        covered |= mask
+        if visible == mask:
+            parts.append(_patch_to_part_view(patch))
+            continue
+        while visible:
+            lsb = (visible & -visible).bit_length() - 1
+            end = lsb + 1
+            while visible & (1 << end):
+                end += 1
+            width = end - lsb
+            part_ref = replace(ref, offset=lsb - ref.field.lsb, width=width)
+            parts.append(_patch_to_part_view(replace(
+                patch, field_ref=part_ref, value=patch.value >> (lsb - ref.effective_lsb), note="",
+            )))
+            visible &= ~part_ref.effective_mask
+    return tuple(sorted(parts, key=lambda part: part.lsb))
+
+
 def merge_field_patches(patches: List[_FieldPatch]) -> List[RegWriteStep]:
     """把 field 赋值合并为按 32 位寄存器的一次写。
 
     同一寄存器的多个 field 即使中间夹了其它寄存器，也合并到首次出现的位置。
-    同一 field 再次赋值时，后写值覆盖前写值。
+    位段重叠时，每个位使用最后一次赋值。
     """
     if not patches:
         return []
@@ -176,25 +198,11 @@ def merge_field_patches(patches: List[_FieldPatch]) -> List[RegWriteStep]:
     steps = []
     for group in by_reg.values():
         first_patch = group[0]
-        value = 0
-        part_views_by_key: dict[tuple[str, int, int], FieldPartView] = {}
-        notes: dict[str, None] = {}
-        for patch in group:
-            ref = patch.field_ref
-            part_key = (ref.field.name, ref.effective_lsb, ref.effective_width)
-            value = pack_field_value(value, ref, patch.value)
-            part_views_by_key[part_key] = _patch_to_part_view(patch)
-            if patch.note:
-                notes[patch.note] = None
         steps.append(
             RegWriteStep(
                 node_name=first_patch.node_name,
                 reg=first_patch.field_ref.reg,
-                value=value,
-                comment="; ".join(notes) if notes else first_patch.node_name,
-                parts=tuple(
-                    sorted(part_views_by_key.values(), key=lambda part: part.lsb)
-                ),
+                parts=_step_parts(group),
                 step_index=0,
             )
         )

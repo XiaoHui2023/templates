@@ -73,14 +73,6 @@ def field_part_label(
     return f"{field.name}[{msb}:{eff_lsb}]"
 
 
-def pack_field_value(reg_value: int, ref: "FieldRef", field_value: int) -> int:
-    """按 FieldRef 有效位域把 field 值合并进寄存器快照。"""
-    lsb = ref.effective_lsb
-    mask = ref.effective_mask
-    shifted = (field_value << lsb) & mask
-    return (reg_value & ~mask) | shifted
-
-
 def path_to_macro_prefix(path: str) -> str:
     """把寄存器点分路径转为 C 宏前缀，如 blk_pll_sc.pd → BLK_PLL_SC_PD。"""
     for seg in path.split("."):
