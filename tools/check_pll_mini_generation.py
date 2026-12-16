@@ -772,6 +772,71 @@ def check_fixed_controls(executable: str, family: Path, work: Path, data: dict) 
     return len(cases)
 
 
+def check_physical_address_aliases(executable: str, family: Path, work: Path, data: dict) -> int:
+    model = work / "step-address-aliases.ralf"
+    model.write_text(
+        "block controls { bytes 4;\n"
+        " register functional @'h10 { bytes 4; field enable @0 { bits 1; } }\n"
+        " register startup @'h10 { bytes 4; field enable_alias @0 { bits 1; }"
+        " field option @4 { bits 1; } }\n"
+        " register pre @'h04 { bytes 4; field option @0 { bits 1; } }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    nodes = {
+        "ref": data["nodes"]["xtal"],
+        "gate": {"kind": "gate", "source": "ref", "reg": "controls.functional.enable"},
+        "out": {"kind": "clk", "source": "gate", "freq": 24_000_000},
+    }
+    config = work / "step-address-aliases.json"
+    debug = config.with_suffix(".smt2")
+
+    def generate(label, node_map, extras):
+        output = work / f"alias-{label}"
+        config.write_text(json.dumps({
+            "ralf": model.name, "nodes": node_map,
+            "extra_regs": [{"path": path, "value": value} for path, value in extras],
+            "settings": {"gate_reg_high_means_open": True, "debug_consolver_smt_path": debug.name},
+        }), encoding="utf-8")
+        status, log = render(executable, family, config, output)
+        return output, status, log
+
+    output, status, log = generate("disjoint", nodes, [
+        ("controls.startup.option", 1), ("controls.pre.option", 1),
+    ])
+    if status:
+        raise ValueError(log)
+    terms = step_terms((output / "pll_mini.c").read_text(encoding="utf-8"))
+    if terms != [
+        ("REG_CONTROLS_PRE_ADDR", [("0x1", "0")]),
+        ("REG_CONTROLS_FUNCTIONAL_ADDR", [("0x1", "0"), ("0x1", "4")]),
+    ]:
+        raise ValueError(f"alias fields did not merge into the first device's step: {terms}")
+
+    output, status, log = generate("conflict-extra", nodes, [("controls.startup.enable_alias", 0)])
+    if status != 1 or output.exists() or "solve/unsat" not in log:
+        raise ValueError(f"an alias overrode an enabled gate: {log}")
+    result = json.loads(debug.with_suffix(".json").read_text(encoding="utf-8"))["result"]
+    if not any({"nodes['gate'].reg", "extra_regs[0].path", "extra_regs[0].value"} <= set(row["paths"])
+               for row in result["conflicts"]):
+        raise ValueError("the conflict did not identify both bindings")
+
+    with_divider = nodes | {
+        "divider": {"kind": "div", "source": "gate", "regs": {
+            "rst": "controls.startup.option", "div": "controls.startup.enable_alias",
+        }},
+        "out": nodes["out"] | {"source": "divider"},
+    }
+    output, status, log = generate("conflict-device", with_divider, [])
+    if status != 1 or output.exists() or "solve/unsat" not in log:
+        raise ValueError(f"two controls solved to different values for one physical bit: {log}")
+    result = json.loads(debug.with_suffix(".json").read_text(encoding="utf-8"))["result"]
+    shared = {(row["address"], row["path"]) for row in result["shared_fields"]}
+    if not {(0x10, "controls.startup.enable_alias"), (0x10, "controls.functional.enable")} <= shared:
+        raise ValueError(f"address sharing lost the original RALF bindings: {shared}")
+    return 2
+
+
 def check_divider_load(executable: str, family: Path, work: Path, data: dict) -> None:
     config = work / "divider-load.json"
     outputs = {}
@@ -825,6 +890,7 @@ def main() -> None:
     with (tempfile.TemporaryDirectory(prefix="pll-mini-generation-", dir=workspace) as directory,
           ThreadPoolExecutor(max_workers=5) as independent):
         work = Path(directory)
+        address_aliases = independent.submit(check_physical_address_aliases, executable, family, work, data)
         fixed_controls = independent.submit(check_fixed_controls, executable, family, work, data)
         solved_extras = independent.submit(check_solved_extra_regs, executable, family, work, data)
         shared_slices = independent.submit(check_shared_control_slices, executable, family, work, data)
@@ -868,6 +934,7 @@ def main() -> None:
         rejected += shared_slices.result()
         rejected += solved_extras.result()
         rejected += fixed_controls.result()
+        rejected += address_aliases.result()
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 
 

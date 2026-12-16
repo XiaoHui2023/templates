@@ -323,7 +323,7 @@ class _SmtBuilder:
     def _collect_controls(self) -> None:
         """只解析一次写寄存器插件与物理字段，复用于范围和共享约束。"""
         by_symbol = self.controls_by_symbol
-        field_slices: dict[tuple[str, str], dict[tuple[int, int], str]] = {}
+        address_slices: dict[int, dict[tuple[int, int], str]] = {}
         for name, node in self.tree.nodes.items():
             self.current_node = name
             with node_context(node, "controls"):
@@ -336,17 +336,17 @@ class _SmtBuilder:
                 )
                 if isinstance(expr, int):
                     self.reg_index.validate_value(ref, expr, location=location)
-                key = (
-                    ref.reg.path,
-                    ref.field.name,
-                    ref.effective_lsb,
-                    ref.effective_width,
-                )
-                symbol = "register__" + safe_name(repr(key))
+                bits = (ref.effective_lsb, ref.effective_width)
+                slices = address_slices.setdefault(ref.reg.address, {})
+                symbol = slices.get(bits)
+                if symbol is None:
+                    key = (ref.reg.path, ref.field.name, *bits)
+                    symbol = slices[bits] = "register__" + safe_name(repr(key))
                 control = {
                     "node": name,
                     "role": role,
                     "path": path,
+                    "address": ref.reg.address,
                     "symbol": symbol,
                     "encoding": expr,
                     "maximum": reg_bound_max(ref),
@@ -354,37 +354,36 @@ class _SmtBuilder:
                 }
                 self.controls.append(control)
                 by_symbol.setdefault(symbol, []).append(control)
-                field_slices.setdefault(key[:2], {})[key[2:]] = symbol
 
         if self.extra_patches:
-            self._collect_extra_constraints(field_slices)
+            self._collect_extra_constraints(address_slices)
 
         merged = False
-        for field, slices in field_slices.items():
+        for address, slices in address_slices.items():
             if len(slices) < 2:
                 continue
             component: list[tuple[int, int, str]] = []
             end = 0
             for (lsb, width), old_symbol in sorted(slices.items()):
                 if lsb >= end:
-                    merged = self._merge_register_slices(field, component) or merged
+                    merged = self._merge_register_slices(address, component) or merged
                     component = []
                 component.append((lsb, width, old_symbol))
                 end = max(end, lsb + width)
-            merged = self._merge_register_slices(field, component) or merged
+            merged = self._merge_register_slices(address, component) or merged
         if merged:
             by_symbol.clear()
             for control in self.controls:
                 by_symbol.setdefault(control["symbol"], []).append(control)
 
     def _merge_register_slices(
-        self, field: tuple[str, str], component: list[tuple[int, int, str]]
+        self, address: int, component: list[tuple[int, int, str]]
     ) -> bool:
         if len(component) < 2:
             return False
         # Only intersecting slices share storage; adjacent slices stay independent.
         start = component[0][0]
-        shared = symbol("register_slice", *field, str(start))
+        shared = symbol("register_slice", str(address), str(start))
         for lsb, width, old_symbol in component:
             window = bit_window(shared, lsb - start, width)
             for control in self.controls_by_symbol[old_symbol]:
@@ -393,18 +392,17 @@ class _SmtBuilder:
         return True
 
     def _collect_extra_constraints(
-        self, field_slices: dict[tuple[str, str], dict[tuple[int, int], str]]
+        self, address_slices: dict[int, dict[tuple[int, int], str]]
     ) -> None:
-        by_field: dict[tuple[str, str], list[FieldPatch]] = {}
+        by_address: dict[int, list[FieldPatch]] = {}
         for patch in self.extra_patches:
-            ref = patch.field_ref
-            field = (ref.reg.path, ref.field.name)
-            if field in field_slices:
-                by_field.setdefault(field, []).append(patch)
-        for field, patches in by_field.items():
+            address = patch.field_ref.reg.address
+            if address in address_slices:
+                by_address.setdefault(address, []).append(patch)
+        for address, patches in by_address.items():
             for patch in visible_patches(patches):
                 ref = patch.field_ref
-                for (lsb, width), name in field_slices[field].items():
+                for (lsb, width), name in address_slices[address].items():
                     start = max(lsb, ref.effective_lsb)
                     count = min(lsb + width, ref.effective_lsb + ref.effective_width) - start
                     if count <= 0:

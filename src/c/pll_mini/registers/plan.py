@@ -139,9 +139,9 @@ def merge_field_patches(patches: List[FieldPatch]) -> List[RegWriteStep]:
     if not patches:
         return []
 
-    by_reg: dict[str, list[FieldPatch]] = {}
+    by_reg: dict[int, list[FieldPatch]] = {}
     for patch in patches:
-        by_reg.setdefault(patch.field_ref.reg.path, []).append(patch)
+        by_reg.setdefault(patch.field_ref.reg.address, []).append(patch)
 
     steps = []
     for group in by_reg.values():
@@ -259,11 +259,11 @@ def build_config_plan(
                 node.plan_patches(index, settings, resolved.by_name[node.name])
             )
 
-    dev_reg_paths = {patch.field_ref.reg.path for patch in dev_patches}
+    dev_reg_addresses = {patch.field_ref.reg.address for patch in dev_patches}
     extra_only_patches: List[FieldPatch] = []
     extra_shared_patches: List[FieldPatch] = []
     for patch in extra_patches:
-        if patch.field_ref.reg.path in dev_reg_paths:
+        if patch.field_ref.reg.address in dev_reg_addresses:
             extra_shared_patches.append(patch)
         else:
             extra_only_patches.append(patch)
