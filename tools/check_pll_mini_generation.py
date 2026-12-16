@@ -522,6 +522,39 @@ def check_register_word(executable: str, family: Path, work: Path, pll_input: di
     return 2
 
 
+def check_pll_shared_write(executable: str, family: Path, work: Path, data: dict) -> int:
+    regs = {role: f"blk_pll_dw.{role}.{role}" for role in (
+        "lock", "fbdiv", "prediv", "reset", "pwron", "shift", "bypass", "divvcor",
+        "r", "p", "divvcop", "enr", "enp",
+    )}
+    nodes = work / "pll-stage-nodes.json"
+    nodes.write_text(json.dumps(data["nodes"] | {
+        "pll": {"kind": "pll", "pll_kind": "dw", "source": "xtal", "freq": 96_000_000, "regs": regs},
+        "out": data["nodes"]["out"] | {"freq": 96_000_000},
+    }), encoding="utf-8")
+    overlay = work / "pll-stage-binding.json"
+    config = work / "pll-stage.yaml"
+    config.write_text(f"ralf: {json.dumps(data['ralf'])}\n"
+                      f"nodes: !include {nodes.name} {overlay.name}\n", encoding="utf-8")
+    for role in ("enr", "prediv"):
+        path = regs[role] + ("[0]" if role == "prediv" else "")
+        overlay.write_text(json.dumps({"pll": {"regs": {"enp": path}}}), encoding="utf-8")
+        output = work / f"pll-stage-{role}"
+        status, log = render(executable, family, config, output)
+        if role == "prediv":
+            markers = (overlay.name, "nodes.pll.regs.enp", "register_binding", "prediv=0", "enp=1", path)
+            if status != 1 or output.exists() or any(marker not in log for marker in markers):
+                raise ValueError(f"expected a located conflict in one PLL write: {log}")
+        else:
+            if status:
+                raise ValueError(f"compatible shared PLL bit was rejected: {log}")
+            source = (output / "pll_mini.c").read_text(encoding="utf-8")
+            if ("enr = 1;" not in source or "enp = 1;" not in source
+                    or not re.search(r"\| enr // enr\s+\| enp; // enp", source)):
+                raise ValueError("compatible assignments were not programmed together")
+    return 1
+
+
 def check_ralf_access(executable: str, family: Path, work: Path, data: dict) -> int:
     tool_name = "ralfconv.exe" if os.name == "nt" else "ralfconv"
     solver_name = "consolver.exe" if os.name == "nt" else "consolver"
@@ -1070,7 +1103,7 @@ def main() -> None:
         diagnostics = [independent.submit(check, executable, family, work, data) for check in
                        (check_kind_diagnostics, check_logical_names,
                         check_located_graph_and_binding_errors, check_mux_input_numbers,
-                        check_node_metadata, check_ratio_binding)]
+                        check_node_metadata, check_ratio_binding, check_pll_shared_write)]
         load_protocol = independent.submit(check_divider_load, executable, family, work, data)
         overlaps = independent.submit(check_step_overlaps, executable, family, work)
         config = work / "input.json"

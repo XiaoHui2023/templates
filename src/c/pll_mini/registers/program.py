@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Sequence
 
-from diagnostics import reg_location
+from diagnostics import field_error, reg_location
 from load.regmodel import RegModelIndex
 from node.base import NodeBase
 from node.synthesis import SynthesizedNode
@@ -50,6 +50,34 @@ class WriteTemplate:
     parts: tuple[WritePartTemplate, ...]
     reg_path: str
     slot_id: str
+
+    def validate_shared_bits(self, node: SynthesizedNode, assignments: dict[str, int]) -> None:
+        def value(part: WritePartTemplate) -> int:
+            expr = part.value_expr
+            return int(expr) if _is_int_literal(expr) else assignments[expr]
+
+        covered = 0
+        previous = []
+        for part in self.parts:
+            mask = _field_mask(part.width) << part.lsb
+            if mask & covered:
+                current = value(part)
+                for other, other_mask in previous:
+                    overlap = mask & other_mask
+                    if not overlap:
+                        continue
+                    earlier = value(other)
+                    if ((current << part.lsb) ^ (earlier << other.lsb)) & overlap:
+                        path = node.regs[part.binding_key]
+                        peer = node.regs[other.binding_key]
+                        raise field_error(
+                            reg_location(node.name, part.binding_key), "register_binding",
+                            f"one write assigns conflicting bits 0x{overlap:X}: "
+                            f"{other.binding_key}={earlier} ({peer}), {part.binding_key}={current} ({path})",
+                            path,
+                        )
+            previous.append((part, mask))
+            covered |= mask
 
     @property
     def value_var(self) -> str:
@@ -552,6 +580,12 @@ def build_program(
         )
         cfg_logical_keys = template_node.configuration_keys(cfg_by_freq)
         cfg_var_names = tuple(reg_key_to_c_ident(name) for name in cfg_logical_keys)
+        branches = _freq_branches(cfg_by_freq, cfg_logical_keys)
+        assignments_by_freq = {branch.freq_hz: dict(branch.assignments) for branch in branches}
+        for node in nodes:
+            assignments = assignments_by_freq[resolved.by_name[node.name].resolved_freq]
+            for write in write_templates:
+                write.validate_shared_bits(node, assignments)
         fn_name = (template_node.function_prefix + variant) + (
             f"_{subgroup}" if subgroup > 1 else ""
         )
@@ -560,7 +594,7 @@ def build_program(
                 fn_name=fn_name,
                 addr_params=addr_params,
                 cfg_var_names=cfg_var_names,
-                freq_branches=_freq_branches(cfg_by_freq, cfg_logical_keys),
+                freq_branches=branches,
                 write_templates=write_templates,
             )
         )
