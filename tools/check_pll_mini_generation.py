@@ -14,8 +14,10 @@ FAMILY = "src/c/pll_mini"
 
 
 def render(executable: str, family: Path, config: Path, output: Path) -> tuple[int, str]:
-    result = subprocess.run([executable, str(family), str(config), str(output)], capture_output=True,
-                            timeout=20, env=os.environ | {"PYTHONIOENCODING": "utf-8"})
+    result = subprocess.run([executable, "-t", str(family), "-i", str(config),
+                             "-o", str(output), "--theme", "none"], capture_output=True,
+                            timeout=20, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                            env=os.environ | {"COLUMNS": "240", "PYTHONIOENCODING": "utf-8"})
     return result.returncode, (result.stdout + result.stderr).decode(errors="replace")
 
 
@@ -48,6 +50,112 @@ def check_import(executable: str, family: Path, work: Path, data: dict) -> int:
     status, log = render(executable, family, config, work / "missing")
     if not status or "bindings.json" not in log:
         raise ValueError(f"expected a missing input diagnostic: {log}")
+    return 2
+
+
+def check_kind_diagnostics(executable: str, family: Path, work: Path, data: dict) -> int:
+    cases = (
+        ({"kind": ["pll"]}, ".kind", "expected a nonempty string", "unknown kind"),
+        ({"kind": "not_registered"}, ".kind", "unknown kind", "pll_kind"),
+        ({"kind": "pll"}, ".pll_kind", "missing discriminator", "unknown kind"),
+        ({"kind": "pll", "pll_kind": 7}, ".pll_kind", "expected a nonempty string", "unknown kind"),
+        ({"kind": "pll", "pll_kind": "unsupported"}, ".pll_kind", "unsupported discriminator", "unknown kind"),
+    )
+    for index, (node, field, reason, unrelated) in enumerate(cases):
+        config = work / f"invalid-kind-{index}.json"
+        output = work / config.stem
+        config.write_text(json.dumps(data | {"nodes": data["nodes"] | {"pll": node}}), encoding="utf-8")
+        status, log = render(executable, family, config, output)
+        expected = ("ValidationError", f"nodes['pll']{field}", reason, config.name)
+        if not status or output.exists() or any(token not in log for token in expected) or unrelated in log:
+            raise ValueError(f"expected {field}: {reason}: {log}")
+    return len(cases)
+
+
+def check_logical_names(executable: str, family: Path, work: Path, data: dict) -> int:
+    base = {
+        "ref_main": {"kind": "source", "freq": 24_000_000},
+        "ref_shadow": {"kind": "source", "freq": 30_000_000},
+        "bus": {"kind": "clk_div_with_clken", "source": "ref_main", "ratio": 3,
+                "reg": "blk_div0.ctrl.div[3:0]"},
+        "bus_result": {"kind": "clk", "source": "bus[hclk]", "freq": 8_000_000},
+        "ref_check": {"kind": "clk", "source": "ref_shadow", "freq": 30_000_000},
+    }
+    bus = "ddr_DW_3G\n_PLL_inst"
+    external = {
+        "ref/main": base["ref_main"], "ref_main": base["ref_shadow"],
+        bus: base["bus"] | {"source": "ref/main"},
+        "system/bus": base["bus_result"] | {"source": f"{bus}[hclk]"},
+        "system/ref": base["ref_check"] | {"source": "ref_main"},
+    }
+    config = work / "logical-names.yaml"
+    source = work / "logical-nodes.json"
+    config.write_text(f"ralf: {json.dumps(data['ralf'])}\nnodes: !include logical-nodes.json\n",
+                      encoding="utf-8")
+    outputs = []
+    for label, nodes in (("plain-names", base), ("logical-names", external)):
+        source.write_text(json.dumps(nodes), encoding="utf-8")
+        output = work / label
+        status, log = render(executable, family, config, output)
+        if status:
+            raise ValueError(f"{label}: {log}")
+        outputs.append(output)
+    plain, logical = outputs
+    baseline = (plain / "pll_mini.c").read_bytes()
+    expected = b"// " + bus.replace("\n", r"\n").encode() + b" div=2"
+    if (baseline.count(b"// bus div=2") != 1
+            or (logical / "pll_mini.c").read_bytes() != baseline.replace(b"// bus div=2", expected)
+            or (logical / "pll_mini.h").read_bytes() != (plain / "pll_mini.h").read_bytes()):
+        raise ValueError("logical names changed the register write or escaped the C comment")
+    for label, peer, marker in (
+        ("unknown-output", f"{bus}[missing_output]", "missing_output"),
+        ("invalid-endpoint", "ref//main", "ref//main"),
+    ):
+        nodes = external | {"system/bus": external["system/bus"] | {"source": peer}}
+        source.write_text(json.dumps(nodes), encoding="utf-8")
+        output = work / label
+        status, log = render(executable, family, config, output)
+        if not status or output.exists() or "system/bus" not in log or marker not in log:
+            raise ValueError(f"expected invalid logical source to be rejected: {log}")
+    return 2
+
+
+def check_node_metadata(executable: str, family: Path, work: Path, data: dict) -> int:
+    base = data["nodes"] | {
+        "bound_gate": {"kind": "gate", "source": "xtal", "reg": "blk_gate0.en.en"},
+        "doc_gate": {"kind": "gate", "source": "xtal"},
+        "doc_clock": {"kind": "clk", "source": "doc_gate", "freq": 24_000_000},
+        "excluded_ref": {"kind": "source", "freq": 30_000_000, "exclude": True},
+    }
+    annotated = base | {
+        "pll": base["pll"] | {"rtl_ports": {"out": ["core", "bus"]}, "logical_node": "doc/pll"},
+        "doc_gate": base["doc_gate"] | {"control_connections": {"enable": "blk_unused_gate.en.en"}},
+        "excluded_ref": base["excluded_ref"] | {"source": "bound_gate"},
+    }
+    config = work / "node-metadata.yaml"
+    source = work / "metadata-nodes.json"
+    config.write_text(f"ralf: {json.dumps(data['ralf'])}\nnodes: !include metadata-nodes.json\n",
+                      encoding="utf-8")
+    outputs = []
+    for label, nodes in (("plain-metadata", base), ("node-metadata", annotated)):
+        source.write_text(json.dumps(nodes), encoding="utf-8")
+        output = work / label
+        status, log = render(executable, family, config, output)
+        if status:
+            raise ValueError(f"{label}: {log}")
+        outputs.append(output)
+    plain, doc = outputs
+    c_source = (doc / "pll_mini.c").read_bytes()
+    if (b"REG_BLK_GATE0_EN_ADDR" not in c_source or b"REG_BLK_UNUSED_GATE_EN_ADDR" in c_source
+            or c_source != (plain / "pll_mini.c").read_bytes()
+            or (doc / "pll_mini.h").read_bytes() != (plain / "pll_mini.h").read_bytes()):
+        raise ValueError("metadata changed bindings, topology, or generated C/H")
+    for name, field in (("pll", "regs"), ("out", "source")):
+        source.write_text(json.dumps(annotated | {name: annotated[name] | {field: []}}), encoding="utf-8")
+        output = work / f"invalid-metadata-{field}"
+        status, log = render(executable, family, config, output)
+        if not status or output.exists() or f"nodes[{name!r}].{field}" not in log:
+            raise ValueError(f"expected invalid declared field to be rejected: {log}")
     return 2
 
 
@@ -125,6 +233,9 @@ def main() -> None:
                 raise ValueError("missing lock budget or public failure path")
             profiles[label] = {"attempts": limit or 10000}
         rejected += check_import(executable, family, work, data)
+        rejected += check_kind_diagnostics(executable, family, work, data)
+        rejected += check_logical_names(executable, family, work, data)
+        rejected += check_node_metadata(executable, family, work, data)
         check_divider_load(executable, family, work, data)
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 

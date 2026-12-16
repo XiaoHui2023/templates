@@ -78,16 +78,31 @@ def parse_node(name: str, item: object, *, normalized: bool = False) -> NodeBase
         raise ValueError(f"nodes[{name!r}] 应为对象")
     values = item if normalized else normalize_node_item(item)
     kind = values.get("kind")
-    node_type = PLUGIN_TYPES.get(kind) if isinstance(kind, str) else None
+    location = f"nodes[{name!r}]"
+    if not isinstance(kind, str) or not kind.strip():
+        raise ValueError(f"{location}.kind: expected a nonempty string, got {kind!r}")
+    node_type = PLUGIN_TYPES.get(kind)
     if node_type is None:
-        forms = INPUT_FORMS.get(kind, ()) if isinstance(kind, str) else ()
-        selectors = "; ".join(
-            f"{form.field}={form.values!r}" for _, form in forms if form.field
-        )
-        raise ValueError(
-            f"nodes[{name!r}].kind={kind!r}: 未注册插件；可用插件: {', '.join(sorted(PLUGIN_TYPES))}"
-            + (f"；该输入形式需要 {selectors}" if selectors else "")
-        )
+        selectors: dict[str, set[str]] = {}
+        for _, form in INPUT_FORMS.get(kind, ()):
+            if form.field:
+                selectors.setdefault(form.field, set()).update(form.values)
+        if not selectors:
+            raise ValueError(
+                f"{location}.kind: unknown kind {kind!r}; "
+                f"registered kinds: {', '.join(sorted(PLUGIN_TYPES))}"
+            )
+        details = []
+        for field, choices in selectors.items():
+            value = values.get(field)
+            if field not in values:
+                reason = "missing discriminator"
+            elif not isinstance(value, str) or not value.strip():
+                reason = f"expected a nonempty string, got {value!r}"
+            else:
+                reason = f"unsupported discriminator {value!r}"
+            details.append(f"{location}.{field}: {reason} for {kind!r}; choices: {', '.join(sorted(choices))}")
+        raise ValueError("\n".join(details))
     try:
         return node_type.model_validate(values, context={"node_name": name})
     except ValidationError as exc:
@@ -95,7 +110,7 @@ def parse_node(name: str, item: object, *, normalized: bool = False) -> NodeBase
         for error in exc.errors():
             suffix = ".".join(str(part) for part in error["loc"])
             details.append(
-                f"nodes[{name!r}]"
+                location
                 + (f".{suffix}" if suffix else "")
                 + f": {error['msg']}"
             )

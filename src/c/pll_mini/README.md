@@ -74,7 +74,7 @@ settings:
 
 ### 前级引用
 
-写 **nodes** 中的节点名；多路输出加 `[输出名]`。
+前级引用使用 `nodes` 中的原键，保留斜杠和换行。多路输出在节点名后加 `[输出名]`。
 
 | 写法 | 含义 |
 | --- | --- |
@@ -86,6 +86,8 @@ settings:
 类型直接使用插件名：`source`、`source_pad`、`pll_tci`、`pll_sc`、`pll_dw`、`pll_inno`、`div_div`、`div_dto`、`div_div_r`、`inv`、`inv_mux`、`inv_cell`、`gate`、`mux`、`cell`、`clk`、`clk_div_with_clken`。原有 family 加子类型的节点写法仍可用；不支持旧 `tree` 外层。
 
 `nodes` 的字典键是节点名，节点体不填写 `name`。节点值为 `null` 或配置 `exclude: true` 时省略；其它节点不能引用被省略的节点。
+
+节点可附带未声明字段，例如 `notes` 或 `control_connections`。这些字段不参与求解，也不产生寄存器写入。用插件声明的 `reg` 或 `regs` 绑定寄存器。
 
 | 公共字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

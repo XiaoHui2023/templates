@@ -13,6 +13,7 @@ _PKG_ROOT = Path(__file__).resolve().parent.parent
 
 _RALFCONV_URL = "https://github.com/XiaoHui2023/ralfconv"
 _CONSOLVER_URL = "https://github.com/XiaoHui2023/consolver"
+_TOOL_CREATION_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
 def log_stage_start(
@@ -119,6 +120,7 @@ def run_ralfconv_flat(
     )
     proc = subprocess.run(
         cmd,
+        creationflags=_TOOL_CREATION_FLAGS,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -193,6 +195,7 @@ def _solve_smt2_text_json(
 
         proc = subprocess.Popen(
             cmd,
+            creationflags=_TOOL_CREATION_FLAGS,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -208,6 +211,7 @@ def _solve_smt2_text_json(
             if os.name == "nt":
                 subprocess.run(
                     ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    creationflags=_TOOL_CREATION_FLAGS,
                     capture_output=True,
                     check=False,
                     timeout=5,

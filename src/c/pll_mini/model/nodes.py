@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from typing import Any, Dict, List
 from pydantic import (
     BaseModel,
@@ -15,11 +14,10 @@ from pydantic import (
 )
 from node.base import NodeBase
 from node.registry import PLUGIN_TYPES, normalize_node_item, parse_node
-from model.source_ref import parse_source_endpoint, validate_nodes_source_refs
+from model.source_ref import parse_source_endpoint, validate_node_name, validate_nodes_source_refs
 from reg_paths import validate_reg_path
 
 Node = SerializeAsAny[NodeBase]
-_SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 _EXCLUDE_BOOL = TypeAdapter(bool)
 
 
@@ -198,8 +196,7 @@ class Tree(BaseModel):
         for key, item in nodes.items():
             if _is_omitted_node(item, ctx=f"nodes[{key!r}]"):
                 continue
-            if not _SV_ID.match(key):
-                raise ValueError(f"nodes 键 {key!r} 须为合法 SystemVerilog 名字")
+            validate_node_name(key)
             if isinstance(item, dict):
                 if "name" in item:
                     raise ValueError(

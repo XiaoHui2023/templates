@@ -5,9 +5,10 @@ from typing import Any, Dict, Mapping, Protocol
 
 from reg_paths import node_output_groups
 
-_SOURCE_ENDPOINT = re.compile(
-    r"^(?P<device>[A-Za-z_][A-Za-z0-9_$]*)(?:\[(?P<group>[^\]]+)\])?$"
-)
+_NODE_PART = r"[A-Za-z_][A-Za-z0-9_$]*"
+_NODE_PATH = rf"{_NODE_PART}(?:(?:/|\r?\n){_NODE_PART})*"
+_NODE_NAME = re.compile(_NODE_PATH)
+_SOURCE_ENDPOINT = re.compile(rf"(?P<device>{_NODE_PATH})(?:\[(?P<group>[^\]]+)\])?")
 _GROUP_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
 
@@ -23,16 +24,23 @@ def normalize_source_endpoint_input(raw: Any, *, ctx: str) -> str:
     raise ValueError(f"{ctx} 前级引用 {raw!r} 应为字符串")
 
 
+def validate_node_name(name: str) -> None:
+    if not _NODE_NAME.fullmatch(name):
+        raise ValueError(
+            f"nodes[{name!r}]: invalid node name; expected identifier segments separated by '/' or a line break"
+        )
+
+
 def parse_source_endpoint(raw: Any, *, ctx: str) -> tuple[str, str]:
     """解析前级引用语法：器件名，或多路输出时的 器件名[输出名]。"""
     text = normalize_source_endpoint_input(raw, ctx=ctx)
-    match = _SOURCE_ENDPOINT.match(text)
+    match = _SOURCE_ENDPOINT.fullmatch(text)
     if not match:
         raise ValueError(f"{ctx} 前级引用 {raw!r} 应为器件名或 器件名[输出名] 形式")
     device = match.group("device")
     group_text = match.group("group")
     out_group = group_text if group_text is not None else ""
-    if out_group and not _GROUP_KEY_RE.match(out_group):
+    if out_group and not _GROUP_KEY_RE.fullmatch(out_group):
         raise ValueError(
             f"{ctx} 前级引用 {raw!r} 中输出名 {out_group!r} 应为合法 SystemVerilog 名字"
         )

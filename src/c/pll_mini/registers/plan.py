@@ -63,7 +63,8 @@ class RegWriteStep:
         for idx, part in enumerate(self.parts):
             prefix = base_indent + addr_field if idx == 0 else cont_indent
             sep = " |" if idx + 1 < len(self.parts) else " },"
-            lines.append(f"{prefix}{part.c_value_expr}{sep} // {part.comment}")
+            comment = part.comment.replace("\r", r"\r").replace("\n", r"\n")
+            lines.append(f"{prefix}{part.c_value_expr}{sep} // {comment}")
         return "\n".join(lines)
 
 
