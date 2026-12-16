@@ -4,6 +4,7 @@ import json
 import tempfile
 import hashlib
 from dataclasses import asdict, dataclass
+from itertools import chain
 from pathlib import Path
 
 from diagnostics import reg_location
@@ -38,6 +39,7 @@ def solve_tree_with_consolver(
     debug_smt_path: Path | None = None,
     reg_index: RegModelIndex | None = None,
     extra_patches: tuple[FieldPatch, ...] | None = None,
+    plugin_settings=None,
 ) -> SolveModel:
     """求解插件生成的频率图，并在失败时保存可复现诊断。"""
     builder = _SmtBuilder(
@@ -45,6 +47,7 @@ def solve_tree_with_consolver(
         period_tolerance=period_tolerance,
         reg_index=reg_index,
         extra_patches=extra_patches,
+        plugin_settings=plugin_settings,
     )
     smt2 = builder.render()
     if debug_smt_path is not None:
@@ -94,12 +97,14 @@ def build_tree_smt2(
     *,
     period_tolerance: float,
     reg_index: RegModelIndex | None = None,
+    plugin_settings=None,
 ) -> str:
     """生成与正式求解相同的 SMT-LIB 输入。"""
     return _SmtBuilder(
         tree,
         period_tolerance=period_tolerance,
         reg_index=reg_index,
+        plugin_settings=plugin_settings,
     ).render()
 
 
@@ -113,12 +118,18 @@ class _SmtBuilder:
         period_tolerance: float,
         reg_index: RegModelIndex | None,
         extra_patches: tuple[FieldPatch, ...] | None = None,
+        plugin_settings=None,
     ) -> None:
         """绑定图、容差及可选寄存器索引。"""
         self.tree = tree
         self.required_freqs = required_frequencies(tree)
         self.tol_lo, self.tol_hi, self.tol_den = freq_tolerance_bounds(period_tolerance)
         self.reg_index = reg_index
+        if plugin_settings is None and reg_index is not None:
+            from node.registry import default_plugin_settings
+
+            plugin_settings = default_plugin_settings(period_tolerance=period_tolerance)
+        self.settings = plugin_settings
         if extra_patches is None:
             extra_patches = bind_extra_regs(reg_index, tree.extra_regs) if reg_index is not None else ()
         self.extra_patches = extra_patches
@@ -127,6 +138,7 @@ class _SmtBuilder:
         self.symbol_nodes: dict[str, set[str]] = {}
         self.controls: list[dict[str, object]] = []
         self.controls_by_symbol: dict[str, list[dict[str, object]]] = {}
+        self.shared_symbols: set[str] = set()
         self.extra_constraints: list[tuple[dict[str, object], str, int]] = []
         self.consumers: dict[Port, list[tuple[str, str]]] = {}
         for name, node in tree.nodes.items():
@@ -316,10 +328,14 @@ class _SmtBuilder:
             self.current_node = name
             with node_context(node, "controls"):
                 encodings = node.control_encodings(self)
-            for role, (path, expr) in encodings.items():
+                fixed = node.fixed_controls(self.settings)
+            for role, (path, expr) in chain(encodings.items(), fixed.items()):
+                location = reg_location(name, None if role == "reg" else role)
                 ref = self.reg_index.resolve(
-                    path, location=reg_location(name, None if role == "reg" else role), operation="write"
+                    path, location=location, operation="write"
                 )
+                if isinstance(expr, int):
+                    self.reg_index.validate_value(ref, expr, location=location)
                 key = (
                     ref.reg.path,
                     ref.field.name,
@@ -396,15 +412,23 @@ class _SmtBuilder:
                     # Equal slices already share a solver value; pin that value once.
                     control = self.controls_by_symbol[name][0]
                     expr = control["encoding"]
-                    if count != width:
-                        expr = bit_window(expr, start - lsb, count)
-                    value = (patch.value >> (start - ref.effective_lsb)) & ((1 << count) - 1)
+                    offset = start - lsb
+                    mask = (1 << count) - 1
+                    value = (patch.value >> (start - ref.effective_lsb)) & mask
+                    if isinstance(expr, int):
+                        expr = (expr >> offset) & mask
+                        if expr == value:
+                            continue
+                    elif count != width:
+                        expr = bit_window(expr, offset, count)
                     self.extra_constraints.append((control, f"(= {expr} {value})", patch.location[1]))
 
     def _shared_register_constraints(self) -> None:
         """使用已解析的字段生成无条件范围与共享编码约束。"""
         by_symbol = self.controls_by_symbol
         for control in self.controls:
+            if isinstance(control["encoding"], int):
+                continue
             name, role = control["node"], control["role"]
             self.current_node = name
             node = self.tree.nodes[name]
@@ -416,6 +440,12 @@ class _SmtBuilder:
         for symbol, controls in by_symbol.items():
             if len(controls) < 2:
                 continue
+            first = controls[0]["encoding"]
+            if isinstance(first, int) and all(
+                row["encoding"] == first and "storage_expr" not in row for row in controls
+            ):
+                continue
+            self.shared_symbols.add(symbol)
             for control in controls:
                 self._declare(symbol, "Int", node_name=control["node"])
             for control in controls:

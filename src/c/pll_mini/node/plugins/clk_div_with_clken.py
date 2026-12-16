@@ -134,15 +134,16 @@ class ClkDivWithClkenNode(NodeBase):
             ]
         return []
 
+    def fixed_controls(self, settings) -> dict[str, tuple[str, int]]:
+        values = {"rst": int(not settings.div_reg_high_means_reset), "load": 1}
+        return {key: (self.regs[key], value) for key, value in values.items() if key in self.regs}
+
     def plan_patches(self, index, settings, resolved) -> list:
         """物理分频器只生成一组字段写入。"""
         from registers.plan import _patch
 
-        values = {
-            "div": {2: 0, 3: 2, 4: 4, 6: 8}[resolved.ratio],
-            "rst": 0 if settings.div_reg_high_means_reset else 1,
-            "load": 1,
-        }
+        values = {key: value for key, (_, value) in self.fixed_controls(settings).items()}
+        values["div"] = {2: 0, 3: 2, 4: 4, 6: 8}[resolved.ratio]
         paths = dict(self.regs)
         if self.reg:
             paths["div"] = self.reg

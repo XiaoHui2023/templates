@@ -719,6 +719,59 @@ def check_solved_extra_regs(executable: str, family: Path, work: Path, data: dic
     return rejected
 
 
+def check_fixed_controls(executable: str, family: Path, work: Path, data: dict) -> int:
+    gate_field = "blk_gate0.en.en"
+    gate = {"kind": "gate", "source": "ref", "reg": gate_field}
+    div = {"kind": "div", "source": "ref", "regs": {
+        "rst": "blk_div0.ctrl.rst", "div": "blk_div0.ctrl.div",
+    }}
+    dto = {"kind": "dto", "source": "ref", "regs": {
+        key: f"blk_dto0.ctrl.{key}" for key in ("rst", "step", "bypass")
+    }}
+    cases = (
+        ("gate", gate, 24_000_000, {"gate_reg_high_means_open": True}, "reg", gate_field, 0),
+        ("reset", div, 12_000_000, {}, "regs.rst", div["regs"]["rst"], 0),
+        ("bypass", dto, 12_000_000, {}, "regs.bypass", dto["regs"]["bypass"], 1),
+    )
+    for label, node, frequency, settings, role, path, value in cases:
+        config = work / f"fixed-{label}.json"
+        smt = config.with_suffix(".smt2")
+        config.write_text(json.dumps({
+            "ralf": data["ralf"],
+            "nodes": {
+                "ref": data["nodes"]["xtal"],
+                "device": node,
+                "out": {"kind": "clk", "source": "device", "freq": frequency},
+            },
+            "extra_regs": [{"path": path, "value": value}],
+            "settings": settings | {"debug_consolver_smt_path": smt.name},
+        }), encoding="utf-8")
+        output = work / config.stem
+        status, log = render(executable, family, config, output)
+        if status != 1 or output.exists() or "solve/unsat" not in log:
+            raise ValueError(f"{label}: conflicting fixed control was allowed: {log}")
+        result = json.loads(smt.with_suffix(".json").read_text(encoding="utf-8"))["result"]
+        expected = {f"nodes['device'].{role}", "extra_regs[0].value"}
+        if not any(expected <= set(row["paths"]) for row in result["conflicts"]):
+            raise ValueError(f"{label}: the solver did not report the fixed-control conflict")
+
+    config = work / "fixed-shared.json"
+    config.write_text(json.dumps({
+        "ralf": data["ralf"],
+        "nodes": {
+            "ref": data["nodes"]["xtal"],
+            "device": div,
+            "gate": gate | {"source": "device", "reg": "blk_div0.ctrl.div[0]"},
+            "out": {"kind": "clk", "source": "gate", "freq": 8_000_000},
+        },
+    }), encoding="utf-8")
+    output = work / config.stem
+    status, log = render(executable, family, config, output)
+    if status or step_word(output, "REG_BLK_DIV0_CTRL_ADDR") != 0x201:
+        raise ValueError(f"compatible active-low gate and divider did not share the field: {log}")
+    return len(cases)
+
+
 def check_divider_load(executable: str, family: Path, work: Path, data: dict) -> None:
     config = work / "divider-load.json"
     outputs = {}
@@ -770,13 +823,14 @@ def main() -> None:
     profiles = {}
     rejected = 0
     with (tempfile.TemporaryDirectory(prefix="pll-mini-generation-", dir=workspace) as directory,
-          ThreadPoolExecutor(max_workers=3) as independent):
+          ThreadPoolExecutor(max_workers=5) as independent):
         work = Path(directory)
-        layered = independent.submit(check_layered_example, executable, family, work)
-        word = independent.submit(check_register_word, executable, family, work, data)
-        access = independent.submit(check_ralf_access, executable, family, work, data)
-        shared_slices = independent.submit(check_shared_control_slices, executable, family, work, data)
+        fixed_controls = independent.submit(check_fixed_controls, executable, family, work, data)
         solved_extras = independent.submit(check_solved_extra_regs, executable, family, work, data)
+        shared_slices = independent.submit(check_shared_control_slices, executable, family, work, data)
+        layered = independent.submit(check_layered_example, executable, family, work)
+        access = independent.submit(check_ralf_access, executable, family, work, data)
+        word = independent.submit(check_register_word, executable, family, work, data)
         diagnostics = [independent.submit(check, executable, family, work, data) for check in
                        (check_kind_diagnostics, check_logical_names, check_virtual_links,
                         check_located_graph_and_binding_errors,
@@ -813,6 +867,7 @@ def main() -> None:
         rejected += access.result()
         rejected += shared_slices.result()
         rejected += solved_extras.result()
+        rejected += fixed_controls.result()
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 
 

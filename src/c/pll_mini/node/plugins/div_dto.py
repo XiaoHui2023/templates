@@ -45,33 +45,46 @@ class DivDtoNode(QuotientNode):
             )
         return super().control_domain(builder, role, encoding, maximum)
 
+    def fixed_controls(self, settings) -> dict[str, tuple[str, int]]:
+        if not self.regs:
+            return {}
+        assignments = {
+            "rst": (self.regs["rst"], int(not settings.dto_reg_high_means_reset)),
+            "bypass": (self.regs["bypass"], 0),
+        }
+        if "load" in self.regs:
+            assignments["load"] = (self.regs["load"], 1)
+        return assignments
+
     def plan_patches(self, index, settings, resolved):
         from registers.plan import _patch
 
         if not self.regs:
             return []
+        fixed = self.fixed_controls(settings)
+        rst_path, rst_value = fixed["rst"]
         patches = [
             _patch(
                 index,
                 node_name=self.name,
-                raw_path=self.regs["rst"],
+                raw_path=rst_path,
                 reg_key="rst",
-                value=0 if settings.dto_reg_high_means_reset else 1,
+                value=rst_value,
                 note=f"{self.name} rst release",
             )
         ]
         step = self.maximum_ratio // resolved.ratio
-        has_load = "load" in self.regs
+        has_load = "load" in fixed
         load_note = " load=1" if has_load else ""
-        note = f"{self.name} ratio={resolved.ratio}{load_note} bypass=0 step={step}"
-        for key, value in (("load", 1), ("bypass", 0), ("step", step)):
-            if key == "load" and not has_load:
-                continue
+        note = f"{self.name} ratio={resolved.ratio}{load_note} bypass={fixed['bypass'][1]} step={step}"
+        writes = {key: fixed[key] for key in ("load", "bypass") if key in fixed}
+        writes["step"] = (self.regs["step"], step)
+        for key, (path, value) in writes.items():
             patches.append(
                 _patch(
                     index,
                     node_name=self.name,
-                    raw_path=self.regs[key],
+                    raw_path=path,
                     reg_key=key,
                     value=value,
                     note=note if key == ("load" if has_load else "step") else "",

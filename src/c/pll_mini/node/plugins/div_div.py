@@ -43,18 +43,28 @@ class DivDivNode(QuotientNode):
             )
         return super().control_domain(builder, role, encoding, maximum)
 
+    def fixed_controls(self, settings) -> dict[str, tuple[str, int]]:
+        assignments = {}
+        if "rst" in self.regs:
+            assignments["rst"] = (self.regs["rst"], int(not settings.div_reg_high_means_reset))
+        if "load" in self.regs:
+            assignments["load"] = (self.regs["load"], 1)
+        return assignments
+
     def plan_patches(self, index, settings, resolved):
         from registers.plan import _patch
 
         if not self.regs:
             return []
+        fixed = self.fixed_controls(settings)
+        rst_path, rst_value = fixed["rst"]
         patches = [
             _patch(
                 index,
                 node_name=self.name,
-                raw_path=self.regs["rst"],
+                raw_path=rst_path,
                 reg_key="rst",
-                value=0 if settings.div_reg_high_means_reset else 1,
+                value=rst_value,
                 note=f"{self.name} rst release",
             )
         ]
@@ -69,14 +79,15 @@ class DivDivNode(QuotientNode):
                 note=f"{self.name} ratio={resolved.ratio} div={value}",
             )
         )
-        if "load" in self.regs:
+        if "load" in fixed:
+            load_path, load_value = fixed["load"]
             patches.append(
                 _patch(
                     index,
                     node_name=self.name,
-                    raw_path=self.regs["load"],
+                    raw_path=load_path,
                     reg_key="load",
-                    value=1,
+                    value=load_value,
                     note=f"{self.name} load",
                 )
             )

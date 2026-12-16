@@ -60,6 +60,11 @@ def resolve_tree(
         raise ValueError(
             f"nodes 至少包含一个声明频率目标的插件节点；{graph_context(tree)}"
         )
+    if plugin_settings is None:
+        from node.registry import default_plugin_settings
+
+        plugin_settings = default_plugin_settings(period_tolerance=period_tolerance)
+
     model = solve_tree_with_consolver(
         tree,
         period_tolerance=period_tolerance,
@@ -67,15 +72,13 @@ def resolve_tree(
         debug_smt_path=debug_consolver_smt_path,
         reg_index=reg_index,
         extra_patches=extra_patches,
+        plugin_settings=plugin_settings,
     )
-    if plugin_settings is None:
-        from node.registry import default_plugin_settings
-
-        plugin_settings = default_plugin_settings(period_tolerance=period_tolerance)
 
     def failure_artifact(stage, error, **details):
         builder = _SmtBuilder(
             tree, period_tolerance=period_tolerance, reg_index=reg_index, extra_patches=extra_patches,
+            plugin_settings=plugin_settings,
         )
         path = builder.failure_path(debug_consolver_smt_path)
         builder.write_debug(

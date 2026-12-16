@@ -90,13 +90,10 @@ def diagnose_constraints(
     report["conflicts"] = [asdict(item) for item in core]
     names = {item.node for item in core}
     report["involved_nodes"] = sorted(names)
-    from collections import Counter
-
-    counts = Counter(item["symbol"] for item in builder.controls)
     report["shared_fields"] = [
         item
         for item in builder.controls
-        if item["node"] in names and counts[item["symbol"]] > 1
+        if item["node"] in names and item["symbol"] in builder.shared_symbols
     ]
     lines = [
         f"[solve/unsat] 频率约束无解；冲突集合 {len(core)}/{len(builder.constraints)} 条；minimal={report['minimal']}"

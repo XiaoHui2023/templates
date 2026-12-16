@@ -28,23 +28,17 @@ class GateNode(TransparentNode):
         """配置阶段将门控设为打开。"""
         return {"gate_open": True}
 
+    def fixed_controls(self, settings) -> dict[str, tuple[str, int]]:
+        return {"reg": (self.reg, int(settings.gate_reg_high_means_open))} if self.reg else {}
+
     def plan_patches(self, index, settings, resolved) -> list:
         """生成门控字段。"""
         from registers.plan import _patch
 
-        return (
-            [
-                _patch(
-                    index,
-                    node_name=self.name,
-                    raw_path=self.reg,
-                    value=1 if settings.gate_reg_high_means_open else 0,
-                    note=f"{self.name} gate open",
-                )
-            ]
-            if self.reg
-            else []
-        )
+        return [
+            _patch(index, node_name=self.name, raw_path=path, value=value, note=f"{self.name} gate open")
+            for path, value in self.fixed_controls(settings).values()
+        ]
 
     kind: Literal["gate"] = "gate"
     source: str = Field("", description="前级引用；省略表示无前级。")
