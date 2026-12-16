@@ -1,0 +1,14 @@
+src:
+  freq: 24000000
+normal_div:
+  init_ratio: 2
+normal_selector:
+  init_sel: 0
+normal_clock:
+  freq: 12000000
+divider:
+  init_ratio: 2
+selector:
+  init_sel: 0
+omitted:
+  freq: 12000000

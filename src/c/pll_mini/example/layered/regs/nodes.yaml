@@ -1,0 +1,20 @@
+normal_div:
+  regs:
+    rst: blk_div_n0.ctrl.rst
+    load: blk_div_n0.ctrl.load
+    div: blk_div_n0.ctrl.div
+normal_selector:
+  reg: blk_mux_idle.sel.sel
+normal_gate:
+  reg: blk_gate_pad.en.en
+divider:
+  regs:
+    rst: blk_div0.ctrl.rst
+    load: blk_div0.ctrl.load
+    div: blk_div0.ctrl.div
+selector:
+  reg: blk_mux_clk.sel.sel
+gate:
+  reg: blk_unused_div.ctrl.rst
+independent:
+  reg: blk_unused_div.ctrl.load

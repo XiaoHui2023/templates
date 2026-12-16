@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 from check_template_pruning import ROOT, renderer
 
@@ -13,9 +15,11 @@ from check_template_pruning import ROOT, renderer
 FAMILY = "src/c/pll_mini"
 
 
-def render(executable: str, family: Path, config: Path, output: Path) -> tuple[int, str]:
+def render(
+    executable: str, family: Path, config: Path, output: Path, *, cwd: Path | None = None
+) -> tuple[int, str]:
     result = subprocess.run([executable, "-t", str(family), "-i", str(config),
-                             "-o", str(output), "--theme", "none"], capture_output=True,
+                             "-o", str(output), "--theme", "none"], capture_output=True, cwd=cwd,
                             timeout=20, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                             env=os.environ | {"COLUMNS": "240", "PYTHONIOENCODING": "utf-8"})
     return result.returncode, (result.stdout + result.stderr).decode(errors="replace")
@@ -194,6 +198,74 @@ def check_virtual_links(executable: str, family: Path, work: Path, data: dict) -
     return len(cases)
 
 
+def check_layered_example(executable: str, family: Path, work: Path) -> int:
+    example = family / "example"
+    layered = example / "layered"
+    names = ("pll_mini.c", "pll_mini.h")
+    cwd = work / "wrong-directory" / "child"
+    cwd.mkdir(parents=True)
+    (cwd.parent / "normal.ralf").write_text("not the input's register model\n", encoding="utf-8")
+
+    def generate(config: Path, label: str) -> tuple[bytes, ...]:
+        output = work / label
+        status, log = render(executable, family, config, output, cwd=cwd)
+        if status:
+            raise ValueError(f"{label}: {log}")
+        return tuple((output / name).read_bytes() for name in names)
+
+    expected = generate(example / "exclusion.yaml", "inline-exclusion")
+    if generate(layered / "input.yaml", "layered-exclusion") != expected:
+        raise ValueError("layering changed the public exclusion example's C/H output")
+    if (
+        any(marker not in expected[0] for marker in (
+            b"REG_BLK_DIV_N0_CTRL_ADDR", b"REG_BLK_MUX_IDLE_SEL_ADDR",
+            b"REG_BLK_GATE_PAD_EN_ADDR", b"REG_BLK_UNUSED_DIV_CTRL_ADDR",
+            b"REG_BLK_UNUSED_GATE_EN_ADDR",
+        ))
+        or any(marker in expected[0] for marker in (
+            b"REG_BLK_DIV0_CTRL_ADDR", b"REG_BLK_MUX_CLK_SEL_ADDR",
+        ))
+    ):
+        raise ValueError("the reference exclusion example did not retain its required register scope")
+
+    copied = work / "layered-input"
+    shutil.copytree(layered, copied)
+    shutil.copyfile(example / "normal.ralf", work / "normal.ralf")
+    bundle = copied / "bundle.yaml"
+    bundle.write_text("#entry.yaml\n" + (copied / "input.yaml").read_text(encoding="utf-8"),
+                      encoding="utf-8")
+    if generate(bundle, "layered-bundle") != expected:
+        raise ValueError("bundling changed the layered example's C/H output")
+
+    standalone = copied / "standalone.json"
+    original = standalone.read_bytes()
+    config = copied / "input.yaml"
+    missing = [copied / name for name in (
+        "clock_tree.json", "exclude.yaml", "regs/nodes.yaml", "tsfs/nodes.yaml",
+    )]
+    for index, path in enumerate(missing):
+        backup = path.read_bytes()
+        path.unlink()
+        output = work / f"layered-missing-{index}"
+        status, log = render(executable, family, config, output)
+        source = path.relative_to(copied).as_posix()
+        diagnostic = log.replace("\\\\", "\\").replace("\\", "/")
+        if not status or "FileNotFoundError" not in diagnostic or source not in diagnostic or output.exists():
+            raise ValueError(f"expected missing layered source {source}: {log}")
+        path.write_bytes(backup)
+
+    duplicate = json.loads(original)
+    duplicate["src"] = {"kind": "source", "freq": 25_000_000}
+    standalone.write_text(json.dumps(duplicate), encoding="utf-8")
+    for label, entry in (("layered-duplicate", config), ("bundle-duplicate", bundle)):
+        output = work / label
+        status, log = render(executable, family, entry, output)
+        expected_diagnostic = ("conflicting key 'src'", "clock_tree.json", "standalone.json")
+        if not status or any(token not in log for token in expected_diagnostic) or output.exists():
+            raise ValueError(f"expected the conflict to fail before overlay: {log}")
+    return len(missing) + 2
+
+
 def check_node_metadata(executable: str, family: Path, work: Path, data: dict) -> int:
     base = data["nodes"] | {
         "bound_gate": {"kind": "gate", "source": "xtal", "reg": "blk_gate0.en.en"},
@@ -283,8 +355,10 @@ def main() -> None:
     }
     profiles = {}
     rejected = 0
-    with tempfile.TemporaryDirectory(prefix="pll-mini-generation-", dir=workspace) as directory:
+    with (tempfile.TemporaryDirectory(prefix="pll-mini-generation-", dir=workspace) as directory,
+          ThreadPoolExecutor(max_workers=1) as independent):
         work = Path(directory)
+        layered = independent.submit(check_layered_example, executable, family, work)
         config = work / "input.json"
         for label, limit in (("default", None), ("explicit", 3), ("zero", 0), ("larger_than_int", 2**31)):
             settings = {} if limit is None else {"lock_poll_attempts": limit}
@@ -312,6 +386,7 @@ def main() -> None:
         rejected += check_virtual_links(executable, family, work, data)
         rejected += check_node_metadata(executable, family, work, data)
         check_divider_load(executable, family, work, data)
+        rejected += layered.result()
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 
 

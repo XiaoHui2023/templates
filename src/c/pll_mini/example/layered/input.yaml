@@ -1,0 +1,8 @@
+ralf: ../normal.ralf
+nodes: !include logical.yaml exclude.yaml regs/nodes.yaml tsfs/nodes.yaml
+extra_regs:
+  - path: blk_unused_gate.en.en
+    value: 1
+settings:
+  main_fn: scope_config
+  gate_reg_high_means_open: true

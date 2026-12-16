@@ -12,15 +12,14 @@ _PKG_ROOT = Path(__file__).resolve().parent.parent
 
 def _resolve_ralf_path(raw: str, *, yaml_dir: Path | None) -> Path:
     path = Path(raw)
-    if path.is_file():
-        return path.resolve()
-    candidates: list[Path] = []
-    if yaml_dir is not None:
-        candidates.append(yaml_dir / path)
-    candidates.append(_PKG_ROOT / path)
-    for cand in candidates:
-        if cand.is_file():
-            return cand.resolve()
+    candidates = [path]
+    if not path.is_absolute():
+        if yaml_dir is not None:
+            candidates.insert(0, yaml_dir / path)
+        candidates.append(_PKG_ROOT / path)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
     raise FileNotFoundError(f"RALF 文件不存在: {raw!r}")
 
 

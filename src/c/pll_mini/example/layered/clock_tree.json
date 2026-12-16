@@ -1,0 +1,12 @@
+{
+  "src": {"kind": "source"},
+  "normal_div": {"kind": "div_div", "source": "src"},
+  "normal_selector": {"kind": "mux", "source": {"0": "normal_div"}},
+  "normal_gate": {"kind": "gate", "source": "normal_selector"},
+  "normal_clock": {"kind": "clk", "source": "normal_gate"},
+  "divider": {"kind": "div_div", "source": "src"},
+  "selector": {"kind": "mux", "source": {"0": "divider"}},
+  "gate": {"kind": "gate", "source": "selector"},
+  "omitted": {"kind": "clk", "source": "gate"},
+  "passive_tail": {"kind": "cell", "source": "gate"}
+}
