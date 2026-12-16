@@ -13,9 +13,25 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 from reg_paths import validate_optional_reg
 
 from node.base import NodeBase, _validation_node_name
+
+
+def _input_number(value: object) -> int:
+    """Read an input number without rounding or converting a boolean."""
+    if type(value) is int or isinstance(value, str):
+        try:
+            number = int(value)
+        except ValueError:
+            pass
+        else:
+            if number >= 0:
+                return number
+    raise PydanticCustomError(
+        "mux_input_number", "输入编号 {value} 应为非负整数", {"value": repr(value)},
+    )
 
 
 class MuxNode(NodeBase):
@@ -43,18 +59,22 @@ class MuxNode(NodeBase):
             return value
         result = {}
         for key, raw in value.items():
-            try:
-                number = int(key)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"source 输入编号 {key!r} 应为非负整数") from exc
-            if number < 0 or str(number) in result:
-                raise ValueError(f"source 输入编号 {key!r} 为负数或重复编号")
-            normalized = str(number)
+            normalized = str(_input_number(key))
+            if normalized in result:
+                raise PydanticCustomError(
+                    "duplicate_mux_input", "输入编号 {value} 与 {normalized} 重复",
+                    {"value": repr(key), "normalized": repr(normalized)},
+                )
             result[normalized] = raw
             if normalized != key and isinstance(info.context, dict):
                 original = key if isinstance(key, (int, str)) else None
                 info.context.setdefault("mux_input_keys", {})[normalized] = original
         return result
+
+    @field_validator("sel", "init_sel", mode="before")
+    @classmethod
+    def _validate_selection(cls, value: object) -> int | None:
+        return None if value is None else _input_number(value)
 
     def input_config_key(self, key: str) -> str | int | None:
         return self._input_config_keys.get(key, key)

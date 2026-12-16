@@ -267,6 +267,50 @@ def check_located_graph_and_binding_errors(executable: str, family: Path, work: 
     return len(cases) + 2
 
 
+def check_mux_input_numbers(executable: str, family: Path, work: Path, data: dict) -> int:
+    config = work / "mux-input.yaml"
+    source = work / "mux-input-nodes.yaml"
+    config.write_text(f"ralf: {json.dumps(data['ralf'])}\nnodes: !include {source.name}\n", encoding="utf-8")
+
+    def generate(label: str, selection: str) -> tuple[Path, int, str]:
+        source.write_text(
+            "main: {kind: source, freq: 24000000}\n"
+            "backup: {kind: source, freq: 24000000}\n"
+            "selector:\n  kind: mux\n"
+            f"{selection}"
+            "out: {kind: clk, source: selector, freq: 24000000}\n",
+            encoding="utf-8",
+        )
+        output = work / label
+        status, log = render(executable, family, config, output)
+        return output, status, log
+
+    register = "  reg: blk_mux_clk.sel.sel\n"
+    plain = "  source: {0: main, 1: backup}\n"
+    valid, status, log = generate("mux-number", plain + "  init_sel: 1\n" + register)
+    if status or step_word(valid, "REG_BLK_MUX_CLK_SEL_ADDR") != 1:
+        raise ValueError(f"explicit mux selection did not reach the register: {log}")
+    text_key = '  source: {"0": main, "01": backup}\n  init_sel: "01"\n'
+    normalized, status, log = generate("mux-text-number", text_key + register)
+    if status or any((normalized / name).read_bytes() != (valid / name).read_bytes()
+                     for name in ("pll_mini.c", "pll_mini.h")):
+        raise ValueError(f"integer strings changed mux configuration: {log}")
+
+    invalid = (
+        ("source", "mux_input_number", "0.7", "  source: {0.7: main, 1: backup}\n  init_sel: 0\n" + register),
+        ("source", "mux_input_number", "True", "  source: {0: main, true: backup}\n  init_sel: 1\n" + register),
+        ("source", "duplicate_mux_input", "'01'", '  source: {1: main, "01": backup}\n  init_sel: 1\n' + register),
+        ("sel", "mux_input_number", "True", plain + "  sel: true\n"),
+        ("init_sel", "mux_input_number", "1.0", plain + "  init_sel: 1.0\n" + register),
+    )
+    for i, (field, code, token, selection) in enumerate(invalid):
+        output, status, log = generate(f"bad-mux-number-{i}", selection)
+        markers = ("ValidationError", f"nodes.selector.{field}", code, token, source.name)
+        if not status or output.exists() or any(marker not in log for marker in markers):
+            raise ValueError(f"expected exact mux input number ({field}): {log}")
+    return len(invalid)
+
+
 def check_layered_example(executable: str, family: Path, work: Path) -> int:
     example = family / "example"
     layered = example / "layered"
@@ -917,7 +961,7 @@ def main() -> None:
         word = independent.submit(check_register_word, executable, family, work, data)
         diagnostics = [independent.submit(check, executable, family, work, data) for check in
                        (check_kind_diagnostics, check_logical_names, check_virtual_links,
-                        check_located_graph_and_binding_errors,
+                        check_located_graph_and_binding_errors, check_mux_input_numbers,
                         check_node_metadata)]
         load_protocol = independent.submit(check_divider_load, executable, family, work, data)
         overlaps = independent.submit(check_step_overlaps, executable, family, work)
