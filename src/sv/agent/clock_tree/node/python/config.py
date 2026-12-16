@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from abc import abstractmethod
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
@@ -116,6 +117,14 @@ class NodePluginConfig(BaseModel):
             str | None: 可参与约束的表达式；复位、触发等字段返回 None
         """
         return None
+
+
+class GraphOnlyPluginConfig(NodePluginConfig):
+    """A plugin that rewrites the graph without generating an SV instance."""
+
+    @abstractmethod
+    def rewrite_graph(self, node: Node, graph: GraphEdit) -> None:
+        """Remove or replace the graph-only node before SV generation."""
 
 
 class NodePluginSettings(BaseModel):

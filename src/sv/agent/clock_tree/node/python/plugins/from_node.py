@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..config import NodePluginConfig
+from ..config import GraphOnlyPluginConfig
 
 if TYPE_CHECKING:
     from ..base import Node
     from ..graph import GraphEdit
 
 
-class FromConfig(NodePluginConfig):
+class FromConfig(GraphOnlyPluginConfig):
     """A virtual connection, removed before SystemVerilog generation."""
 
     def rewrite_graph(self, node: Node, graph: GraphEdit) -> None:

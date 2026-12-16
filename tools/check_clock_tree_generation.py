@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shutil
 import subprocess
+import sys
 import tempfile
 
 from check_template_pruning import ROOT, renderer
@@ -58,14 +60,15 @@ def check_controls(disabled: dict[str, str], enabled: dict[str, str]) -> int:
     return len(cases)
 
 
-def render(executable: str, work: Path, name: str, data: dict | Path) -> subprocess.CompletedProcess:
+def render(executable: str, work: Path, name: str, data: dict | Path, *,
+           template: Path = ROOT / FAMILY) -> subprocess.CompletedProcess:
     if isinstance(data, Path):
         config = data
     else:
         config = work / f"{name}.json"
         config.write_text(json.dumps(data), encoding="utf-8")
     output = work / name
-    return subprocess.run([executable, "-t", str(ROOT / FAMILY), "-i", str(config),
+    return subprocess.run([executable, "-t", str(template), "-i", str(config),
                            "-o", str(output), "--theme", "none"],
                           capture_output=True, timeout=25,
                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
@@ -134,6 +137,22 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
         if read_output(work / expected) != read_output(work / actual):
             raise ValueError("virtual connections changed the generated physical tree")
 
+    template = work / "retained-graph-plugin-template"
+    shutil.copytree(ROOT / FAMILY, template, ignore=shutil.ignore_patterns("__pycache__"))
+    plugin = template / "node/python/plugins/from_node.py"
+    source_code = plugin.read_text(encoding="utf-8")
+    anchor = "graph.redirect(node.name, outputs)"
+    if source_code.count(anchor) != 1:
+        raise ValueError("retained-graph-plugin mutant did not identify the production graph hook")
+    plugin.write_text(source_code.replace(anchor, "return"), encoding="utf-8")
+    name = "retained-graph-plugin"
+    data = {"settings": settings, "nodes": nodes | {"must_disappear": aliases[root_alias]}}
+    result = render(executable, work, name, data, template=template)
+    output = diagnostics(result)
+    if (not result.returncode or (work / name).exists()
+            or any(marker not in output for marker in ("ValidationError", "must_disappear", "图插件未移除自身"))):
+        raise ValueError(f"expected retained graph plugin to be rejected: {output}")
+
     invalid = (
         ("重定向成环", {"alias": {"source": "next_link"}, "next_link": {"source": "alias"}}),
         ("'nonexistent'", {"alias": {"source": "nonexistent"}}),
@@ -162,7 +181,7 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
     plain = read_output(work / "opaque-plain")
     if plain != read_output(work / "opaque-metadata") or "clk_tree_my_sv_plugin external;" not in plain["node/base/tree.sv"]:
         raise ValueError("SV-only nodes must ignore metadata and keep their declared class reference")
-    return len(invalid)
+    return len(invalid) + 1
 
 
 def check_external_graph(executable: str, work: Path) -> int:
@@ -254,6 +273,12 @@ def check_optional_load(executable: str, work: Path) -> None:
 
 
 def main() -> None:
+    checker = ROOT / FAMILY / "tools/check_plugin_ownership.py"
+    for args in ([], ["--self-test"]):
+        result = subprocess.run([sys.executable, str(checker), *args], capture_output=True, timeout=10,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        if result.returncode:
+            raise ValueError(diagnostics(result))
     executable = renderer()
     workspace = ROOT / ".agent-tmp"
     workspace.mkdir(exist_ok=True)

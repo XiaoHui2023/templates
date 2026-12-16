@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, Pr
 
 from schema_error import ERR
 
-from .config import NodePluginConfig
+from .config import GraphOnlyPluginConfig, NodePluginConfig
 from .graph import GraphEdit, SourceRef
 from .registry import parse_plugin_config
 
@@ -351,6 +351,8 @@ class Tree(BaseModel):
             if node.name != name:
                 node._bind_name(name)
             if not node.exclude:
+                if isinstance(node._plugin_config, GraphOnlyPluginConfig):
+                    raise ValueError(f"节点 {name!r} 的图插件未移除自身: {node.kind!r}")
                 previous = sv_names.setdefault(node.sv_name, name)
                 if previous != name:
                     raise ValueError(f"节点 {previous!r} 和 {name!r} 生成相同的 SV 名字 {node.sv_name!r}")
