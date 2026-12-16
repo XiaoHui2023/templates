@@ -40,7 +40,7 @@ nodes:
 | `class_prefix` | `str` | `clk_tree_` | 类型名前缀。 |
 | `class_regmodel` | `str` | `""` | 寄存器模型类型名。 |
 | `direct_config` | `bool` | `false` | 启用独立的纯寄存器配置用法。 |
-| `strict_kinds` | `bool` | `false` | 为真时，生成前报告未注册的节点类型及节点键。 |
+| `strict_kinds` | `bool` | `true` | 生成前拒绝未注册的节点类型，并报告类型和节点键。 |
 | `kind_aliases` | `dict[str, str]` | `{}` | 外部类型名到已注册插件名的映射。 |
 | `min_freq_hz` | `int` | `15000` | 允许最低频率，单位 Hz。 |
 | `max_freq_hz` | `int` | `5000000000` | 允许最高频率，单位 Hz。 |
@@ -62,7 +62,7 @@ nodes:
 | `pll_cpu[core]` | 多输出节点的 `core` 输出组。 |
 | `{ "0": "xtal", "1": "pll_cpu" }` | 按输入端口键指定多个前级。 |
 
-节点键可写成 `clock_pll_0/axi`。引用它时使用原键；引用它的具名输出时写 `clock_pll_0/axi[core]`。生成的 SV 成员名使用下划线，名字或路径宏重复时报告冲突。
+节点键可用斜杠或换行分隔，例如 `clock_pll_0/axi`。具名输出引用保留原键，例如 `clock_pll_0/axi[core]`。生成 SV 成员名时，斜杠和换行替换为下划线；成员名或路径宏重复时报错。
 
 ### 寄存器模型路径
 
@@ -76,9 +76,9 @@ nodes:
 
 节点顶层可附带任意未声明字段，值可为标量、对象、列表或 `null`。例如 `notes: [{owner: rtl}]` 或 `name: {label: CPU}` 都不会影响生成。公共字段和插件声明的字段仍校验；`output_config` 只接受对应插件的字段。
 
-直接引入外部节点文件时，建议启用 `strict_kinds`，并在 `kind_aliases` 中登记已确认等价的类型。别名不会转换端口或寄存器语义。寄存器绑定按节点或输出填写 `reg`、`regs` 或 `output_regs`，不从 `control_connections` 推断。
+外部节点类型已确认与插件等价时，在 `kind_aliases` 中登记。别名不转换端口或寄存器语义。用 `reg`、`regs` 或 `output_regs` 绑定寄存器，不从 `control_connections` 推断。
 
-未注册的类型在非严格模式下仅使用公共字段，仍生成对应 SV 类的引用。自定义 SV 成员需要通过 Python 插件声明，不能靠附加字段透传。
+仅有 SV 实现时，设置 `strict_kinds: false`，生成器按公共字段引用对应的 SV 类。自定义 SV 成员由 Python 插件声明，附加字段不参与赋值。
 
 #### 公共字段
 

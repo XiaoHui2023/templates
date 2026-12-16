@@ -22,7 +22,7 @@ class Settings(BaseModel):
     class_prefix: str = "clk_tree_"
     class_regmodel: str = ""
     direct_config: bool = False
-    strict_kinds: bool = False
+    strict_kinds: bool = True
     kind_aliases: dict[str, str] = Field(default_factory=dict)
     min_freq_hz: int = Field(15_000, ge=1)
     max_freq_hz: int = Field(5_000_000_000, ge=1)

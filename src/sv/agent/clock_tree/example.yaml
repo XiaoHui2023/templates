@@ -1,6 +1,7 @@
 nodes: !include example_nodes.yaml
 
 settings:
+  strict_kinds: false # vendor_extension has only an SV implementation
   class_regmodel: regmodel_t
   direct_config: true # 生成 config.f 和 config.md
   plugin:

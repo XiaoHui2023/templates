@@ -1,6 +1,7 @@
 nodes: !include example_nodes.yaml
 
 settings:
+  strict_kinds: false # vendor_extension has only an SV implementation
   class_prefix: clk_tree_
   class_regmodel: regmodel_t
   direct_config: true

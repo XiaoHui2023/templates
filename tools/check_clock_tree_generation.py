@@ -65,9 +65,19 @@ def render(executable: str, work: Path, name: str, data: dict | Path) -> subproc
         config = work / f"{name}.json"
         config.write_text(json.dumps(data), encoding="utf-8")
     output = work / name
-    return subprocess.run([executable, str(ROOT / FAMILY), str(config), str(output)],
+    return subprocess.run([executable, "-t", str(ROOT / FAMILY), "-i", str(config),
+                           "-o", str(output), "--theme", "none"],
                           capture_output=True, timeout=25,
-                          env=os.environ | {"PYTHONIOENCODING": "utf-8"})
+                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                          env=os.environ | {"COLUMNS": "240", "PYTHONIOENCODING": "utf-8"})
+
+
+def diagnostics(result: subprocess.CompletedProcess) -> str:
+    blob = result.stdout + result.stderr
+    try:
+        return blob.decode("utf-8")
+    except UnicodeDecodeError:
+        return blob.decode("mbcs" if os.name == "nt" else "utf-8", errors="replace")
 
 
 def check_node_fields(executable: str, work: Path, data: dict, expected: dict[str, str]) -> int:
@@ -79,8 +89,7 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
     annotated = data | {"nodes": nodes | {"sink": sink | metadata}}
     result = render(executable, work, "node-metadata", annotated)
     if result.returncode or read_output(work / "node-metadata") != expected:
-        raise ValueError("custom node fields changed generation: "
-                         + (result.stdout + result.stderr).decode(errors="replace"))
+        raise ValueError("custom node fields changed generation: " + diagnostics(result))
 
     invalid = (
         (".frequence", {"frequence": "invalid"}),
@@ -90,7 +99,7 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
     for i, (field, overrides) in enumerate(invalid):
         candidate = data | {"nodes": nodes | {"sink": sink | metadata | overrides}}
         result = render(executable, work, f"invalid-node-{i}", candidate)
-        output = (result.stdout + result.stderr).decode(errors="replace")
+        output = diagnostics(result)
         if not result.returncode or field not in output or "ValidationError" not in output:
             raise ValueError(f"expected validation error for {field}: {output}")
     return len(invalid)
@@ -102,10 +111,11 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
     mux = {"kind": "mux", "sel": 2, "source": {"2": "root[core]", "5": "root[bus]"}}
     leaf = {"kind": "clk", "source": "root[core]", "path": "dut.clk"}
     nodes = {"root": root, "sel_node": mux, "leaf": leaf}
+    root_alias = "root/core\nlink"
     aliases = {
-        "root/core": {"kind": "from", "source": "root[core]", "path": "unused.path"},
+        root_alias: {"kind": "from", "source": "root[core]", "path": "unused.path"},
         "routes": {"kind": "from", "outputs": ["cpu", "bus"],
-                   "source": {"cpu": "root/core", "bus": "root[bus]"}},
+                   "source": {"cpu": root_alias, "bus": "root[bus]"}},
         "unused": {"kind": "from", "source": "root[bus]"},
     }
     source = dict(aliases, root=root, sel_node=mux | {"source": {"2": "routes[cpu]", "5": "routes[bus]"}},
@@ -120,7 +130,7 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
         for name, graph in ((expected, direct), (actual, rewritten)):
             result = render(executable, work, name, {"settings": settings, "nodes": graph})
             if result.returncode:
-                raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+                raise ValueError(diagnostics(result))
         if read_output(work / expected) != read_output(work / actual):
             raise ValueError("virtual connections changed the generated physical tree")
 
@@ -138,7 +148,7 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
         data = {"settings": settings, "nodes": nodes | {key: {"kind": "from"} | change
                                                         for key, change in edits.items()}}
         result = render(executable, work, f"bad-rewrite-{i}", data)
-        output = (result.stdout + result.stderr).decode(errors="replace")
+        output = diagnostics(result)
         if not result.returncode or message not in output or "ValidationError" not in output:
             raise ValueError(f"expected graph error {message}: {output}")
 
@@ -146,9 +156,9 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
     for name, graph in (("opaque-plain", external),
                         ("opaque-metadata", external | {"external": external["external"] |
                             {"notes": [{"k": None}], "stray-field": 123, "name": "ignored"}})):
-        result = render(executable, work, name, {"nodes": graph})
+        result = render(executable, work, name, {"settings": {"strict_kinds": False}, "nodes": graph})
         if result.returncode:
-            raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+            raise ValueError(diagnostics(result))
     plain = read_output(work / "opaque-plain")
     if plain != read_output(work / "opaque-metadata") or "clk_tree_my_sv_plugin external;" not in plain["node/base/tree.sv"]:
         raise ValueError("SV-only nodes must ignore metadata and keep their declared class reference")
@@ -156,36 +166,55 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
 
 
 def check_external_graph(executable: str, work: Path) -> int:
-    settings = {"class_regmodel": "regmodel_t", "strict_kinds": True, "kind_aliases": {"clock_sink": "clk"}}
+    settings = {"class_regmodel": "regmodel_t", "kind_aliases": {"clock_sink": "clk"}}
     root = {"kind": "source", "frequence": 24000000, "outputs": ["out"]}
-    sink = {"kind": "clock_sink", "source": "ref/axi[out]", "path": "dut.leaf"}
-    nodes = {"ref/axi": root, "cpu/leaf": sink}
+    root_name = "ref/axi\nroot"
+    sink = {"kind": "clock_sink", "source": f"{root_name}[out]", "path": "dut.leaf"}
+    nodes = {root_name: root, "cpu/leaf": sink}
     config = work / "external.yaml"
-    (work / "external-source.json").write_text(json.dumps({"ref/axi": root}), encoding="utf-8")
+    (work / "external-source.json").write_text(json.dumps({root_name: root}), encoding="utf-8")
     (work / "external-sink.json").write_text(json.dumps({"cpu/leaf": sink}), encoding="utf-8")
     config.write_text(f"settings: {json.dumps(settings)}\nnodes: !include external-source.json external-sink.json\n",
                       encoding="utf-8")
     result = render(executable, work, "external", config)
     if result.returncode:
-        raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+        raise ValueError(diagnostics(result))
     products = read_output(work / "external")
     tree = products["node/base/tree.sv"]
     if ('clk_tree_clk cpu_leaf;' not in tree or '"cpu/leaf"' not in tree
-            or 'cpu_leaf.set_source("", ref_axi["out"]);' not in tree
+            or json.dumps(f"{root_name}[out]") not in tree
+            or 'cpu_leaf.set_source("", ref_axi_root["out"]);' not in tree
             or "cpu_leaf_tap_default" not in products["connect.sv"]):
         raise ValueError("external graph lost a source, logical name, plugin, or interface")
     invalid = (
-        ("unmapped_kind", nodes | {"cpu/leaf": sink | {"kind": "unmapped_kind", "notes": {"key": 1}}}),
-        ("ref_axi", nodes | {"ref_axi": root}),
-        ("source", nodes | {"cpu/leaf": sink | {"source": "ref/axi[missing]"}}),
+        ("ref_axi_root", nodes | {"ref_axi_root": root}),
+        ("source", nodes | {"cpu/leaf": sink | {"source": f"{root_name}[missing]"}}),
         ("'gate'", nodes | {"gate": {"kind": "gate", "control_connections": {"enable": "reg.x"}}}),
     )
     for i, (field, candidate) in enumerate(invalid):
         result = render(executable, work, f"invalid-external-{i}", {"settings": settings, "nodes": candidate})
-        output = (result.stdout + result.stderr).decode(errors="replace")
+        output = diagnostics(result)
         if result.returncode == 0 or field not in output or "ValidationError" not in output:
             raise ValueError(f"expected validation error for {field}: {output}")
-    return len(invalid)
+    for i, options in enumerate(({}, {"settings": {}}, {"settings": settings})):
+        case = f"unknown-kind-{i}"
+        result = render(executable, work, case, options | {
+            "nodes": {"cpu/leaf": {"kind": "unmapped_kind", "notes": {"key": 1}}},
+        })
+        output = diagnostics(result)
+        if not result.returncode or any(token not in output for token in (
+            "ValidationError", "cpu/leaf", "unmapped_kind", "kind_aliases", f"{case}.json",
+        )) or (work / case).exists():
+            raise ValueError(f"expected unknown kind before generation ({case}): {output}")
+    result = render(executable, work, "invalid-kind-type", {
+        "nodes": {"cpu/leaf": {"kind": ["clk"]}},
+    })
+    output = diagnostics(result)
+    if not result.returncode or any(token not in output for token in (
+        "ValidationError", "cpu/leaf", ".kind", "valid string", "invalid-kind-type.json",
+    )) or "kind_aliases" in output:
+        raise ValueError(f"expected kind field type error: {output}")
+    return len(invalid) + 4
 
 
 def check_optional_load(executable: str, work: Path) -> None:
@@ -201,7 +230,7 @@ def check_optional_load(executable: str, work: Path) -> None:
         "settings": {"class_regmodel": "regmodel_t", "direct_config": True}, "nodes": nodes,
     })
     if result.returncode:
-        raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+        raise ValueError(diagnostics(result))
     tree = read_output(work / "divider-load")["node/base/tree.sv"]
     for name in ("div", "dto"):
         if (f"direct_{name}.f_rst" not in tree or f"direct_{name}.f_load" in tree
@@ -225,7 +254,7 @@ def main() -> None:
             }
             run = render(executable, work, name, data)
             if run.returncode:
-                raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+                raise ValueError(diagnostics(run))
             results[name] = read_output(work / name)
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)

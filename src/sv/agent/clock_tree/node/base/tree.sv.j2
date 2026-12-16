@@ -35,7 +35,7 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 {%- for node in tree.sv_nodes_ordered %}
 {%- for output in node.output_groups or [""] %}
 {%- set access = node.sv_access_by_output[output] %}
-        {{ access }} = {{ settings.class_prefix }}{{ node.kind }}::type_id::create("{{ node.name }}{% if output %}[{{ output }}]{% endif %}");
+        {{ access }} = {{ settings.class_prefix }}{{ node.kind }}::type_id::create("{{ node.sv_label }}{% if output %}[{{ output }}]{% endif %}");
         {{ access }}.kind = "{{ node.kind }}";
 {%- if node.has_expected_activity %}
         {{ access }}.expected_activity = {{ settings.class_prefix }}node_base::ACTIVITY_{{ node.expected_activity | upper }};

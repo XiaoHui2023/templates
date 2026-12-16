@@ -14,7 +14,9 @@ from .registry import parse_plugin_config
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 _PORT_KEY = re.compile(r"^[A-Za-z0-9_]+$")
-_NODE_PATH = r"[A-Za-z_][A-Za-z0-9_$]*(?:/[A-Za-z_][A-Za-z0-9_$]*)*"
+_NODE_PART = r"[A-Za-z_][A-Za-z0-9_$]*"
+_NODE_SEPARATOR = r"/|\r?\n"
+_NODE_PATH = rf"{_NODE_PART}(?:(?:{_NODE_SEPARATOR}){_NODE_PART})*"
 _NODE_NAME = re.compile(_NODE_PATH)
 _ENDPOINT = re.compile(rf"(?P<name>{_NODE_PATH})(?:\[(?P<output>[^\]]+)\])?")
 
@@ -191,7 +193,7 @@ class Node(BaseModel):
 
     def _bind_name(self, name: str) -> None:
         if not _NODE_NAME.fullmatch(name):
-            raise ValueError(f"'nodes' {name!r} 须为 SystemVerilog 名字或由 '/' 分隔的多个名字")
+            raise ValueError(f"'nodes' {name!r} 应为标识符，或由 '/'、换行分隔的多个标识符")
         self._name = name
 
     @computed_field
@@ -203,7 +205,11 @@ class Node(BaseModel):
     @computed_field
     @property
     def sv_name(self) -> str:
-        return self.name.replace("/", "_")
+        return re.sub(_NODE_SEPARATOR, "_", self.name)
+
+    @property
+    def sv_label(self) -> str:
+        return self.name.replace("\r", r"\015").replace("\n", r"\n")
 
     def sv_access(self, output: str = "") -> str:
         return f'{self.sv_name}["{output}"]' if output else self.sv_name
