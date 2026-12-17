@@ -142,6 +142,17 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
         if not result.returncode or message not in output or "ValidationError" not in output:
             raise ValueError(f"expected graph error {message}: {output}")
 
+    cyclic = (
+        {"leaf": leaf | {"source": "leaf"}},
+        {"leaf": leaf | {"source": "sel_node"}, "sel_node": mux | {"source": {"2": "leaf"}}},
+        {"leaf": leaf | {"source": "wire"}, "wire": {"kind": "from", "source": "leaf"}},
+    )
+    for i, edits in enumerate(cyclic):
+        result = render(executable, work, f"physical-cycle-{i}", {"settings": settings, "nodes": nodes | edits})
+        output = (result.stdout + result.stderr).decode(errors="replace")
+        if not result.returncode or not all(token in output for token in ("'source'", "成环:", "ValidationError")):
+            raise ValueError(f"expected final graph cycle: {output}")
+
     external = nodes | {"external": {"kind": "my_sv_plugin", "source": "root[bus]"}}
     for name, graph in (("opaque-plain", external),
                         ("opaque-metadata", external | {"external": external["external"] |
@@ -152,7 +163,7 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
     plain = read_output(work / "opaque-plain")
     if plain != read_output(work / "opaque-metadata") or "clk_tree_my_sv_plugin external;" not in plain["node/base/tree.sv"]:
         raise ValueError("SV-only nodes must ignore metadata and keep their declared class reference")
-    return len(invalid)
+    return len(invalid) + len(cyclic)
 
 
 def check_external_graph(executable: str, work: Path) -> int:

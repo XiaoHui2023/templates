@@ -6,7 +6,8 @@
   "ready_receipt": ".codex/delivery-ready.json",
   "artifact_paths": [
     ".codex/quality-gate.json",
-    "tools/check_source_submission.py"
+    "tools/check_source_submission.py",
+    "tools/check_template_independence.py"
   ],
   "source_submission": {
     "command": ["python3", "tools/check_source_submission.py"],

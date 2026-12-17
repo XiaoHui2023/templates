@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, ValidationInfo, computed_field, field_validator, model_validator
@@ -348,6 +349,7 @@ class Tree(BaseModel):
                 previous = sv_names.setdefault(node.sv_name, name)
                 if previous != name:
                     raise ValueError(f"节点 {previous!r} 和 {name!r} 生成相同的 SV 名字 {node.sv_name!r}")
+        dependencies = TopologicalSorter()
         for name, sources in self.sv_sources_by_node.items():
             for source in sources:
                 peer = self.nodes.get(source.name)
@@ -355,6 +357,11 @@ class Tree(BaseModel):
                     raise ValueError(f"节点 {name!r} 的 source 引用不存在: {source.name!r}")
                 if source.output and source.output not in peer.output_groups:
                     raise ValueError(f"节点 {name!r} 的 source 输出不存在: {source.endpoint}")
+            dependencies.add(name, *(source.name for source in sources))
+        try:
+            dependencies.prepare()
+        except CycleError as exc:
+            raise ValueError(f"'source' 成环: {' -> '.join(exc.args[1])}") from exc
         for node in self.nodes.values():
             node._prepare_bindings()
         return self
