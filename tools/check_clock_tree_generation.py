@@ -96,56 +96,15 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
     return len(invalid)
 
 
-def check_graph_rewrite(executable: str, work: Path) -> int:
+def check_graph(executable: str, work: Path) -> int:
     settings = {"strict_kinds": True, "direct_config": True, "class_regmodel": "regmodel_t"}
     root = {"kind": "source", "frequence": 24_000_000, "outputs": ["core", "bus"]}
     mux = {"kind": "mux", "sel": 2, "source": {"2": "root[core]", "5": "root[bus]"}}
     leaf = {"kind": "clk", "source": "root[core]", "path": "dut.clk"}
     nodes = {"root": root, "sel_node": mux, "leaf": leaf}
-    aliases = {
-        "root/core": {"kind": "from", "source": "root[core]", "path": "unused.path"},
-        "routes": {"kind": "from", "outputs": ["cpu", "bus"],
-                   "source": {"cpu": "root/core", "bus": "root[bus]"}},
-        "unused": {"kind": "from", "source": "root[bus]"},
-    }
-    source = dict(aliases, root=root, sel_node=mux | {"source": {"2": "routes[cpu]", "5": "routes[bus]"}},
-                  leaf=leaf | {"source": "link_0"})
-    source.update({f"link_{i}": {"kind": "from", "source": f"link_{i + 1}" if i < 1199 else "routes[cpu]"}
-                   for i in range(1200)})
-    excluded = {"root": root | {"exclude": True}, "leaf": leaf}
-    through_excluded = excluded | {"leaf": leaf | {"source": "alias"},
-                                    "alias": {"kind": "from", "source": "root[core]"}}
-    for i, (direct, rewritten) in enumerate(((nodes, source), (excluded, through_excluded))):
-        expected, actual = f"graph-direct-{i}", f"graph-rewritten-{i}"
-        for name, graph in ((expected, direct), (actual, rewritten)):
-            result = render(executable, work, name, {"settings": settings, "nodes": graph})
-            if result.returncode:
-                raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
-        if read_output(work / expected) != read_output(work / actual):
-            raise ValueError("virtual connections changed the generated physical tree")
-
-    invalid = (
-        ("重定向成环", {"alias": {"source": "next_link"}, "next_link": {"source": "alias"}}),
-        ("'nonexistent'", {"alias": {"source": "nonexistent"}}),
-        ("'missing'", {"alias": {"source": "root[missing]"}}),
-        ("'root'", {"alias": {"source": "root"}}),
-        ("'missing'", {"alias": {"source": "routes[missing]"},
-                               "routes": {"outputs": ["cpu"], "source": {"cpu": "root[core]"}}}),
-        ("'outputs'", {"alias": {"outputs": ["cpu"], "source": {"bus": "root[core]"}}}),
-        ("需要一个", {"alias": {}}),
-    )
-    for i, (message, edits) in enumerate(invalid):
-        data = {"settings": settings, "nodes": nodes | {key: {"kind": "from"} | change
-                                                        for key, change in edits.items()}}
-        result = render(executable, work, f"bad-rewrite-{i}", data)
-        output = (result.stdout + result.stderr).decode(errors="replace")
-        if not result.returncode or message not in output or "ValidationError" not in output:
-            raise ValueError(f"expected graph error {message}: {output}")
-
     cyclic = (
         {"leaf": leaf | {"source": "leaf"}},
         {"leaf": leaf | {"source": "sel_node"}, "sel_node": mux | {"source": {"2": "leaf"}}},
-        {"leaf": leaf | {"source": "wire"}, "wire": {"kind": "from", "source": "leaf"}},
     )
     for i, edits in enumerate(cyclic):
         result = render(executable, work, f"physical-cycle-{i}", {"settings": settings, "nodes": nodes | edits})
@@ -163,7 +122,7 @@ def check_graph_rewrite(executable: str, work: Path) -> int:
     plain = read_output(work / "opaque-plain")
     if plain != read_output(work / "opaque-metadata") or "clk_tree_my_sv_plugin external;" not in plain["node/base/tree.sv"]:
         raise ValueError("SV-only nodes must ignore metadata and keep their declared class reference")
-    return len(invalid) + len(cyclic)
+    return len(cyclic)
 
 
 def check_external_graph(executable: str, work: Path) -> int:
@@ -186,7 +145,7 @@ def check_external_graph(executable: str, work: Path) -> int:
             or "cpu_leaf_tap_default" not in products["connect.sv"]):
         raise ValueError("external graph lost a source, logical name, plugin, or interface")
     invalid = (
-        ("unmapped_kind", nodes | {"cpu/leaf": sink | {"kind": "unmapped_kind", "notes": {"key": 1}}}),
+        ("'from'", nodes | {"cpu/leaf": sink | {"kind": "from", "notes": {"key": 1}}}),
         ("ref_axi", nodes | {"ref_axi": root}),
         ("source", nodes | {"cpu/leaf": sink | {"source": "ref/axi[missing]"}}),
         ("'gate'", nodes | {"gate": {"kind": "gate", "control_connections": {"enable": "reg.x"}}}),
@@ -241,12 +200,12 @@ def main() -> None:
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)
         check_optional_load(executable, work)
-        rejected_rewrites = check_graph_rewrite(executable, work)
+        rejected_graph = check_graph(executable, work)
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)
     print(json.dumps({"passed": True, "family": FAMILY,
                       "profiles": {name: len(products) for name, products in results.items()},
-                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields + rejected_external + rejected_rewrites}))
+                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields + rejected_external + rejected_graph}))
 
 
 if __name__ == "__main__":

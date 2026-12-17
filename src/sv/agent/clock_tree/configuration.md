@@ -104,7 +104,6 @@ nodes:
 | `kind` | 字段 |
 | --- | --- |
 | `source`、`source_pad` | `frequence` |
-| `from` | 无插件专属字段，使用公共的 `source` 和 `outputs` |
 | `pll_sc`、`pll_dw`、`pll_inno`、`pll_tci` | `frequence`、`enabled`；`pll_inno` 还支持 `group_id` |
 | `clk` | `frequence`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_frequence`、`unfix_enabled` |
 | `cell` | `cell_kind`、`frequence`、`enabled` |
@@ -120,19 +119,6 @@ nodes:
 mux 的选择值来自 source 的实际键集合。键使用非负整数的十进制字符串；例如只有 `"2"`、`"5"` 时，只允许选择 2 或 5。省略 max_sel 不增加上限，填写后只缩小该集合。
 
 `inv_mux` 与 `mux` 使用相同的选择配置和检查，不执行反相检查；切换等待使用 `settings.plugin.mux`。
-
-#### 虚拟连线
-
-`from` 只转接 `source`。下面的 `leaf` 会直接连接 `xtal`；不会生成 `ref_link` 的实例、接口或寄存器绑定。
-
-```yaml
-nodes:
-  xtal: {kind: source, frequence: 24000000}
-  ref_link: {kind: from, source: xtal}
-  leaf: {kind: clk, source: ref_link, path: dut.clk}
-```
-
-可连续引用多个 `from`。多路转接时，`outputs: [core, bus]` 与 `source: {core: "pll[core]", bus: xtal}` 使用同一组键，下游用 `ref_link[core]` 选择线路。循环、找不到的前级或输出会在生成前报错。排除 `from` 或其最终上游时，对应的下游连接不生成。
 
 ## 固定节点与可编程节点
 

@@ -9,7 +9,6 @@ from .plugins.clk_div_with_clken import ClkDivWithClkenConfig, ClkDivWithClkenSe
 from .plugins.div_div import DivDivConfig, DivDivSettings
 from .plugins.div_div_r import DivDivRConfig
 from .plugins.div_dto import DivDtoConfig, DivDtoSettings
-from .plugins.from_node import FromConfig
 from .plugins.gate import GateConfig, GateSettings
 from .plugins.inv import InvConfig
 from .plugins.inv_cell import InvCellConfig
@@ -33,7 +32,6 @@ PLUGIN_CONFIGS: dict[str, PluginConfigType] = {
     "div_div": DivDivConfig,
     "div_div_r": DivDivRConfig,
     "div_dto": DivDtoConfig,
-    "from": FromConfig,
     "gate": GateConfig,
     "inv": InvConfig,
     "inv_cell": InvCellConfig,
