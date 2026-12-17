@@ -191,6 +191,7 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
         int width;
         int mask;
         int step_value;
+        longint step_limit;
 
         did_check = 1'b0;
         did_skip = 1'b0;
@@ -205,12 +206,11 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
                 get_name()), UVM_LOW)
             return;
         end
-        width = {{ settings.class_prefix }}reg_field_width(f_step);
-        if (width < 1 || width > STEP_WIDTH) begin
-            `uvm_fatal("CLK_TREE", $sformatf("test_flip: dto %s step width %0d outside [1,25]", get_name(), width))
+        step_limit = step_limit_for_width({{ settings.class_prefix }}reg_field_width(f_step));
+        if (step_limit == 0)
             return;
-        end
-        mask = (1 << width) - 1;
+        width = $clog2(step_limit);
+        mask = int'(step_limit) - 1;
         `uvm_info("CLK_TREE", $sformatf(
             "test_flip: test dto %s", get_name()), UVM_LOW)
         prepare_functional_clock(api, source, "", 1_000_000_000, input_hz);
