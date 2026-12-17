@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from pydantic import BaseModel, ConfigDict
-
-if TYPE_CHECKING:
-    from .base import Node
-    from .graph import GraphEdit
 
 
 def require_registers(registers: dict[str, str], required: tuple[str, ...], optional: tuple[str, ...] = ()) -> None:
@@ -58,10 +52,6 @@ class NodePluginConfig(BaseModel):
     """节点插件声明的显式配置字段。"""
 
     model_config = ConfigDict(extra="ignore")
-
-    def rewrite_graph(self, node: Node, graph: GraphEdit) -> None:
-        """Edit the typed node graph before resolving links and register bindings."""
-        pass
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查绑定要求并返回由绑定方式决定的成员值。

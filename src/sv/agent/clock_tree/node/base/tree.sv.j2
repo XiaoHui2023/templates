@@ -4,7 +4,7 @@
 
 class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_base;
     `uvm_object_utils_begin({{ settings.class_prefix }}tree)
-{%- for node in tree.sv_nodes_ordered %}
+{%- for node in tree.nodes_ordered %}
 {%- if node.output_groups %}
         `uvm_field_aa_object_string({{ node.sv_name }}, UVM_ALL_ON)
 {%- else %}
@@ -13,7 +13,7 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 {%- endfor %}
     `uvm_object_utils_end
 
-{%- for node in tree.sv_nodes_ordered %}
+{%- for node in tree.nodes_ordered %}
 {%- if node.output_groups %}
     rand {{ settings.class_prefix }}{{ node.kind }} {{ node.sv_name }}[string];
 {%- else %}
@@ -32,7 +32,7 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
     // Creates node instances and binds graph and output relationships.
     function new(string name = "{{ settings.class_prefix }}tree");
         super.new(name);
-{%- for node in tree.sv_nodes_ordered %}
+{%- for node in tree.nodes_ordered %}
 {%- for output in node.output_groups or [""] %}
 {%- set access = node.sv_access_by_output[output] %}
         {{ access }} = {{ settings.class_prefix }}{{ node.kind }}::type_id::create("{{ node.name }}{% if output %}[{{ output }}]{% endif %}");
@@ -48,14 +48,14 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 {%- endfor %}
 {%- endfor %}
 {%- endfor %}
-{%- for node in tree.sv_nodes_ordered if node.output_groups %}
+{%- for node in tree.nodes_ordered if node.output_groups %}
 {%- for output in node.output_groups %}
 {%- for peer in node.output_groups %}
         {{ node.sv_access_by_output[output] }}.set_output_peer("{{ peer }}", {{ node.sv_access_by_output[peer] }});
 {%- endfor %}
 {%- endfor %}
 {%- endfor %}
-{%- for node in tree.sv_nodes_ordered %}
+{%- for node in tree.nodes_ordered %}
 {%- for output in node.output_groups or [""] %}
 {%- set access = node.sv_access_by_output[output] %}
 {%- for source in sources_by_node[node.name] %}
@@ -65,8 +65,8 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 {%- endfor %}
 {%- endfor %}
         nodes.delete();
-{%- for slot in tree.sv_slots %}
-        nodes.push_back({{ slot.access }});
+{%- for access in tree.sv_instance_accesses %}
+        nodes.push_back({{ access }});
 {%- endfor %}
     endfunction
 

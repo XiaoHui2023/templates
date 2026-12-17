@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, Pr
 from schema_error import ERR
 
 from .config import NodePluginConfig
-from .graph import GraphEdit, SourceRef
 from .registry import parse_plugin_config
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
@@ -77,26 +76,27 @@ def validate_dot_path(value: str, *, field: str) -> str:
 
 
 @dataclass(frozen=True)
-class SvNodeSlot:
-    """一个展开后的 SV 节点实例。"""
+class SourceRef:
+    """上游节点、输出组和下游输入键。"""
 
-    node_key: str
-    output: str
-    access: str
+    name: str
+    output: str = ""
+    input_key: str = ""
+
+    @property
+    def endpoint(self) -> str:
+        return f"{self.name}[{self.output}]" if self.output else self.name
 
 
 @dataclass(frozen=True)
 class SvPortSlot:
     """一个需要生成 interface 绑定的端口。"""
 
-    node_key: str
-    output: str
     access: str
     role: str
     port_key: str
     path: str
     instance_name: str
-    force_macro: str
     path_macro: str
     disable_macro_suffix: str
 
@@ -190,11 +190,6 @@ class Node(BaseModel):
         }
         return node
 
-    def _bind_name(self, name: str) -> None:
-        if not _NODE_NAME.fullmatch(name):
-            raise ValueError(f"'nodes' {name!r} 须为 SystemVerilog 名字或由 '/' 分隔的多个名字")
-        self._name = name
-
     @computed_field
     @property
     def name(self) -> str:
@@ -224,12 +219,6 @@ class Node(BaseModel):
     def output_groups(self) -> List[str]:
         """返回输出组名称。"""
         return list(self.outputs)
-
-    @computed_field
-    @property
-    def sv_is_array(self) -> bool:
-        """返回是否展开为关联数组节点。"""
-        return bool(self.output_groups)
 
     @computed_field
     @property
@@ -333,18 +322,12 @@ class Tree(BaseModel):
     nodes: Dict[str, Node] = Field(description="按输入顺序保存的通用节点声明")
 
     @model_validator(mode="after")
-    def _prepare_graph(self) -> "Tree":
-        for name, node in self.nodes.items():
-            node._bind_name(name)
-        graph = GraphEdit(self.nodes)
-        for name, node in tuple(self.nodes.items()):
-            if graph.nodes.get(name) is node and not node.exclude:
-                node._plugin_config.rewrite_graph(node, graph)
-        self.nodes = graph.finish()
+    def _validate_topology(self) -> "Tree":
         sv_names = {}
         for name, node in self.nodes.items():
-            if node.name != name:
-                node._bind_name(name)
+            if not _NODE_NAME.fullmatch(name):
+                raise ValueError(f"'nodes' {name!r} 须为 SystemVerilog 名字或由 '/' 分隔的多个名字")
+            node._name = name
             if not node.exclude:
                 previous = sv_names.setdefault(node.sv_name, name)
                 if previous != name:
@@ -374,25 +357,9 @@ class Tree(BaseModel):
 
     @computed_field
     @property
-    def sv_nodes_ordered(self) -> List[Node]:
-        """返回模板使用的已生成节点序列。"""
-        return self.nodes_ordered
-
-    @computed_field
-    @property
-    def sv_slots(self) -> List[SvNodeSlot]:
+    def sv_instance_accesses(self) -> List[str]:
         """展开所有节点实例访问表达式。"""
-        slots: List[SvNodeSlot] = []
-        for node in self.nodes_ordered:
-            slots.extend(SvNodeSlot(node.name, output, node.sv_access(output))
-                         for output in node.output_groups or [""])
-        return slots
-
-    @computed_field
-    @property
-    def sv_node_names(self) -> set[str]:
-        """返回会出现在 SV tree 中的节点名。"""
-        return {node.name for node in self.nodes_ordered}
+        return [node.sv_access(output) for node in self.nodes_ordered for output in node.output_groups or [""]]
 
     @computed_field
     @property
@@ -420,6 +387,5 @@ class Tree(BaseModel):
                     if suffix in macros:
                         raise ValueError(f"端口 {macros[suffix]!r} 和 {identity!r} 生成相同的路径宏 {suffix!r}")
                     macros[suffix] = identity
-                    slots.append(SvPortSlot(node.name, output, access, role, port_key, path, instance,
-                        f"PATH_DISABLE_{suffix}", suffix, f"_PATH_DISABLE_{suffix}"))
+                    slots.append(SvPortSlot(access, role, port_key, path, instance, suffix, f"_PATH_DISABLE_{suffix}"))
         return slots

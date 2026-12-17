@@ -111,12 +111,6 @@ class Settings(BaseModel):
         numerator = int(decimal * denominator)
         return numerator, denominator
 
-    @property
-    def tolerance_den(self) -> int:
-        exponent = Decimal(str(self.period_tolerance)).as_tuple().exponent
-        return 1 if exponent >= 0 else 10 ** (-exponent)
-
-
 class Models(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -177,10 +171,10 @@ class Models(BaseModel):
 
     @model_validator(mode="after")
     def _validate_model(self) -> "Models":
-        self.nodes = self.tree.nodes
-        if any_reg_configured(self.tree) and not self.settings.class_regmodel:
+        tree = self.tree
+        if any_reg_configured(tree) and not self.settings.class_regmodel:
             raise ValueError(f"任意节点配置了 {ERR.fields('reg', 'regs')} 时须填写 {ERR.field('settings.class_regmodel')}")
-        self._cache["reg_analysis"] = analyze_reg_bindings(self.tree)
+        self._cache["reg_analysis"] = analyze_reg_bindings(tree)
         return self
 
     @computed_field
