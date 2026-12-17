@@ -90,6 +90,8 @@ def verify_publication(policy: dict[str, Any]) -> str:
 
 def validate_source(*, staged: bool = False) -> None:
     run("git", "diff", *(["--cached"] if staged else []), "--check")
+    run(sys.executable, "tools/check_jinja_template_scope.py", *(["--staged"] if staged else []))
+    run(sys.executable, "tools/test_jinja_template_scope.py")
     run(sys.executable, "tools/check_sv_comments.py", *(["--staged"] if staged else []))
     run(sys.executable, "tools/check_sv_filelist_source.py", *(["--staged"] if staged else []))
     review_command = [sys.executable, "tools/check_document_reviews.py"]
