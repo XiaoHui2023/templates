@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, Pr
 from schema_error import ERR
 
 from .config import GraphOnlyPluginConfig, NodePluginConfig
-from .graph import GraphEdit, SourceRef
+from .graph import GraphEdit, SourceRef, validate_sources
 from .registry import parse_plugin_config
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
@@ -359,9 +359,7 @@ class Tree(BaseModel):
                 previous = sv_names.setdefault(node.sv_name, name)
                 if previous != name:
                     raise ValueError(f"节点 {previous!r} 和 {name!r} 生成相同的 SV 名字 {node.sv_name!r}")
-        for name, sources in self.sv_sources_by_node.items():
-            for source in sources:
-                source.validate_target(self.nodes[name], self.nodes)
+        validate_sources(self.nodes, self.sv_sources_by_node)
         return self
 
     @computed_field

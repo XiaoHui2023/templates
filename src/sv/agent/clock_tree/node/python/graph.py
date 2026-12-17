@@ -42,6 +42,31 @@ class SourceRef:
         return field_error(location, "clock_topology", message, self.endpoint)
 
 
+def validate_sources(nodes: dict[str, Node], sources_by_node: dict[str, list[SourceRef]]) -> None:
+    done: set[str] = set()
+    for start, sources in sources_by_node.items():
+        if start in done:
+            continue
+        active = {start: 0}
+        stack = [(start, iter(sources))]
+        while stack:
+            owner, inputs = stack[-1]
+            source = next(inputs, None)
+            if source is None:
+                stack.pop()
+                del active[owner]
+                done.add(owner)
+                continue
+            source.validate_target(nodes[owner], nodes)
+            upstream = source.name
+            if upstream in active:
+                cycle = list(active)[active[upstream]:] + [upstream]
+                raise source.topology_error(nodes[owner], "source cycle: " + " -> ".join(cycle))
+            if upstream not in done:
+                active[upstream] = len(stack)
+                stack.append((upstream, iter(sources_by_node[upstream])))
+
+
 class GraphEdit:
     """Apply plugin graph edits before validating the generated topology."""
 

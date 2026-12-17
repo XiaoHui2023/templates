@@ -271,6 +271,32 @@ def check_external_graph(executable: str, work: Path) -> int:
         if (not result.returncode or (work / label).exists()
                 or any(marker not in output for marker in markers)):
             raise ValueError(f"expected a located topology error before generation ({label}): {output}")
+    cycles = (
+        ("self-cycle", {"cpu/leaf": sink | {"source": "cpu/leaf"}},
+         ("nodes['cpu/leaf'].source",), ("cpu/leaf -> cpu/leaf",)),
+        ("rewritten-cycle", {"cpu/leaf": sink | {"source": "return_link"},
+                             "return_link": {"kind": "from", "source": "cpu/leaf"}},
+         ("nodes['cpu/leaf'].source",), ("cpu/leaf -> cpu/leaf",)),
+        ("array-cycle", {"cpu/leaf": sink | {"source": {"feedback": "hub[slot]"}},
+                         "hub": {"kind": "cell", "outputs": ["slot"], "source": "cpu/leaf"}},
+         ("nodes['cpu/leaf'].source.feedback", "nodes.hub.source"),
+         ("cpu/leaf -> hub -> cpu/leaf", "hub -> cpu/leaf -> hub")),
+    )
+    for label, consumers, locations, paths in cycles:
+        (work / "external-sink.json").write_text(json.dumps(consumers), encoding="utf-8")
+        result = render(executable, work, label, config)
+        output = diagnostics(result)
+        if (result.returncode != 1 or (work / label).exists()
+                or not all(marker in output for marker in ("clock_topology", "external-sink.json"))
+                or not any(location in output for location in locations)
+                or not any(path in output for path in paths)):
+            raise ValueError(f"expected a source cycle with its exact input location ({label}): {output}")
+    (work / "external-sink.json").write_text(json.dumps({"cpu/leaf": sink,
+        "excluded_loop": {"kind": "clk", "source": "excluded_loop", "exclude": True},
+    }), encoding="utf-8")
+    excluded = render(executable, work, "excluded-cycle", config)
+    if excluded.returncode or read_output(work / "excluded-cycle") != products:
+        raise ValueError("excluded loop must not change the generated graph: " + diagnostics(excluded))
     invalid = (
         ("ref_axi_root", nodes | {"ref_axi_root": root}),
         ("source", nodes | {"cpu/leaf": sink | {"source": f"{root_name}[missing]"}}),
@@ -314,7 +340,7 @@ def check_external_graph(executable: str, work: Path) -> int:
             or any(marker not in output for marker in markers)
             or sorted(markers, key=output.index) != list(markers)):
         raise ValueError(f"expected independent errors with field and import locations: {output}")
-    return len(bad_endpoints) + len(invalid) + 5
+    return len(bad_endpoints) + len(cycles) + len(invalid) + 5
 
 
 def check_binding_locations(executable: str, work: Path) -> int:
