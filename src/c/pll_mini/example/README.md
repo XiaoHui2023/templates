@@ -15,7 +15,7 @@
 
 ## 分层输入
 
-`layered/input.yaml` 先用 `logical.yaml` 直接导入两个 JSON 节点表，同名异值在应用覆盖前报错。随后依次应用 `exclude.yaml`、`regs/nodes.yaml` 和 `tsfs/nodes.yaml`，分别设置排除、寄存器绑定和频率或初始化约束。分层输入与 `exclusion.yaml` 生成相同的 C 和头文件，均为公共示例，不是 Bootes 生产输入。
+`layered/input.yaml` 先用 `logical.yaml` 直接导入两个 JSON 节点表，同名异值在应用覆盖前报错。随后依次应用 `exclude.yaml`、`regs/nodes.yaml` 和 `tsfs/nodes.yaml`，分别设置排除、寄存器绑定和频率或初始化约束。分层输入与 `exclusion.yaml` 生成相同的 C 和头文件。
 
 使用支持 `!include_unique` 和输入相对 RALF 路径的 `jinja-build`，在仓库根目录运行：
 
