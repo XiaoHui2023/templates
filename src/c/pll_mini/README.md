@@ -87,6 +87,8 @@ settings:
 
 `nodes` 的字典键是节点名，节点体不填写 `name`。节点值为 `null` 或配置 `exclude: true` 时省略；其它节点不能引用被省略的节点。
 
+节点频率用 `freq`，单位 Hz。节点可附加说明字段，例如 `description`，不影响生成。
+
 | 公共字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `kind` | `str` | | 插件名或兼容的节点类型。 |
@@ -114,8 +116,10 @@ settings:
 | --- | --- | --- | --- |
 | `kind` | `str` | `pll` | |
 | `freq` | `int` | | 典型频率，单位 Hz。 |
-| `source` | `str` | | 参考时钟前级引用。 |
+| `source` | `str` | | 参考时钟前级引用；配置 `regs` 时必填。 |
 | `pll_kind` | `str` | | 取 `tci`、`sc`、`dw`、`inno`。`inno` 固定两路输出。 |
+
+省略 `regs` 时只使用节点给定的频率，不配置此 PLL。填写 `regs` 时必须给齐对应类型的角色。
 
 #### tci
 
@@ -188,7 +192,7 @@ settings:
 
 ### Node - gate
 
-gate 在本工具中必定开启，不接受 `open` 字段；寄存器开启极性由 `gate_reg_high_means_open` 指定。
+gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gate_reg_high_means_open` 指定。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |

@@ -76,6 +76,40 @@ def check_divider_load(executable: str, family: Path, work: Path, data: dict) ->
         raise ValueError("incorrect DTO load control")
 
 
+def check_node_input(executable: str, family: Path, work: Path, data: dict) -> int:
+    config = work / "node-input.json"
+    nodes = data["nodes"]
+    sink = nodes["out"]
+    annotated = nodes | {
+        "xtal": nodes["xtal"] | {"source": "annotation_only"},
+        "out": sink | {"description": "output", "description_anchor": ["out"]},
+    }
+    config.write_text(json.dumps(data | {"nodes": annotated}), encoding="utf-8")
+    output = work / "node-metadata"
+    status, log = render(executable, family, config, output)
+    if status:
+        raise ValueError(log)
+    for name in ("pll_mini.c", "pll_mini.h"):
+        if (output / name).read_bytes() != (work / "default" / name).read_bytes():
+            raise ValueError(f"node metadata changed {name}")
+
+    legacy = {key: val for key, val in sink.items() if key != "freq"} | {"frequence": sink["freq"]}
+    missing_source = {key: val for key, val in nodes["pll"].items() if key != "source"}
+    cases = (
+        ("legacy-only", nodes | {"out": legacy}, "nodes['out'].frequence"),
+        ("both-keys", nodes | {"out": sink | legacy}, "nodes['out'].frequence"),
+        ("missing-reference", nodes | {"pll": missing_source}, "nodes['pll'].source"),
+        ("wrong-type", nodes | {"out": sink | {"freq": "not a number"}}, "nodes['out'].freq"),
+    )
+    for case, candidate, field in cases:
+        config.write_text(json.dumps(data | {"nodes": candidate}), encoding="utf-8")
+        output = work / case
+        status, log = render(executable, family, config, output)
+        if not status or field not in log or (output / "pll_mini.c").exists():
+            raise ValueError(f"expected {field} rejection for {case}: {log}")
+    return len(cases)
+
+
 def main() -> None:
     family = ROOT / FAMILY
     executable = renderer()
@@ -125,6 +159,7 @@ def main() -> None:
                 raise ValueError("missing lock budget or public failure path")
             profiles[label] = {"attempts": limit or 10000}
         rejected += check_import(executable, family, work, data)
+        rejected += check_node_input(executable, family, work, data)
         check_divider_load(executable, family, work, data)
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
 

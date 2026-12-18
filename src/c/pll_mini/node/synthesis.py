@@ -52,6 +52,8 @@ class SynthesizedNode(NodeBase):
     @model_validator(mode="after")
     def _validate_targets_and_registers(self, info: ValidationInfo):
         name = _validation_node_name(self, info)
+        if self.regs and not self.source:
+            raise ValueError(f"nodes[{name!r}].source is required when regs are configured")
         if self.freq is None:
             raise ValueError(f"nodes[{name!r}].freq is required")
         if isinstance(self.freq, dict):

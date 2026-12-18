@@ -92,7 +92,9 @@ class NodePluginConfig(BaseModel):
         """导出用户明确填写的成员赋值。"""
         return [
             (field, sv_literal(value))
-            for field, value in sorted(self.model_dump(exclude_unset=True, exclude_none=True).items())
+            for field, value in sorted(self.model_dump(
+                by_alias=True, exclude_unset=True, exclude_none=True,
+            ).items())
         ]
 
     def register_encoding(self, role: str, access: str) -> str | None:

@@ -18,7 +18,7 @@ settings:
 nodes:
   osc:
     kind: source
-    frequence: 24000000
+    freq: 24000000
 
   gate_cpu:
     kind: gate
@@ -29,7 +29,7 @@ nodes:
     kind: clk
     source: gate_cpu
     path: dut.clk_cpu
-    frequence: 24000000
+    freq: 24000000
 ```
 
 `source` 描述设计连接，`reg` 指向寄存器模型字段，`path` 指向 RTL 信号。节点填写正频率且没有显式设置 enabled 时，clk 默认开启。

@@ -11,7 +11,7 @@ settings:
 nodes:
   osc:
     kind: source
-    frequence: 24000000
+    freq: 24000000
 
   gate_cpu:
     kind: gate
@@ -101,12 +101,14 @@ nodes:
 
 插件字段与公共字段平级，由对应 Python 插件定义和校验。未声明的拼写不会生效，不使用 `config` 容器。
 
+节点和 `output_config` 的频率键统一用 `freq`，单位 Hz。旧配置中的 `frequence` 改为 `freq`，数值不变。SV 代码仍使用 `frequence` 成员。
+
 | `kind` | 字段 |
 | --- | --- |
-| `source`、`source_pad` | `frequence` |
-| `pll_sc`、`pll_dw`、`pll_inno`、`pll_tci` | `frequence`、`enabled`；`pll_inno` 还支持 `group_id` |
-| `clk` | `frequence`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_frequence`、`unfix_enabled` |
-| `cell` | `cell_kind`、`frequence`、`enabled` |
+| `source`、`source_pad` | `freq` |
+| `pll_sc`、`pll_dw`、`pll_inno`、`pll_tci` | `freq`、`enabled`；`pll_inno` 还支持 `group_id` |
+| `clk` | `freq`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_frequence`、`unfix_enabled` |
+| `cell` | `cell_kind`、`freq`、`enabled` |
 | `gate` | `open`、`unfix_open`、`fix_open`、`fix_close` |
 | `mux`、`inv_mux` | `max_sel`、`sel`、`unfix_sel` |
 | `div_div` | `ratio`、`unfix_ratio` |
@@ -222,10 +224,10 @@ nodes:
   pll_audio:
     kind: pll_inno
     outputs: [fast, slow]
-    frequence: 480000000
+    freq: 480000000
     output_config:
       slow:
-        frequence: 240000000
+        freq: 240000000
 ```
 
 ### clk_div_with_clken

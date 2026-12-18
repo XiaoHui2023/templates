@@ -63,6 +63,9 @@ def parse_plugin_config(
 ) -> NodePluginConfig:
     """Parse declared plugin fields from the flat node and optional output overrides."""
     config_type = PLUGIN_CONFIGS.get(kind, NodePluginConfig)
+    if "frequence" in values or (overrides is not None and "frequence" in overrides):
+        field = "output_config.frequence" if overrides is not None and "frequence" in overrides else "frequence"
+        raise ValueError(f"{field}: use 'freq' in Hz")
     if overrides:
         unknown = overrides.keys() - config_type.model_fields.keys()
         if unknown:

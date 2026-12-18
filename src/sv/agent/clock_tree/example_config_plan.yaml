@@ -9,10 +9,10 @@ settings:
 nodes:
   slow:
     kind: source
-    frequence: 24000000
+    freq: 24000000
   fast:
     kind: source
-    frequence: 100000000
+    freq: 100000000
   old_input:
     kind: gate
     source: slow
@@ -36,5 +36,5 @@ nodes:
   clock_out:
     kind: clk
     source: select_input
-    frequence: 100000000
+    freq: 100000000
     path: dut.clock_out

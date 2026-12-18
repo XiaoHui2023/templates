@@ -83,7 +83,10 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
                          + (result.stdout + result.stderr).decode(errors="replace"))
 
     invalid = (
-        (".frequence", {"frequence": "invalid"}),
+        (".freq", {"freq": "invalid"}),
+        ("use 'freq'", {"frequence": 12000000}),
+        ("use 'freq'", {"freq": 12000000, "frequence": 12000000}),
+        ("use 'freq'", {"output_config": {"leaf": {"frequence": 12000000}}}),
         (".path", {"path": ["dut", "clk"]}),
         ("'notes'", {"output_config": {"leaf": {"notes": ["bringup"]}}}),
     )
@@ -91,14 +94,14 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
         candidate = data | {"nodes": nodes | {"sink": sink | metadata | overrides}}
         result = render(executable, work, f"invalid-node-{i}", candidate)
         output = (result.stdout + result.stderr).decode(errors="replace")
-        if not result.returncode or field not in output or "ValidationError" not in output:
+        if not result.returncode or field not in output or "nodes.sink" not in output or "ValidationError" not in output:
             raise ValueError(f"expected validation error for {field}: {output}")
     return len(invalid)
 
 
 def check_graph(executable: str, work: Path) -> int:
     settings = {"strict_kinds": True, "direct_config": True, "class_regmodel": "regmodel_t"}
-    root = {"kind": "source", "frequence": 24_000_000, "outputs": ["core", "bus"]}
+    root = {"kind": "source", "freq": 24_000_000, "outputs": ["core", "bus"]}
     mux = {"kind": "mux", "sel": 2, "source": {"2": "root[core]", "5": "root[bus]"}}
     leaf = {"kind": "clk", "source": "root[core]", "path": "dut.clk"}
     nodes = {"root": root, "sel_node": mux, "leaf": leaf}
@@ -127,7 +130,7 @@ def check_graph(executable: str, work: Path) -> int:
 
 def check_external_graph(executable: str, work: Path) -> int:
     settings = {"class_regmodel": "regmodel_t", "strict_kinds": True, "kind_aliases": {"clock_sink": "clk"}}
-    root = {"kind": "source", "frequence": 24000000, "outputs": ["out"]}
+    root = {"kind": "source", "freq": 24000000, "outputs": ["out"]}
     sink = {"kind": "clock_sink", "source": "ref/axi[out]", "path": "dut.leaf"}
     nodes = {"ref/axi": root, "cpu/leaf": sink}
     config = work / "external.yaml"
@@ -159,7 +162,7 @@ def check_external_graph(executable: str, work: Path) -> int:
 
 
 def check_optional_load(executable: str, work: Path) -> None:
-    nodes = {"xtal": {"kind": "source", "frequence": 24_000_000}}
+    nodes = {"xtal": {"kind": "source", "freq": 24_000_000}}
     for name, roles in (("div", ("div",)), ("dto", ("step", "bypass"))):
         for mode, extra_roles in (("direct", ()), ("latched", ("load",))):
             node = f"{mode}_{name}"
@@ -189,14 +192,17 @@ def main() -> None:
         for name, enabled in (("normal", False), ("direct_config", True)):
             data = {
                 "settings": {"class_regmodel": "regmodel_t", "direct_config": enabled},
-                "nodes": {"root": {"kind": "source", "frequence": 24000000},
+                "nodes": {"root": {"kind": "source", "freq": 24000000},
                           "sink": {"kind": "clk", "source": "root", "path": "dut.clk",
-                                   "outputs": ["leaf"], "output_config": {"leaf": {"enabled": 1}}}},
+                                   "outputs": ["leaf"], "output_config": {"leaf": {"freq": 12000000}}}},
             }
             run = render(executable, work, name, data)
             if run.returncode:
                 raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
             results[name] = read_output(work / name)
+            tree = results[name]["node/base/tree.sv"]
+            if '.frequence = 24000000;' not in tree or '.frequence = 12000000;' not in tree:
+                raise ValueError("freq did not reach the existing SV members")
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)
         check_optional_load(executable, work)

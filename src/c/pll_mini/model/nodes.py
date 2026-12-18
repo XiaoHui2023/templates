@@ -73,6 +73,8 @@ def _exclude_unused_ancestors(nodes: dict[str, Any]) -> dict[str, Any]:
             terminal_demand[name] = item.demand_from_config(item)
             independent_targets[name] = item.is_target and terminal_demand[name]
         elif isinstance(item, dict):
+            if name not in removed and "frequence" in item:
+                raise ValueError(f"nodes[{name!r}].frequence: use 'freq' in Hz")
             kind = item.get("kind")
             plugin = (
                 PLUGIN_TYPES.get(kind, NodeBase) if isinstance(kind, str) else NodeBase
