@@ -338,7 +338,11 @@ class Tree(BaseModel):
                 peer = self.nodes.get(source.name)
                 if peer is None:
                     raise ValueError(f"节点 {name!r} 的 source 引用不存在: {source.name!r}")
-                if source.output and source.output not in peer.output_groups:
+                outputs = peer.outputs
+                if not source.output and outputs:
+                    choices = ", ".join(repr(output) for output in outputs)
+                    raise ValueError(f"节点 {name!r} 的 'source' {source.name!r} 必须指定输出组: {choices}")
+                if source.output and source.output not in outputs:
                     raise ValueError(f"节点 {name!r} 的 source 输出不存在: {source.endpoint}")
             dependencies.add(name, *(source.name for source in sources))
         try:

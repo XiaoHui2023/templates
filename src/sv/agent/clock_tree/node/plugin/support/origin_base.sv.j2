@@ -3,13 +3,13 @@
 
 class {{ settings.class_prefix }}origin_base extends {{ settings.class_prefix }}node_base;
     `uvm_object_utils_begin({{ settings.class_prefix }}origin_base)
-        `uvm_field_int(frequence, UVM_ALL_ON | UVM_DEC)
+        `uvm_field_int(freq, UVM_ALL_ON | UVM_DEC)
     `uvm_object_utils_end
 
-    longint frequence;
+    longint freq;
 
     constraint cst_source {
-        _resolved_freq == frequence;
+        _resolved_freq == freq;
     }
 
     constraint cst_resolve_freq_from_src {
@@ -18,12 +18,12 @@ class {{ settings.class_prefix }}origin_base extends {{ settings.class_prefix }}
     // Initializes the external clock rate.
     function new(string name = "");
         super.new(name);
-        frequence = 0;
+        freq = 0;
     endfunction
 
     // Returns the declared external rate independently of any upstream edge.
     virtual function real clock_rate_hz();
-        return real'(frequence);
+        return real'(freq);
     endfunction
 `ifdef {{ (settings.class_prefix ~ "interface") | upper }}
     // Retains native timing during transition checks.

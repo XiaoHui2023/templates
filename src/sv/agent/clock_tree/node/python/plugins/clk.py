@@ -10,18 +10,18 @@ from ..config import NodePluginConfig
 class ClkConfig(NodePluginConfig):
     """时钟端点配置。"""
 
-    frequence: int | None = Field(default=None, description="打开时的目标频率，单位为 Hz")
+    freq: int | None = Field(default=None, description="打开时的目标频率，单位为 Hz")
     enabled: int | None = Field(default=None, description="正数打开，零关闭，负数由约束决定")
     low_power: bool | None = Field(default=None, description="低功耗时优先关闭")
     stable: bool | None = Field(default=None, description="标记为稳定时钟")
     check_duty: bool | None = Field(default=None, description="是否检查占空比")
-    unfix_frequence: bool | None = Field(default=None, description="解除频率固定约束")
+    unfix_freq: bool | None = Field(default=None, description="解除频率固定约束")
     unfix_enabled: bool | None = Field(default=None, description="解除使能固定约束")
 
     @model_validator(mode="after")
     def _normalize_enabled(self) -> "ClkConfig":
         """频率或稳定属性默认开启，保留显式开关。"""
-        if self.enabled is None and (self.stable or (self.frequence is not None and self.frequence > 0)):
+        if self.enabled is None and (self.stable or (self.freq is not None and self.freq > 0)):
             self.enabled = 1
         if self.stable:
             if self.enabled <= 0:

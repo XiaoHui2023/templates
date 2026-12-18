@@ -4,11 +4,11 @@
 class {{ settings.class_prefix }}frequency_synth_base extends {{ settings.class_prefix }}node_base;
     localparam real LOCK_TIMEOUT_NS = real'({{ plugin_value("pll", "lock_timeout_us", 100) }}) * 1000.0;
     `uvm_object_utils_begin({{ settings.class_prefix }}frequency_synth_base)
-        `uvm_field_int(frequence, UVM_ALL_ON | UVM_DEC)
+        `uvm_field_int(freq, UVM_ALL_ON | UVM_DEC)
         `uvm_field_int(enabled, UVM_ALL_ON | (enabled >= 0 ? 0 : UVM_NOPRINT))
     `uvm_object_utils_end
 
-    longint frequence;
+    longint freq;
     int enabled;
     bit locked;
     bit _hardwired;
@@ -19,7 +19,7 @@ class {{ settings.class_prefix }}frequency_synth_base extends {{ settings.class_
         enabled > 0 && source != null -> _resolved_active == source._resolved_active;
         enabled < 0 && source == null -> _resolved_active;
         enabled < 0 && source != null -> _resolved_active == source._resolved_active;
-        _resolved_active -> _resolved_freq == frequence;
+        _resolved_active -> _resolved_freq == freq;
         !_resolved_active -> _resolved_freq == 0;
     }
 
@@ -32,7 +32,7 @@ class {{ settings.class_prefix }}frequency_synth_base extends {{ settings.class_
     // Starts with activity determined by graph constraints.
     function new(string name = "");
         super.new(name);
-        frequence = 0;
+        freq = 0;
         enabled = -1;
     endfunction
 `ifdef {{ (settings.class_prefix ~ "interface") | upper }}
@@ -79,7 +79,7 @@ class {{ settings.class_prefix }}frequency_synth_base extends {{ settings.class_
             super.plan_requirement(context_h, lease_h);
             return;
         end
-        if (!configuration_is_bound() || frequence <= 0 || field_h == null || !field_h.is_bound()) begin
+        if (!configuration_is_bound() || freq <= 0 || field_h == null || !field_h.is_bound()) begin
             context_h.fail($sformatf("%s cannot satisfy availability requirement", get_name()));
             return;
         end
@@ -175,7 +175,7 @@ class {{ settings.class_prefix }}frequency_synth_base extends {{ settings.class_
 
     // A synthesizer owns its rate and cannot inherit its reference rate.
     virtual function real clock_rate_hz();
-        return real'(frequence);
+        return real'(freq);
     endfunction
 
     virtual function activity_e default_output_activity(

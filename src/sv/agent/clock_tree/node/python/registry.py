@@ -57,11 +57,18 @@ PLUGIN_SETTINGS: dict[str, PluginSettingsType] = {
     "pll_sc": PllScSettings,
 }
 
+_RETIRED_FIELDS = {"frequence": "freq", "unfix_frequence": "unfix_freq"}
+
 
 def parse_plugin_config(
     kind: str, values: dict[str, object], overrides: dict[str, object] | None = None
 ) -> NodePluginConfig:
     """Parse declared plugin fields from the flat node and optional output overrides."""
+    fields = overrides if overrides is not None else values
+    for previous, current in _RETIRED_FIELDS.items():
+        if previous in fields:
+            location = "'output_config' 中的 " if overrides is not None else ""
+            raise ValueError(f"{location}{previous!r} 已停用，请使用 {current!r}")
     config_type = PLUGIN_CONFIGS.get(kind, NodePluginConfig)
     if overrides:
         unknown = overrides.keys() - config_type.model_fields.keys()

@@ -53,7 +53,7 @@ endclass
 nodes:
   osc:
     kind: source
-    frequence: 24000000
+    freq: 24000000
   custom0:
     kind: custom_div
     source: osc
@@ -62,7 +62,7 @@ nodes:
     kind: clk
     source: custom0
     path: dut.clk_out
-    frequence: 12000000
+    freq: 12000000
 ```
 
 生成后检查 custom0.ratio 为 2、clk_out 的 source 指向 custom0。build 后输出应为 12 MHz；实际测量需要 DUT 确实提供该信号。

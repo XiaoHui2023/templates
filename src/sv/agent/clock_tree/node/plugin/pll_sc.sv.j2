@@ -52,13 +52,13 @@ class {{ settings.class_prefix }}pll_sc extends {{ settings.class_prefix }}frequ
         if (active && source == null)
             `uvm_fatal("CLK_TREE", $sformatf(
                 "config_reg: pll_sc %s has no source for ref frequency", get_name()))
-        if (active && frequence <= 0)
+        if (active && freq <= 0)
             `uvm_fatal("CLK_TREE", $sformatf(
-                "config_reg: pll_sc %s frequence must be positive", get_name()))
+                "config_reg: pll_sc %s freq must be positive", get_name()))
         ref_hz = active ? longint'(source.clock_rate_hz()) : 0;
         if (active && ref_hz <= 0)
             `uvm_fatal("CLK_TREE", $sformatf(
-                "config_reg: pll_sc %s source %s frequence must be positive",
+                "config_reg: pll_sc %s source %s freq must be positive",
                 get_name(), source.get_name()))
         if (!configuration_is_bound())
             return;
@@ -71,17 +71,17 @@ class {{ settings.class_prefix }}pll_sc extends {{ settings.class_prefix }}frequ
             64'd{{ plugin_value("pll_sc", "vco_max_hz", 1600000000) }},
             {{ plugin_value("pll_sc", "freq_tolerance", 0.02) }});
         encoder.sc_regs_match_target(f_vocpd, f_postdivpd, f_dsmpd, f_pd, f_bypass,
-            f_refdiv, f_postdiv2, f_postdiv1, f_fbdiv, frequence, ref_hz, active, reg_match);
+            f_refdiv, f_postdiv2, f_postdiv1, f_fbdiv, freq, ref_hz, active, reg_match);
         if (reg_match) begin
             `uvm_info("CLK_TREE", $sformatf(
                 "config_reg: pll_sc %s skip reg match out %0d Hz ref %0d Hz",
-                get_name(), frequence, ref_hz), UVM_HIGH)
+                get_name(), freq, ref_hz), UVM_HIGH)
             return;
         end
         `uvm_info("CLK_TREE", $sformatf(
-            "config_reg: pll_sc %s %s", get_name(), active ? $sformatf("out %0d Hz ref %0d Hz", frequence, ref_hz) : "active 0"), UVM_LOW)
+            "config_reg: pll_sc %s %s", get_name(), active ? $sformatf("out %0d Hz ref %0d Hz", freq, ref_hz) : "active 0"), UVM_LOW)
         encoder.configure_sc_from_hz(f_vocpd, f_postdivpd, f_dsmpd, f_pd, f_bypass,
-            f_refdiv, f_postdiv2, f_postdiv1, f_fbdiv, active, frequence, ref_hz);
+            f_refdiv, f_postdiv2, f_postdiv1, f_fbdiv, active, freq, ref_hz);
         configured = active;
     endtask
 endclass

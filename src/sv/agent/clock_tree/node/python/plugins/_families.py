@@ -10,13 +10,13 @@ from ..config import NodePluginConfig, NodePluginSettings, require_registers
 class SourceConfig(NodePluginConfig):
     """时钟源的频率配置。"""
 
-    frequence: int | None = Field(default=None, description="输出目标频率，单位为 Hz")
+    freq: int | None = Field(default=None, description="输出目标频率，单位为 Hz")
 
 
 class PllConfig(NodePluginConfig):
     """PLL 的频率与开关配置。"""
 
-    frequence: int | None = Field(default=None, description="输出目标频率，单位为 Hz")
+    freq: int | None = Field(default=None, description="输出目标频率，单位为 Hz")
     enabled: int | None = Field(default=None, description="正数打开，零关闭，负数由约束决定")
     register_roles: ClassVar[tuple[str, ...]] = ()
 
@@ -25,7 +25,7 @@ class PllConfig(NodePluginConfig):
         if registers:
             require_registers(registers, self.register_roles)
             return []
-        if self.enabled != 0 and (self.frequence is None or self.frequence <= 0):
+        if self.enabled != 0 and (self.freq is None or self.freq <= 0):
             raise ValueError("缺少 PLL 寄存器；外部固定时钟需要正频率或明确关闭")
         return [("_hardwired", "1'b1")]
 

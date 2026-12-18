@@ -11,7 +11,7 @@ tree.build(your_regmodel);
 
 tree.low_power();
 tree.clk_cpu.enabled = 1;
-tree.clk_cpu.frequence = 24000000;
+tree.clk_cpu.freq = 24000000;
 tree.configure();
 ```
 
@@ -19,9 +19,9 @@ tree.configure();
 
 ## 目标与结果
 
-设置 `enabled`、`frequence`、`open`、`sel`、`ratio` 等目标属性，不直接改 `_resolved_*`。后者是求解结果，下一次随机化会重新计算。
+设置 `enabled`、`freq`、`open`、`sel`、`ratio` 等目标属性，不直接改 `_resolved_*`。后者是求解结果，下一次随机化会重新计算。
 
-clk 和 cell 的 enabled、frequence 构造默认值均为 -1，表示没有显式要求。clk 输入正频率后，Python 会在未指定 enabled 时补 1；显式 enabled 优先。关闭时保留 frequence，再开启可继续使用它。
+clk 和 cell 的 enabled、freq 构造默认值均为 -1，表示没有显式要求。clk 输入正频率后，Python 会在未指定 enabled 时补 1；显式 enabled 优先。关闭时保留 freq，再开启可继续使用它。
 
 有前级且未指定开关的 clk 默认软开启；low_power 为 1 时软关闭。显式开启和 stable 不受软偏好覆盖。stable 必须开启；输入 stable 为 true 且未填 enabled 时初始化为 1，显式关闭会在输入阶段报错。
 

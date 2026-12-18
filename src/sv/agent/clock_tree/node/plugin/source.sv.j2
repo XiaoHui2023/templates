@@ -12,7 +12,7 @@ class {{ settings.class_prefix }}source extends {{ settings.class_prefix }}origi
     virtual function activity_e default_output_activity(
             output {{ settings.class_prefix }}node_base upstream);
         upstream = null;
-        return frequence > 0 ? ACTIVITY_TOGGLING : ACTIVITY_AUTO;
+        return freq > 0 ? ACTIVITY_TOGGLING : ACTIVITY_AUTO;
     endfunction
 endclass
 

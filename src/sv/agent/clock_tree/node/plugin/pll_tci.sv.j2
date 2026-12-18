@@ -50,26 +50,26 @@ class {{ settings.class_prefix }}pll_tci extends {{ settings.class_prefix }}freq
         configured = 1'b0;
         if (active && source == null)
             `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_tci %s has no source for ref frequency", get_name()))
-        if (active && frequence <= 0)
-            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_tci %s frequence must be positive", get_name()))
+        if (active && freq <= 0)
+            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_tci %s freq must be positive", get_name()))
         ref_hz = active ? longint'(source.clock_rate_hz()) : 0;
         if (active && ref_hz <= 0)
-            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_tci %s source %s frequence must be positive", get_name(), source.get_name()))
+            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_tci %s source %s freq must be positive", get_name(), source.get_name()))
         if (!configuration_is_bound())
             return;
         encoder = new(cfg.tools.rw);
         encoder.tci_regs_match_target(f_bypass, f_pwrdn, f_reset, f_clkod, f_clkf, f_clkr,
-            f_bwadj, frequence, ref_hz, active, reg_match);
+            f_bwadj, freq, ref_hz, active, reg_match);
         if (reg_match) begin
-            `uvm_info("CLK_TREE", $sformatf("config_reg: pll_tci %s skip reg match out %0d Hz ref %0d Hz", get_name(), frequence, ref_hz), UVM_HIGH)
+            `uvm_info("CLK_TREE", $sformatf("config_reg: pll_tci %s skip reg match out %0d Hz ref %0d Hz", get_name(), freq, ref_hz), UVM_HIGH)
             return;
         end
         if (active)
-            encoder.tci_divisors(frequence, ref_hz, clkr, clkf, clkod, bwadj);
+            encoder.tci_divisors(freq, ref_hz, clkr, clkf, clkod, bwadj);
         else begin
             clkr = 1; clkf = 1; clkod = 1; bwadj = 1;
         end
-        `uvm_info("CLK_TREE", $sformatf("config_reg: pll_tci %s %s", get_name(), active ? $sformatf("out %0d Hz ref %0d Hz", frequence, ref_hz) : "active 0"), UVM_LOW)
+        `uvm_info("CLK_TREE", $sformatf("config_reg: pll_tci %s %s", get_name(), active ? $sformatf("out %0d Hz ref %0d Hz", freq, ref_hz) : "active 0"), UVM_LOW)
         encoder.configure_tci(f_bypass, f_pwrdn, f_reset, f_clkod, f_clkf, f_clkr, f_bwadj,
             active, clkr, clkf, clkod, bwadj);
         configured = active;

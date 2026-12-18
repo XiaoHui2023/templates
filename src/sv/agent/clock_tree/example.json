@@ -8,12 +8,12 @@
     "nodes": {
         "osc": {
             "kind": "source",
-            "frequence": 24000000
+            "freq": 24000000
         },
         "pll_tci": {
             "kind": "pll_tci",
             "source": "osc",
-            "frequence": 48000000,
+            "freq": 48000000,
             "regs": {
                 "lock": "blk_pll_tci.lock",
                 "bypass": "blk_pll_tci.bypass",

@@ -11,7 +11,7 @@ settings:
 nodes:
   osc:
     kind: source
-    frequence: 24000000
+    freq: 24000000
 
   gate_cpu:
     kind: gate
@@ -78,6 +78,8 @@ nodes:
 
 直接引入外部节点文件时，建议启用 `strict_kinds`，并在 `kind_aliases` 中登记已确认等价的类型。别名不会转换端口或寄存器语义。寄存器绑定按节点或输出填写 `reg`、`regs` 或 `output_regs`，不从 `control_connections` 推断。
 
+频率字段统一为 `freq`，单位 Hz。迁移旧配置及 SV 调用时，将 `frequence` 改为 `freq`，`unfix_frequence` 改为 `unfix_freq`。旧输入名会报错，包括 `output_config` 中的配置。
+
 未注册的类型在非严格模式下仅使用公共字段，仍生成对应 SV 类的引用。自定义 SV 成员需要通过 Python 插件声明，不能靠附加字段透传。
 
 #### 公共字段
@@ -87,7 +89,7 @@ nodes:
 | `kind` | `str` | | 节点插件名。 |
 | `exclude` | `bool` | `false` | 排除该节点，不生成实例、接口和寄存器绑定。 |
 | `expected_activity` | `auto` / `static` / `toggling` | 由插件决定 | 覆盖低功耗配置后的 route 输出活动预期；同一节点的各展开实例共用。 |
-| `source` | `str` / `dict[str, str]` | | 前级引用。 |
+| `source` | `str` / `dict[str, str]` | | 前级引用；前级声明输出组时写 `节点[输出组]`。 |
 | `outputs` | `list[str]` | `[]` | 输出组。 |
 | `path` | `str` | | 信号测量路径。 |
 | `in_path`、`out_path` | `str` | | 默认输入、输出路径。 |
@@ -103,10 +105,10 @@ nodes:
 
 | `kind` | 字段 |
 | --- | --- |
-| `source`、`source_pad` | `frequence` |
-| `pll_sc`、`pll_dw`、`pll_inno`、`pll_tci` | `frequence`、`enabled`；`pll_inno` 还支持 `group_id` |
-| `clk` | `frequence`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_frequence`、`unfix_enabled` |
-| `cell` | `cell_kind`、`frequence`、`enabled` |
+| `source`、`source_pad` | `freq` |
+| `pll_sc`、`pll_dw`、`pll_inno`、`pll_tci` | `freq`、`enabled`；`pll_inno` 还支持 `group_id` |
+| `clk` | `freq`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_freq`、`unfix_enabled` |
+| `cell` | `cell_kind`、`freq`、`enabled` |
 | `gate` | `open`、`unfix_open`、`fix_open`、`fix_close` |
 | `mux`、`inv_mux` | `max_sel`、`sel`、`unfix_sel` |
 | `div_div` | `ratio`、`unfix_ratio` |
@@ -222,10 +224,10 @@ nodes:
   pll_audio:
     kind: pll_inno
     outputs: [fast, slow]
-    frequence: 480000000
+    freq: 480000000
     output_config:
       slow:
-        frequence: 240000000
+        freq: 240000000
 ```
 
 ### clk_div_with_clken

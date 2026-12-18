@@ -83,22 +83,29 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
                          + (result.stdout + result.stderr).decode(errors="replace"))
 
     invalid = (
-        (".frequence", {"frequence": "invalid"}),
-        (".path", {"path": ["dut", "clk"]}),
-        ("'notes'", {"output_config": {"leaf": {"notes": ["bringup"]}}}),
+        ((".freq",), {"freq": "invalid"}),
+        (("'frequence'", "已停用", "'freq'"), {"frequence": 12_000_000}),
+        (("'frequence'", "已停用", "'freq'"), {"freq": 12_000_000, "frequence": 12_000_000}),
+        (("'unfix_frequence'", "已停用", "'unfix_freq'"), {"unfix_frequence": True}),
+        (("'output_config'", "'frequence'", "已停用", "'freq'"),
+         {"output_config": {"leaf": {"frequence": 12_000_000}}}),
+        ((".path",), {"path": ["dut", "clk"]}),
+        (("'notes'",), {"output_config": {"leaf": {"notes": ["bringup"]}}}),
     )
-    for i, (field, overrides) in enumerate(invalid):
+    for i, (tokens, overrides) in enumerate(invalid):
         candidate = data | {"nodes": nodes | {"sink": sink | metadata | overrides}}
-        result = render(executable, work, f"invalid-node-{i}", candidate)
+        name = f"invalid-node-{i}"
+        result = render(executable, work, name, candidate)
         output = (result.stdout + result.stderr).decode(errors="replace")
-        if not result.returncode or field not in output or "ValidationError" not in output:
-            raise ValueError(f"expected validation error for {field}: {output}")
+        if (not result.returncode or not all(token in output for token in (*tokens, "ValidationError"))
+                or (work / name / "node/base/tree.sv").exists()):
+            raise ValueError(f"expected pre-generation validation error for {tokens}: {output}")
     return len(invalid)
 
 
 def check_graph(executable: str, work: Path) -> int:
     settings = {"strict_kinds": True, "direct_config": True, "class_regmodel": "regmodel_t"}
-    root = {"kind": "source", "frequence": 24_000_000, "outputs": ["core", "bus"]}
+    root = {"kind": "source", "freq": 24_000_000, "outputs": ["core", "bus"]}
     mux = {"kind": "mux", "sel": 2, "source": {"2": "root[core]", "5": "root[bus]"}}
     leaf = {"kind": "clk", "source": "root[core]", "path": "dut.clk"}
     nodes = {"root": root, "sel_node": mux, "leaf": leaf}
@@ -127,7 +134,7 @@ def check_graph(executable: str, work: Path) -> int:
 
 def check_external_graph(executable: str, work: Path) -> int:
     settings = {"class_regmodel": "regmodel_t", "strict_kinds": True, "kind_aliases": {"clock_sink": "clk"}}
-    root = {"kind": "source", "frequence": 24000000, "outputs": ["out"]}
+    root = {"kind": "source", "freq": 24000000, "outputs": ["out"]}
     sink = {"kind": "clock_sink", "source": "ref/axi[out]", "path": "dut.leaf"}
     nodes = {"ref/axi": root, "cpu/leaf": sink}
     config = work / "external.yaml"
@@ -148,6 +155,7 @@ def check_external_graph(executable: str, work: Path) -> int:
         ("'from'", nodes | {"cpu/leaf": sink | {"kind": "from", "notes": {"key": 1}}}),
         ("ref_axi", nodes | {"ref_axi": root}),
         ("source", nodes | {"cpu/leaf": sink | {"source": "ref/axi[missing]"}}),
+        ("必须指定输出组", nodes | {"cpu/leaf": sink | {"source": "ref/axi"}}),
         ("'gate'", nodes | {"gate": {"kind": "gate", "control_connections": {"enable": "reg.x"}}}),
     )
     for i, (field, candidate) in enumerate(invalid):
@@ -159,7 +167,7 @@ def check_external_graph(executable: str, work: Path) -> int:
 
 
 def check_optional_load(executable: str, work: Path) -> None:
-    nodes = {"xtal": {"kind": "source", "frequence": 24_000_000}}
+    nodes = {"xtal": {"kind": "source", "freq": 24_000_000}}
     for name, roles in (("div", ("div",)), ("dto", ("step", "bypass"))):
         for mode, extra_roles in (("direct", ()), ("latched", ("load",))):
             node = f"{mode}_{name}"
@@ -189,14 +197,23 @@ def main() -> None:
         for name, enabled in (("normal", False), ("direct_config", True)):
             data = {
                 "settings": {"class_regmodel": "regmodel_t", "direct_config": enabled},
-                "nodes": {"root": {"kind": "source", "frequence": 24000000},
+                "nodes": {"root": {"kind": "source", "freq": 24000000},
                           "sink": {"kind": "clk", "source": "root", "path": "dut.clk",
-                                   "outputs": ["leaf"], "output_config": {"leaf": {"enabled": 1}}}},
+                                   "freq": 12_000_000, "outputs": ["leaf"],
+                                   "output_config": {"leaf": {"freq": 6_000_000}}}},
             }
             run = render(executable, work, name, data)
             if run.returncode:
                 raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
             results[name] = read_output(work / name)
+            tree = results[name]["node/base/tree.sv"]
+            for assignment in ("root.freq = 24000000;", 'sink["leaf"].freq = 6000000;',
+                               'sink["leaf"].enabled = 1;'):
+                if assignment not in tree:
+                    raise ValueError(f"{name} did not generate {assignment}")
+            if any("frequence" in content for file, content in results[name].items()
+                   if file.endswith(".sv")):
+                raise ValueError(f"{name} generated a retired SV frequency identifier")
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)
         check_optional_load(executable, work)
