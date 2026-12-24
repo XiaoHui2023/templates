@@ -2,10 +2,38 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from dataclasses import asdict
 
 from load.tools import run_consolver_solve
 from node.errors import graph_context
+
+
+def _native_core(constraints, diagnostic):
+    if not isinstance(diagnostic, dict) or diagnostic.get("strategy") != "z3_core":
+        return None
+    entries = diagnostic.get("core")
+    checks = diagnostic.get("checks")
+    minimal = diagnostic.get("minimal")
+    count = diagnostic.get("assertion_count")
+    if (type(count) is not int or count != len(constraints)
+            or type(checks) is not int or checks < 1 or type(minimal) is not bool
+            or not isinstance(entries, list) or not 0 < len(entries) <= count):
+        return None
+    seen = set()
+    core = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return None
+        position = entry.get("assertion")
+        if type(position) is not int or not 1 <= position <= count or position in seen:
+            return None
+        item = constraints[position - 1]
+        if entry.get("name") != item.name:
+            return None
+        seen.add(position)
+        core.append(item)
+    return core, checks, minimal
 
 
 def diagnose_constraints(
@@ -38,6 +66,18 @@ def diagnose_constraints(
         )
         return report
 
+    native = _native_core(builder.constraints, result.get("diagnostic"))
+    if native is None:
+        report["strategy"] = "template_reduction"
+        core = _reduce_core(builder, report, timeout_ms)
+    else:
+        core, report["checks"], report["minimal"] = native
+        report["strategy"] = "z3_core"
+        report["reduction_complete"] = report["minimal"]
+    return _describe_core(builder, report, core)
+
+
+def _reduce_core(builder, report, timeout_ms):
     core = list(builder.constraints)
     deadline = time.monotonic() + 8.0
     max_checks = 24
@@ -87,11 +127,13 @@ def diagnose_constraints(
             break
         granularity = min(len(core), granularity * 2)
 
+    return core
+
+
+def _describe_core(builder, report, core):
     report["conflicts"] = [asdict(item) for item in core]
     names = {item.node for item in core}
     report["involved_nodes"] = sorted(names)
-    from collections import Counter
-
     counts = Counter(item["symbol"] for item in builder.controls)
     report["shared_fields"] = [
         item
@@ -102,7 +144,7 @@ def diagnose_constraints(
         f"[solve/unsat] 频率约束无解；冲突集合 {len(core)}/{len(builder.constraints)} 条；minimal={report['minimal']}"
     ]
     if not report["reduction_complete"]:
-        lines.append("诊断缩减达到预算或未完成；下面集合仍已证实无解，不保证最小。")
+        lines.append("未证实冲突集合为最小；列出的约束一起无解。")
     for name in sorted(names):
         node = builder.tree.nodes[name]
         rules = [item for item in core if item.node == name]

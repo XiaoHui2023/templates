@@ -41,7 +41,7 @@ def _coerce_optional_int(value: Any) -> Optional[int]:
 
 
 class NodeBase(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
     kind: str = Field(..., min_length=1, description="节点插件名")
 
     constraint_fields: ClassVar[dict[str, tuple[str, ...]]] = {}
@@ -99,6 +99,8 @@ class NodeBase(BaseModel):
     @classmethod
     def input_refs_from_config(cls, value) -> dict[str, str]:
         """Read topology before excluded payloads undergo node validation."""
+        if "source" not in cls.model_fields:
+            return {}
         source = (
             value.get("source", "")
             if isinstance(value, dict)

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
-import hashlib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -66,7 +66,7 @@ def solve_tree_with_consolver(
 
         path = builder.failure_path(debug_smt_path)
         report = diagnose_constraints(builder, data, timeout_ms=timeout_ms)
-        builder.write_debug(path, report)
+        builder.write_debug(path, report, solver=data, smt2=smt2)
         raise RuntimeError(
             report["message"] + f"\nSMT: {path}\n映射: {path.with_suffix('.json')}"
         )
@@ -147,10 +147,11 @@ class _SmtBuilder:
             or Path(tempfile.mkdtemp(prefix="pll_mini_debug_")) / "problem.smt2"
         )
 
-    def write_debug(self, path: Path, result=None) -> None:
+    def write_debug(self, path: Path, result=None, *, solver=None, smt2=None) -> None:
         """保存完整 SMT、节点配置、约束来源和求解结果。"""
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.render(), encoding="utf-8")
+        payload = (self.render() if smt2 is None else smt2).encode("utf-8")
+        path.write_bytes(payload)
         data = {
             "schema": 1,
             "nodes": {
@@ -164,8 +165,10 @@ class _SmtBuilder:
             },
             "result": result,
             "replay": [str(consolver_path()), "solve", str(path), "--format", "json"],
-            "smt_sha256": hashlib.sha256(self.render().encode("utf-8")).hexdigest(),
+            "smt_sha256": hashlib.sha256(payload).hexdigest(),
         }
+        if solver is not None:
+            data["solver"] = solver
         path.with_suffix(".json").write_text(
             json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
         )
