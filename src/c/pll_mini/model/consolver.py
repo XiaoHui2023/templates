@@ -261,7 +261,7 @@ class _SmtBuilder:
             )
         node = self.tree.nodes[name]
         if target and (node.fixed_hz() or 0) > 0:
-            self._add(f"{name}__target_active", act)
+            self._add(f"{name}__target_active", act, paths=(f"nodes[{name!r}].freq",))
             self._add(
                 f"{name}__target_freq",
                 f"(= {_freq(Port(name))} {node.fixed_hz()})",

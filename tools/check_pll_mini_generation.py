@@ -115,7 +115,12 @@ def check_unsat(executable: str, family: Path, work: Path, data: dict) -> None:
     config = work / "diagnostic.json"
     smt = work / "problem.smt2"
     output = work / "unsat"
-    nodes = data["nodes"] | {"out": data["nodes"]["out"] | {"freq": 61000000}}
+    nodes = {
+        "xtal": data["nodes"]["xtal"],
+        "div": {"kind": "div", "div_kind": "div", "source": "xtal",
+                "regs": {role: f"blk_div0.ctrl.{role}" for role in ("rst", "load", "div")}},
+        "out": {"kind": "clk", "source": "div", "freq": 25000000},
+    }
     settings = {"debug_consolver_smt_path": str(smt), "solve_timeout_ms": 10000}
     config.write_text(json.dumps(data | {"nodes": nodes, "settings": settings}), encoding="utf-8")
     status, log = render(executable, family, config, output)
