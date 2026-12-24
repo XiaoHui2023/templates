@@ -11,6 +11,8 @@ from pydantic import (
     Field,
     PrivateAttr,
     ValidationInfo,
+    computed_field,
+    field_serializer,
     model_validator,
 )
 
@@ -244,6 +246,7 @@ class Models(BaseModel):
             self._tree_resolve = result
             return result
 
+    @computed_field(repr=False)
     @property
     def config_plan(self) -> ConfigPlan:
         with _CACHE_LOCK:
@@ -314,6 +317,7 @@ class Models(BaseModel):
             self._header_regs = result
             return list(result)
 
+    @computed_field(repr=False)
     @property
     def header_address_plan(self) -> HeaderAddressPlan:
         with _CACHE_LOCK:
@@ -332,6 +336,30 @@ class Models(BaseModel):
             _HEADER_ADDRESS_PLAN_CACHE[key] = result
             self._header_address_plan = result
             return result
+
+    @field_serializer("config_plan")
+    def _serialize_config_plan(self, plan: ConfigPlan) -> dict[str, object]:
+        return {
+            "code": {
+                "definitions": plan.code.definitions,
+                "calls": plan.code.calls,
+                "after_calls": plan.code.after_calls,
+            },
+            "steps": [
+                {"c_config_step_lines": step.c_config_step_lines} for step in plan.steps
+            ],
+        }
+
+    @field_serializer("header_address_plan")
+    def _serialize_header_address_plan(self, plan: HeaderAddressPlan) -> dict[str, object]:
+        return {
+            "reg_base_macro": plan.reg_base_macro,
+            "reg_base_hex": plan.reg_base_hex,
+            "regs": [
+                {"reg": {"addr_macro": item.reg.addr_macro}, "addr_expr": item.addr_expr}
+                for item in plan.regs
+            ],
+        }
 
     def _resolve_debug_path(self, value: str | None) -> Path | None:
         if not value:

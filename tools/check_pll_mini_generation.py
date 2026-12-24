@@ -6,7 +6,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from check_template_pruning import ROOT, renderer
 
@@ -18,6 +21,30 @@ def render(executable: str, family: Path, config: Path, output: Path) -> tuple[i
     result = subprocess.run([executable, str(family), str(config), str(output)], capture_output=True,
                             timeout=20, env=os.environ | {"PYTHONIOENCODING": "utf-8"})
     return result.returncode, (result.stdout + result.stderr).decode(errors="replace")
+
+
+def check_render_context(family: Path) -> None:
+    import yaml
+    from jinja2 import Environment, FileSystemLoader, StrictUndefined
+    from models import Models
+
+    config = yaml.safe_load((family / "example/normal.yaml").read_text(encoding="utf-8"))
+    config["ralf"] = str(family / config["ralf"])
+    model = Models.model_validate(config)
+    attributes = {"settings": model.settings, "config_plan": model.config_plan,
+                  "header_address_plan": model.header_address_plan}
+    env = Environment(loader=FileSystemLoader(family), undefined=StrictUndefined)
+    for mode in ("python", "json"):
+        mapping = model.model_dump(by_alias=True, mode=mode)
+        if set(mapping) - set(Models.model_fields) != {"config_plan", "header_address_plan"}:
+            raise ValueError("render context exposes an unexpected derived field")
+        for name in ("pll_mini.c.j2", "pll_mini.h.j2"):
+            template = env.get_template(name)
+            if template.render(mapping) != template.render(attributes):
+                raise ValueError(f"serialized context changes {name}")
+    if (model.config_plan is not attributes["config_plan"]
+            or model.header_address_plan is not attributes["header_address_plan"]):
+        raise ValueError("serialization did not retain the existing plans")
 
 
 def check_import(executable: str, family: Path, work: Path, data: dict) -> int:
@@ -121,6 +148,8 @@ def check_unsat(executable: str, family: Path, work: Path, data: dict) -> None:
                 "regs": {role: f"blk_div0.ctrl.{role}" for role in ("rst", "load", "div")}},
         "out": {"kind": "clk", "source": "div", "freq": 25000000},
     }
+    nodes.update({f"unrelated_{i:03}": {"kind": "clk", "source": "xtal", "freq": 24000000}
+                  for i in range(128)})
     settings = {"debug_consolver_smt_path": str(smt), "solve_timeout_ms": 10000}
     config.write_text(json.dumps(data | {"nodes": nodes, "settings": settings}), encoding="utf-8")
     status, log = render(executable, family, config, output)
@@ -131,6 +160,12 @@ def check_unsat(executable: str, family: Path, work: Path, data: dict) -> None:
     result = bundle["result"]
     if bundle["smt_sha256"] != hashlib.sha256(smt.read_bytes()).hexdigest():
         raise ValueError("diagnostic replay SHA differs from the saved SMT")
+    if len(bundle["constraints"]) < 1000 or not result["conflicts"]:
+        raise ValueError("expected a large unsat problem with retained conflicts")
+    summary = result["message"]
+    if ("strategy=" not in summary or "stop=" not in summary
+            or summary.count("kind=") > 8 or "nodes['out'].freq" not in log):
+        raise ValueError(f"expected a bounded diagnostic with source and reason: {summary}")
     raw = bundle["solver"].get("diagnostic", {})
     if raw.get("strategy") == "z3_core" and all(entry.get("name") for entry in raw["core"]):
         if (result["strategy"] != "z3_core" or result["checks"] != raw["checks"]
@@ -140,9 +175,54 @@ def check_unsat(executable: str, family: Path, work: Path, data: dict) -> None:
         raise ValueError("expected a nonempty fallback conflict set")
 
 
+def check_diagnostic_branches() -> None:
+    from model.consolver import NamedConstraint
+    from report import constraints
+
+    checks = [NamedConstraint(f"c{i:06}", str(i), f"n{i:03}", "target",
+                              (f"nodes['n{i:03}'].freq",)) for i in range(40)]
+    tree = SimpleNamespace(nodes={item.node: SimpleNamespace(kind="target", freq=1)
+                                  for item in checks})
+    builder = SimpleNamespace(constraints=checks, tree=tree, controls=[],
+                              render=lambda subset: ",".join(item.expr for item in subset))
+    diagnostic = {"strategy": "z3_core", "assertion_count": len(checks),
+                  "checks": 1, "minimal": False, "reason": "solver proof budget",
+                  "core": [{"assertion": 1, "name": checks[1].name}]}
+    with patch.object(constraints, "run_consolver_solve") as run, \
+            patch.object(constraints.time, "monotonic", side_effect=(0.0, 8.1)):
+        report = constraints.diagnose_constraints(builder, {"status": "unsat", "diagnostic": diagnostic})
+        run.assert_not_called()
+    if (report["fallback_reason"], report["stop_reason"], len(report["conflicts"]),
+            report["message"].count("kind=")) != ("native_core_unusable", "time_budget", 40, 8):
+        raise ValueError(f"invalid core or exhausted budget was misreported: {report}")
+
+    diagnostic["core"][0]["name"] = checks[0].name
+    with patch.object(constraints, "run_consolver_solve") as run:
+        result = constraints.diagnose_constraints(builder, {"status": "unsat", "diagnostic": diagnostic})
+        run.assert_not_called()
+    if (result["strategy"], result["stop_reason"], result["stop_detail"], result["minimal"]) != (
+            "z3_core", "solver_stopped", "solver proof budget", False):
+        raise ValueError(f"non-minimal native core was misreported: {result}")
+    for response, stop in (("not JSON", "check_failed"), ('{"status":"sat"}', "check_budget")):
+        with patch.object(constraints, "run_consolver_solve", return_value=response), \
+                patch.object(constraints.time, "monotonic", return_value=0.0):
+            result = constraints.diagnose_constraints(builder, {"status": "unsat"})
+        if (result["fallback_reason"], result["stop_reason"], result["minimal"]) != (
+                "native_core_missing", stop, False):
+            raise ValueError(f"inconclusive reduction was misreported: {result}")
+    builder.constraints = checks[:2]
+    with patch.object(constraints, "run_consolver_solve", return_value='{"status":"unknown","reason":"timeout"}'):
+        result = constraints.diagnose_constraints(builder, {"status": "unsat"})
+    if result["stop_reason"] != "check_inconclusive" or result["status"] != "unsat":
+        raise ValueError("a diagnostic timeout must not replace a proven UNSAT result")
+
+
 def main() -> None:
     family = ROOT / FAMILY
     executable = renderer()
+    sys.path.insert(0, str(family))
+    check_render_context(family)
+    check_diagnostic_branches()
     workspace = ROOT / ".agent-tmp"
     workspace.mkdir(exist_ok=True)
     data = {

@@ -68,12 +68,23 @@ def diagnose_constraints(
 
     native = _native_core(builder.constraints, result.get("diagnostic"))
     if native is None:
+        diagnostic = result.get("diagnostic")
         report["strategy"] = "template_reduction"
+        if diagnostic is None:
+            report["fallback_reason"] = "native_core_missing"
+        elif isinstance(diagnostic, dict) and diagnostic.get("strategy") == "full_input":
+            report["fallback_reason"] = "native_core_unavailable"
+        else:
+            report["fallback_reason"] = "native_core_unusable"
         core = _reduce_core(builder, report, timeout_ms)
     else:
         core, report["checks"], report["minimal"] = native
         report["strategy"] = "z3_core"
         report["reduction_complete"] = report["minimal"]
+        report["stop_reason"] = "minimal" if report["minimal"] else "solver_stopped"
+        detail = result["diagnostic"].get("reason")
+        if isinstance(detail, str) and detail:
+            report["stop_detail"] = detail
     return _describe_core(builder, report, core)
 
 
@@ -83,15 +94,18 @@ def _reduce_core(builder, report, timeout_ms):
     max_checks = 24
     # Every retained set is UNSAT: discard assertions only after an UNSAT check.
     granularity = 2
-    while (
-        len(core) > 1 and report["checks"] < max_checks and time.monotonic() < deadline
-    ):
+    while len(core) > 1:
         chunk_size = (len(core) + granularity - 1) // granularity
         removed = False
+        inconclusive = False
         for start in range(0, len(core), chunk_size):
             remaining_ms = int((deadline - time.monotonic()) * 1000)
-            if remaining_ms <= 0 or report["checks"] >= max_checks:
-                break
+            if remaining_ms <= 0:
+                report["stop_reason"] = "time_budget"
+                return core
+            if report["checks"] >= max_checks:
+                report["stop_reason"] = "check_budget"
+                return core
             candidate = core[:start] + core[start + chunk_size :]
             report["checks"] += 1
             try:
@@ -109,59 +123,75 @@ def _reduce_core(builder, report, timeout_ms):
                     removed = True
                     break
                 if check.get("status") != "sat":
+                    inconclusive = True
                     report["diagnostic_errors"].append(
-                        f"check {report['checks']}: {check}"
+                        f"check {report['checks']}: {check.get('status')}: {check.get('reason')}"
                     )
             except (ValueError, RuntimeError, OSError) as exc:
+                report["stop_reason"] = "check_failed"
                 report["diagnostic_errors"].append(str(exc))
-                break
+                return core
         if removed:
             continue
         if chunk_size == 1:
-            report["reduction_complete"] = (
-                report["checks"] < max_checks and time.monotonic() < deadline
-            )
-            report["minimal"] = (
-                report["reduction_complete"] and not report["diagnostic_errors"]
-            )
-            break
+            report["reduction_complete"] = report["minimal"] = not inconclusive
+            report["stop_reason"] = "check_inconclusive" if inconclusive else "minimal"
+            return core
         granularity = min(len(core), granularity * 2)
 
+    report["stop_reason"] = "single_assertion"
     return core
+
+
+def _preview(value):
+    line = " ".join(str(value).splitlines())
+    return line if len(line) <= 240 else line[:237] + "..."
 
 
 def _describe_core(builder, report, core):
     report["conflicts"] = [asdict(item) for item in core]
-    names = {item.node for item in core}
-    report["involved_nodes"] = sorted(names)
+    rules_by_node = {}
+    for item in core:
+        rules_by_node.setdefault(item.node, []).append(item)
+    report["involved_nodes"] = sorted(rules_by_node)
     counts = Counter(item["symbol"] for item in builder.controls)
     report["shared_fields"] = [
         item
         for item in builder.controls
-        if item["node"] in names and counts[item["symbol"]] > 1
+        if item["node"] in rules_by_node and counts[item["symbol"]] > 1
     ]
     lines = [
-        f"[solve/unsat] 频率约束无解；冲突集合 {len(core)}/{len(builder.constraints)} 条；minimal={report['minimal']}"
+        f"[solve/unsat] 频率约束无解；冲突集合 {len(core)}/{len(builder.constraints)} 条；minimal={report['minimal']}",
+        f"strategy={report['strategy']}; stop={report['stop_reason']}; checks={report['checks']}",
     ]
+    if "fallback_reason" in report:
+        lines[-1] += f"; fallback={report['fallback_reason']}"
+    if "stop_detail" in report:
+        lines[-1] += f"; detail={_preview(report['stop_detail'])}"
     if not report["reduction_complete"]:
         lines.append("未证实冲突集合为最小；列出的约束一起无解。")
-    for name in sorted(names):
+    paths_by_node = {name: sorted({path for rule in rules for path in rule.paths})
+                     for name, rules in rules_by_node.items()}
+    names = sorted(rules_by_node, key=lambda name: (
+        not any(path.startswith("settings.") or not path.endswith(".source")
+                for path in paths_by_node[name]), name,
+    ))
+    for name in names[:8]:
         node = builder.tree.nodes[name]
-        rules = [item for item in core if item.node == name]
-        paths = sorted({path for item in rules for path in item.paths})
+        fields = _preview(", ".join(paths_by_node[name]))
         lines.append(
-            f"nodes[{name!r}] kind={node.kind}, inputs={node.input_refs()}, freq={node.freq}, constraints={len(rules)}; fields={', '.join(paths)}"
+            f"nodes[{_preview(repr(name))}] kind={_preview(node.kind)}, "
+            f"freq={_preview(node.freq)}, constraints={len(rules_by_node[name])}; fields={fields}"
         )
-    if len(core) <= 24:
-        for item in core:
-            lines.append(f"- {item.name} {item.rule}: {item.expr}")
-    else:
-        lines.append("完整断言、原始表达式和节点配置保存在诊断 JSON 中。")
-    for item in report["shared_fields"]:
+    if len(core) <= 8:
+        lines.extend(_preview(f"- {item.name} {item.rule}: {item.expr}") for item in core)
+    for item in report["shared_fields"][:4]:
         lines.append(
-            f"共享字段 {item['node']}.{item['role']}: {item['path']} -> {item['symbol']} = {item['encoding']}"
+            _preview(f"共享字段 {item['node']}.{item['role']}: {item['path']} -> {item['symbol']} = {item['encoding']}")
         )
     if report["diagnostic_errors"]:
-        lines.append("诊断附加错误: " + "; ".join(report["diagnostic_errors"]))
+        lines.append(f"诊断附加错误 {len(report['diagnostic_errors'])} 条；首条: "
+                     + _preview(report["diagnostic_errors"][0]))
+    lines.append(f"显示 {min(len(names), 8)}/{len(names)} 个节点；完整约束和字段见诊断 JSON。")
     report["message"] = "\n".join(lines)
     return report
