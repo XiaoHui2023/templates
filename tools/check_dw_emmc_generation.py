@@ -21,7 +21,20 @@ DMA_TEST = "sequence/test/dma.sv"
 CLOCK = "contract_clock"
 
 
+def assert_no_external_phase(files):
+    """Reject retired board-specific phase control without blocking standard tuning."""
+    symbols = re.compile(
+        r"\b(?:auto_clock_phase|apply_(?:measured_)?link_phase|calibrate_clock_phases|clock_phase_\w+|"
+        r"link_(?:chip_clk|card_clk|clock_if|clock_frequency_hz|delay_fs)|"
+        r"measure_(?:active_clock|link_delay|low_speed|target_period)|measured_delay_fs|CLOCK_PHASE)\b"
+    )
+    for path, content in files.items():
+        if "link_clock_interface" in path or "clock_phase" in path or (path.endswith(".sv") and symbols.search(content)):
+            raise ValueError(f"retired external phase control: {path}")
+
+
 def verify(files, controller, card, dma, clock):
+    assert_no_external_phase(files)
     listed = [name for name in files["all.f"].splitlines() if name]
     sources = {path for path in files if path.endswith(".sv")}
     if len(listed) != len(sources) or set(listed) != sources:
@@ -30,10 +43,6 @@ def verify(files, controller, card, dma, clock):
     for path in sources:
         check_source(files[path], path)
     check_type_order(files, listed)
-    if any("clock_phase" in path or re.search(r"\b(?:calibrate_clock_phases|clock_phase_\w+)\b", files[path])
-           for path in sources):
-        raise ValueError("withdrawn clock phase adapter or calibrator is still generated")
-
     dma_sources = {*DESCRIPTORS.values(), DMA_TEST}
     expected = {DESCRIPTORS[controller], DMA_TEST} if dma else set()
     if sources & dma_sources != expected:
@@ -51,64 +60,14 @@ def verify(files, controller, card, dma, clock):
     for path in ("top/interface.sv", "top/monitor_interface.sv"):
         if bool(re.search(rf"\b{CLOCK}\b", files[path])) != clock:
             raise ValueError(f"monitor clock presence disagrees with enable: {path}")
-        for pin in ("link_chip_clk", "link_card_clk"):
-            if bool(re.search(rf"\binput wire {pin}\b", files[path])) != (card == "emmc"):
-                raise ValueError(f"phase clock port disagrees with card type: {path}:{pin}")
 
-    phase_argument = re.search(r"extern task rw_test\([^\n]*, bit auto_clock_phase = 0\);", kit)
-    phase_route = "auto_clock_phase == local::auto_clock_phase;"
-    if (bool(phase_argument) != (card == "emmc")
-        or kit.count(phase_route) != 2 * int(card == "emmc")):
-        raise ValueError("incorrect rw_test phase switch default or route")
-    phase_flow = files["sequence/test/rw.sv"]
-    speed_flow = files["sequence/test/speed_mode.sv"]
-    initial = files["sequence/flow/initial.sv"]
-    power_up = files["sequence/operation/power_up/op.sv"]
-    switch_bus = files["sequence/flow/switch_bus.sv"]
-    freq_set = files["sequence/operation/frequence_set/op.sv"]
-    callback = files["component/callback.sv"]
-    service_path = "top/link_clock_interface.sv"
-    if (service_path in sources) != (card == "emmc"):
-        raise ValueError("link clock measurement service must only exist for eMMC")
-    if any("max_link_delay_ps" in files[path] for path in sources):
-        raise ValueError("link phase must not require a manually configured propagation bound")
-    if card == "emmc" and (
-        any(re.search(r"\b(?:measure_low_speed|measure_target_period)\b", files[path]) for path in sources)
-        or {path for path in sources if "link_clock_if.measure_active_clock(" in files[path]}
-        != {"sequence/operation/power_up/op.sv"}
-        or power_up.count("link_clock_if.measure_active_clock(") != 1
-        or not re.search(r"`uvm_create\(power_up_seq\)\s*power_up_seq\.link_clock_frequency_hz = freq;\s*"
-                         r"`uvm_rand_send\(power_up_seq\)", initial)
-        or not re.search(r"if \(measurement_attempted\)\s*return;\s*measurement_attempted = 1;\s*"
-                         r"if \(frequency_hz <= 0 \|\| budget_ns <= 0\)", files[service_path])
-        or "longint measured_delay_fs = -1;" not in files[service_path]
-        or "remaining = deadline - $realtime;" not in power_up
-        or re.search(r"\bforce\b", files[service_path])
-    ):
-        raise ValueError("link delay must be attempted once, unconditionally during initialization only")
-    if card == "emmc" and (
-        not re.search(r"if \(apply_link_phase && p_sequencer\.vif != null\)\s*"
-                      r"apply_measured_link_phase\(freq_set_request\.frequence\);\s*"
-                      r"p_sequencer\.set_frequence\(freq_set_request\.frequence\);", freq_set)
-        or not re.search(r"link_delay_fs = p_sequencer\.vif\.monitor_if\.link_clock_if\.measured_delay_fs;\s*"
-                         r"if \(link_delay_fs < 0\)\s*return;", freq_set)
-        or not re.search(r"cb\.apply_link_phase\(int'\(ctx\.bus_speed_mode_cur\), frequency_hz, link_delay_fs\);"
-                         r"\s*endtask", freq_set)
-        or freq_set.count("cb.apply_link_phase(") != 1
-        or "apply_link_phase == local::auto_clock_phase;" not in phase_flow
-        or speed_flow.count(phase_route) != 1
-        or not re.search(r"freq_set_seq\.apply_link_phase = apply_link_phase;\s*`uvm_rand_send\(freq_set_seq\)", switch_bus)
-    ):
-        raise ValueError("link phase must use the frequency request before applying that same frequency")
-    if card == "emmc" and not re.search(
-        r'virtual task apply_link_phase\(\s*input int bus_speed_mode,\s*input int frequency_hz,'
-        r'\s*input longint one_way_delay_fs\s*\);\s*`uvm_fatal\("CLOCK_PHASE",'
-        r' "apply_link_phase callback must be overridden"\)\s*endtask', callback,
-    ):
-        raise ValueError("link phase callback must take only independent inputs and require a platform override")
-    if card != "emmc" and any(re.search(r"\b(?:auto_clock_phase|apply_link_phase|measure_link_delay|measure_active_clock|link_clock_if|link_delay_fs)\b",
-                                       files[path]) for path in sources):
-        raise ValueError("phase code leaked outside eMMC")
+    tune_command = 21 if card == "emmc" else 19
+    if (not re.search(r"extern task tune_phase\(", kit)
+        or bool(re.search(r"extern task tune_test\(", kit)) != (card == "emmc")
+        or not re.search(rf"\bcmd_index\s*==\s*{tune_command};", files["model/command/send_tuning_block.sv"])):
+        raise ValueError("standard tuning command must remain generated")
+    if card == "emmc" and not re.search(r"transition_frequency_hz\s*=\s*6000000;", files["sequence/flow/switch_bus.sv"]):
+        raise ValueError("the ordinary eMMC bus transition must remain at 6 MHz")
 
 
 def build_profile(job):
@@ -164,59 +123,38 @@ def main():
                     raise ValueError("generated filelist accepted request before sequencer")
                 controls = [("component/kit_sequencer.sv", "extern task dma_test();"),
                             ("top/interface.sv", f"input wire {CLOCK};")]
-                if card != "emmc":
-                    controls.append(("top/monitor_interface.sv", "input wire link_card_clk;"))
-                else:
-                    kit = "component/kit_sequencer.sv"
-                    freq_set = "sequence/operation/frequence_set/op.sv"
-                    mutations = (
-                        {kit: files[kit].replace("bit auto_clock_phase = 0", "bit auto_clock_phase = 1")},
-                        {kit: files[kit].replace(
-                            "\n        auto_clock_phase == local::auto_clock_phase;", "", 1)},
-                        {"sequence/test/speed_mode.sv": files["sequence/test/speed_mode.sv"].replace(
-                            "auto_clock_phase == local::auto_clock_phase;", "auto_clock_phase == 0;")},
-                        {"sequence/operation/power_up/op.sv": files["sequence/operation/power_up/op.sv"].replace(
-                            "remaining = deadline - $realtime;",
-                            "remaining = settings.boot_cfg.power_up_time_ns * 1ns;")},
-                        {"sequence/base.sv": files["sequence/base.sv"].replace(
-                            "root_map.set_auto_predict(1);", "root_map.set_auto_predict(0);")},
-                        {"component/callback.sv": files["component/callback.sv"].replace(
-                            "input longint one_way_delay_fs", "input longint one_way_delay_fs, output bit applied")},
-                        {"component/callback.sv": files["component/callback.sv"].replace(
-                            "input longint one_way_delay_fs", "input longint one_way_delay_fs, input longint period_fs")},
-                        {"component/callback.sv": files["component/callback.sv"].replace(
-                            '`uvm_fatal("CLOCK_PHASE", "apply_link_phase callback must be overridden")', "")},
-                        {freq_set: files[freq_set].replace(
-                            "frequency_hz, link_delay_fs);", "frequency_hz, 2 * link_delay_fs);")},
-                        {freq_set: files[freq_set].replace(
-                            "apply_measured_link_phase(freq_set_request.frequence);",
-                            "apply_measured_link_phase(200000000);")},
-                        {freq_set: files[freq_set].replace(
-                            "    if (apply_link_phase && p_sequencer.vif != null)",
-                            "    p_sequencer.set_frequence(freq_set_request.frequence);\n"
-                            "    if (apply_link_phase && p_sequencer.vif != null)", 1).replace(
-                            "\n    p_sequencer.set_frequence(freq_set_request.frequence);\nendtask",
-                            "\nendtask", 1)},
-                        {"top/link_clock_interface.sv": files["top/link_clock_interface.sv"] +
-                         "\nmodule obsolete_observer; task measure_target_period(); endtask endmodule"},
-                        {"sequence/flow/initial.sv": files["sequence/flow/initial.sv"].replace(
-                            "power_up_seq.link_clock_frequency_hz = freq;",
-                            "if (measure_link_delay) power_up_seq.link_clock_frequency_hz = freq;")},
-                        {"sequence/flow/switch_bus.sv": files["sequence/flow/switch_bus.sv"].replace(
-                            "freq_set_seq.apply_link_phase = apply_link_phase;",
-                            "p_sequencer.vif.monitor_if.link_clock_if.measure_active_clock(6000000, 10000);\n"
-                            "    freq_set_seq.apply_link_phase = apply_link_phase;")},
-                        {"top/link_clock_interface.sv": files["top/link_clock_interface.sv"].replace(
-                            "measurement_attempted = 1;", "")},
-                        {freq_set: files[freq_set].replace("if (link_delay_fs < 0)", "if (link_delay_fs == 0)")},
-                    )
-                    for mutation in mutations:
-                        try:
-                            verify(files | mutation, controller, card, dma, clock)
-                        except ValueError:
-                            rejected += 1
-                        else:
-                            raise ValueError("generation check accepted an invalid link phase contract")
+                for path, addition in (
+                    ("top/link_clock_interface.sv", "interface retired_probe; endinterface"),
+                    ("top/monitor_interface.sv", "wire link_card_clk;"),
+                    ("component/callback.sv", "virtual task apply_link_phase(); endtask"),
+                    ("component/kit_sequencer.sv", "bit auto_clock_phase;"),
+                    ("sequence/operation/power_up/op.sv", "bit measure_link_delay;"),
+                ):
+                    try:
+                        verify(files | {path: files.get(path, "") + "\n" + addition}, controller, card, dma, clock)
+                    except ValueError as error:
+                        if str(error) != f"retired external phase control: {path}":
+                            raise
+                        rejected += 1
+                    else:
+                        raise ValueError(f"generation check accepted retired feature: {path}")
+                for path, old, new, reason in (
+                    ("sequence/base.sv", "root_map.set_auto_predict(1);", "root_map.set_auto_predict(0);",
+                     "RAL prediction must be initialized"),
+                    ("model/command/send_tuning_block.sv",
+                     f"cmd_index == {21 if card == 'emmc' else 19};", "cmd_index == 20;",
+                     "standard tuning command"),
+                ):
+                    if old not in files[path]:
+                        raise ValueError(f"missing control target: {path}")
+                    try:
+                        verify(files | {path: files[path].replace(old, new)}, controller, card, dma, clock)
+                    except ValueError as error:
+                        if not str(error).startswith(reason):
+                            raise
+                        rejected += 1
+                    else:
+                        raise ValueError(f"generation check accepted invalid baseline behavior: {path}")
                 for path, snippet in controls:
                     try:
                         verify(files | {path: files[path] + "\n" + snippet}, controller, card, dma, clock)

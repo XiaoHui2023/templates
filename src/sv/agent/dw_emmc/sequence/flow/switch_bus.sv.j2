@@ -7,8 +7,6 @@ class {{ class_prefix }}switch_bus_seq extends {{ class_prefix }}base_seq;
     rand bus_speed_mode_e bus_speed_mode; // 总线速率模式
     rand int data_width; // 数据位宽
 {%- if is_emmc %}
-    rand bit apply_link_phase;
-
     localparam int transition_frequency_hz = 6000000;
 {%- endif %}
 
@@ -20,9 +18,6 @@ class {{ class_prefix }}switch_bus_seq extends {{ class_prefix }}base_seq;
     constraint cst_flow {
         soft bus_speed_mode == settings.boot_cfg.default_bus_speed_mode;
         soft data_width == settings.boot_cfg.default_data_width;
-{%- if is_emmc %}
-        soft apply_link_phase == 0;
-{%- endif %}
     }
 
     {{ class_prefix }}frequence_set_operation_seq freq_set_seq;
@@ -73,9 +68,7 @@ task {{ class_prefix }}switch_bus_seq::body();
         cmd_request.bus_speed_mode == local::bus_speed_mode;
     })
 
-    `uvm_create(freq_set_seq)
-    freq_set_seq.apply_link_phase = apply_link_phase;
-    `uvm_rand_send(freq_set_seq)
+    `uvm_do(freq_set_seq)
 
     {%- elif is_sdcard %}
 

@@ -95,28 +95,36 @@ def check_rw_test(source):
 
 
 def simulate(output, *flags):
-    if shutil.which("verilator"):
-        args = [sys.executable, str(TOOLS / "run_dw_emmc_read_probe.py")]
-        generated = output
+    target = (output if {"--hot-paths", "--ral-readback", "--sequence-prediction"}.intersection(flags)
+              else output / COMMAND)
+    runner = TOOLS / "run_dw_emmc_read_probe.py"
+    distro = toolchain_setting("dw_emmc_probe_wsl_distro") if os.name == "nt" else None
+    if distro:
+        wsl = ["wsl.exe", "--distribution", distro, "--exec"]
+        paths = [subprocess.check_output([*wsl, "wslpath", "-a", str(path)], timeout=15).decode().strip()
+                 for path in (runner, target)]
+        args = [*wsl, "python3", *paths]
+    elif shutil.which("verilator"):
+        args = [sys.executable, str(runner), str(target)]
     elif os.name == "nt":
         docker = Path.home() / ".cursor/skills/docker-agent-environment/scripts/docker-safe-run.ps1"
         args = ["pwsh", "-NoProfile", "-File", str(docker), "run", "--rm", "--pull", "never",
                 "--network", "none", "--mount", f"type=bind,source={output},target=/generated,readonly",
                 "--mount", f"type=bind,source={TOOLS},target=/probe,readonly", "codex-sv-uvm:5.052",
                 "python3", "/probe/run_dw_emmc_read_probe.py"]
-        generated = "/generated"
+        args.append("/generated/" + target.relative_to(output).as_posix())
     else:
         raise RuntimeError("Verilator is required for the generated read operation probe")
-    target = (generated if {"--hot-paths", "--inline-phase", "--ral-readback", "--sequence-prediction"}.intersection(flags)
-              else f"{generated}/{COMMAND.as_posix()}")
-    subprocess.run([*args, str(target), *flags], check=True, timeout=40)
+    subprocess.run([*args, *flags], check=True, timeout=60)
+
+
+def toolchain_setting(key):
+    local = ROOT / ".codex/toolchain.local.json"
+    return json.loads(local.read_text(encoding="utf-8")).get(key) if local.is_file() else None
 
 
 def jinja_builder():
-    configured = os.environ.get("JINJA_BUILD_EXECUTABLE")
-    local = ROOT / ".codex/toolchain.local.json"
-    if configured is None and local.is_file():
-        configured = json.loads(local.read_text(encoding="utf-8")).get("jinja_build")
+    configured = os.environ.get("JINJA_BUILD_EXECUTABLE") or toolchain_setting("jinja_build")
     executable = shutil.which(configured or "jinja-build")
     if not executable:
         raise RuntimeError("Set JINJA_BUILD_EXECUTABLE or .codex/toolchain.local.json's jinja_build "
@@ -151,7 +159,6 @@ def main():
             flags = (["--mobile"] if controller == "mobile_storage" else []) + (["--dma"] if dma else [])
             simulate(Path(temp) / f"{controller}-{card}", *flags)
         simulate(Path(temp) / "mshc-emmc", "--hot-paths")
-        simulate(Path(temp) / "mshc-emmc", "--inline-phase")
         simulate(Path(temp) / "mshc-emmc", "--ral-readback")
         simulate(Path(temp) / "mshc-emmc", "--sequence-prediction")
 

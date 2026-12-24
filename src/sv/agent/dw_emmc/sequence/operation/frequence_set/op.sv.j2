@@ -4,9 +4,6 @@
 class {{ class_prefix }}frequence_set_operation_seq extends {{ class_prefix }}base_operation_seq#({{ class_prefix }}frequence_set_response);
 
     rand {{ class_prefix }}frequence_set_request freq_set_request;
-{%- if is_emmc %}
-    bit apply_link_phase;
-{%- endif %}
 
     // Initializes the frequency operation.
     function new(string name = "{{ class_prefix }}frequence_set_operation_seq");
@@ -15,12 +12,8 @@ class {{ class_prefix }}frequence_set_operation_seq extends {{ class_prefix }}ba
 
     // Prepares the request before solving its constraints.
     extern function void pre_randomize();
-    // Applies a valid initialization measurement before changing frequency.
+    // 设置请求指定的频率。
     extern task body();
-{%- if is_emmc %}
-    // 将缓存的传播延迟交给平台回调。
-    extern local task apply_measured_link_phase(input int frequency_hz);
-{%- endif %}
 
     `uvm_object_utils_begin({{ class_prefix }}frequence_set_operation_seq)
         `uvm_field_object(freq_set_request, UVM_ALL_ON)
@@ -35,35 +28,7 @@ function void {{ class_prefix }}frequence_set_operation_seq::pre_randomize();
 endfunction
 
 task {{ class_prefix }}frequence_set_operation_seq::body();
-{%- if is_emmc %}
-    if (apply_link_phase && p_sequencer.vif != null)
-        apply_measured_link_phase(freq_set_request.frequence);
-{%- endif %}
     p_sequencer.set_frequence(freq_set_request.frequence);
 endtask
-{%- if is_emmc %}
-
-task {{ class_prefix }}frequence_set_operation_seq::apply_measured_link_phase(input int frequency_hz);
-    uvm_callback_iter#({{ class_prefix }}sequencer, {{ class_prefix }}callback) callbacks;
-    {{ class_prefix }}callback cb;
-    longint link_delay_fs;
-
-    link_delay_fs = p_sequencer.vif.monitor_if.link_clock_if.measured_delay_fs;
-    if (link_delay_fs < 0)
-        return;
-    if (frequency_hz <= 0) begin
-        `uvm_error("CLOCK_PHASE", $sformatf("invalid target clock frequency %0d Hz", frequency_hz))
-        return;
-    end
-    callbacks = new(p_sequencer);
-    cb = callbacks.first();
-    if (cb == null) begin
-        `uvm_error("CLOCK_PHASE", "no callback registered for joint phase adjustment")
-        return;
-    end
-
-    cb.apply_link_phase(int'(ctx.bus_speed_mode_cur), frequency_hz, link_delay_fs);
-endtask
-{%- endif %}
 
 `endif

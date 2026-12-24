@@ -3,12 +3,8 @@
 
 interface {{ class_prefix }}monitor_interface(
     {%- for clk in monitored_clocks %}
-    input wire {{ clk.name }}{{ ',' if not loop.last or is_emmc }}
+    input wire {{ clk.name }}{{ ',' if not loop.last }}
     {%- endfor %}
-    {%- if is_emmc %}
-    input wire link_chip_clk,
-    input wire link_card_clk
-    {%- endif %}
 );
 
 timeunit 1fs;
@@ -17,10 +13,6 @@ timeprecision 1fs;
 {%- for clk in monitored_clocks %}
 {{ class_prefix }}sample_interface sample_{{ clk.name }}_if({{ clk.name }});
 {%- endfor %}
-
-{%- if is_emmc %}
-{{ class_prefix }}link_clock_interface link_clock_if(link_chip_clk, link_card_clk);
-{%- endif %}
 
 {%- for clk in monitored_clocks %}
 // Measure {{ clk.name }} clock. X/Z means unconnected and is skipped by the caller.

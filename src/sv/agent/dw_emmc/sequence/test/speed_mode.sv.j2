@@ -4,7 +4,6 @@
 class {{ class_prefix }}speed_mode_test_seq extends {{ class_prefix }}base_seq#({{ class_prefix }}base_item);
 
 {%- if is_emmc %}
-    rand bit auto_clock_phase;
     rand bit enable_legacy_1bit;
     rand bit enable_legacy_4bit;
     rand bit enable_legacy_8bit;
@@ -41,7 +40,6 @@ class {{ class_prefix }}speed_mode_test_seq extends {{ class_prefix }}base_seq#(
 
     constraint cst_test {
 {%- if is_emmc %}
-        soft auto_clock_phase == 0;
         soft enable_legacy_1bit == 0;
         soft enable_legacy_4bit == 0;
         soft enable_legacy_8bit == 1;
@@ -185,9 +183,6 @@ task {{ class_prefix }}speed_mode_test_seq::run_rw(bus_speed_mode_e bus_speed_mo
     `uvm_do_with(rw_test_seq, {
         data_width == local::data_width;
         bus_speed_mode == local::bus_speed_mode;
-{%- if is_emmc %}
-        auto_clock_phase == local::auto_clock_phase;
-{%- endif %}
         rd == 1;
         wr == 1;
         rd_single == 1;

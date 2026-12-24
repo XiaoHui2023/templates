@@ -40,13 +40,7 @@ task {{ class_prefix }}initial_seq::body();
     })
 
     // 上电 (先产生时钟)
-{%- if is_emmc %}
-    `uvm_create(power_up_seq)
-    power_up_seq.link_clock_frequency_hz = freq;
-    `uvm_rand_send(power_up_seq)
-{%- else %}
     `uvm_do(power_up_seq)
-{%- endif %}
 
     // 检查时钟频率
     `uvm_do(chk_clk_freq_seq)

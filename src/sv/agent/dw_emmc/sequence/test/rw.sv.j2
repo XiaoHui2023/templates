@@ -14,9 +14,6 @@ class {{ class_prefix }}rw_test_seq extends {{ class_prefix }}base_seq#({{ class
     rand dma_sel_e dma_sel;
 {%- endif %}
     rand bit rd_blocking;
-{%- if is_emmc %}
-    rand bit auto_clock_phase;
-{%- endif %}
     rand bit rd;
     rand bit wr;
     rand bit rd_single;
@@ -128,9 +125,6 @@ class {{ class_prefix }}rw_test_seq extends {{ class_prefix }}base_seq#({{ class
 {%- endif %}
 
         soft should_compare == (rd && wr);
-{%- if is_emmc %}
-        soft auto_clock_phase == 0;
-{%- endif %}
     }
 
     constraint cst_user {}
@@ -194,9 +188,6 @@ task {{ class_prefix }}rw_test_seq::body();
     `uvm_do_with(switch_bus_seq,{
         bus_speed_mode == local::bus_speed_mode;
         data_width == local::data_width;
-{%- if is_emmc %}
-        apply_link_phase == local::auto_clock_phase;
-{%- endif %}
     })
 
 {%- if is_emmc %}

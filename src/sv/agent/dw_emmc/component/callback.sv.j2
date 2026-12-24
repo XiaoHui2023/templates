@@ -15,17 +15,6 @@ class {{ class_prefix }}callback extends uvm_callback;
     extern virtual task cpu_read(input bit[63:0] addr, output bit[31:0] data, input uvm_path_e path);
     // Writes one 32-bit word through the external CPU path.
     extern virtual task cpu_write(input bit[63:0] addr, input bit[31:0] data, input uvm_path_e path);
-{%- if is_emmc %}
-
-    // 在设置目标频率前配置平台相位。
-    virtual task apply_link_phase(
-        input int bus_speed_mode,
-        input int frequency_hz,
-        input longint one_way_delay_fs
-    );
-        `uvm_fatal("CLOCK_PHASE", "apply_link_phase callback must be overridden")
-    endtask
-{%- endif %}
 endclass
 
 task {{ class_prefix }}callback::set_frequence(int frequence);

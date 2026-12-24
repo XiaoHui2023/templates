@@ -86,13 +86,13 @@ def run_hot_path_probe(generated, expected_baseline):
         work = Path(temp)
         (work / "fifo_read.svh").write_text(fifo_read[0], encoding="utf-8")
         binary = build_probe(work, "dw_emmc_hot_path_probe", [f"-I{generated}", f"-I{work}"])
-        result = subprocess.run([binary, "+dense_only"], capture_output=True, text=True, timeout=5)
+        result = subprocess.run([binary, "+dense_only"], capture_output=True, text=True, timeout=5, cwd=work)
         if result.returncode or "HOT_PATH_PROBE_PASS" not in result.stdout:
             raise RuntimeError(result.stdout + result.stderr)
         # Bound the old dense allocator instead of letting a high-address repro exhaust the host.
         command = ["sh", "-c", 'ulimit -c 0; ulimit -v 400000; exec "$1"', "sh", binary]
         try:
-            result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=5, cwd=work)
         except subprocess.TimeoutExpired:
             if not expected_baseline:
                 raise
@@ -106,22 +106,6 @@ def run_hot_path_probe(generated, expected_baseline):
             raise RuntimeError(result.stdout + result.stderr)
         else:
             print("PASS sparse boot address and FIFO byte ordering")
-
-
-def run_inline_phase_probe(generated):
-    service = (generated / "top/link_clock_interface.sv").read_text(encoding="utf-8")
-    interface = re.search(r"^interface (\w+)\(", service, re.M)
-    if interface is None:
-        raise ValueError("generated link clock measurement service is missing")
-    with tempfile.TemporaryDirectory(prefix="dw-emmc-inline-phase-") as temp:
-        work = Path(temp)
-        binary = build_probe(work, "dw_emmc_inline_phase_probe",
-                             [f"-I{generated.resolve()}", f"-DPHASE_LINK_INTERFACE={interface[1]}"])
-        result = subprocess.run([binary], capture_output=True, text=True, timeout=5, cwd=work)
-        if result.returncode or "INLINE_PHASE_PROBE_PASS" not in result.stdout:
-            raise RuntimeError(result.stdout + result.stderr)
-        print("PASS link CLK: 15 ns at 400 kHz; zero and reversed delay; "
-              "unconnected and stopped taps; no retry after timeout or a zero budget")
 
 
 def run_sequence_prediction_probe(generated):
@@ -147,7 +131,6 @@ if __name__ == "__main__":
     parser.add_argument("--mobile", action="store_true")
     parser.add_argument("--dma", action="store_true")
     parser.add_argument("--hot-paths", action="store_true")
-    parser.add_argument("--inline-phase", action="store_true")
     parser.add_argument("--ral-readback", action="store_true")
     parser.add_argument("--sequence-prediction", action="store_true")
     arguments = parser.parse_args()
@@ -156,8 +139,6 @@ if __name__ == "__main__":
     elif arguments.ral_readback:
         from run_dw_emmc_ral_probe import run_ral_probe
         run_ral_probe(arguments.generated, arguments.baseline)
-    elif arguments.inline_phase:
-        run_inline_phase_probe(arguments.generated)
     elif arguments.hot_paths:
         run_hot_path_probe(arguments.generated, arguments.baseline)
     else:

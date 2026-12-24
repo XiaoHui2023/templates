@@ -19,7 +19,7 @@
 
 ## Kit 调用
 
-`kit_sequencer.speed_mode_test()` 开放同名开关参数。eMMC 可传入 `.auto_clock_phase(1)` 为每轮读写启用调相，默认关闭。各轮共用有效链路延迟，在设置本轮目标频率前调用调相回调。
+`kit_sequencer.speed_mode_test()` 开放同名的速度和数据位宽开关。
 
 ```systemverilog
 env.emmc_agent.sqr.speed_mode_test(
