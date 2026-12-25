@@ -13,21 +13,25 @@ class {{ settings.class_prefix }}div_div extends {{ settings.class_prefix }}rati
     bit has_configured_ratio;
 
     constraint cst_div {
-        max_ratio > 0;
         _resolved_ratio > 0;
-        !_hardwired -> _resolved_ratio <= max_ratio;
+        !_hardwired -> max_ratio > 0 && _resolved_ratio <= max_ratio;
     }
 
     // Initializes the divisor and optional control handles.
     function new(string name = "");
         super.new(name);
         kind = "div_div";
-        max_ratio = 64;
+        max_ratio = 0;
         last_configured_ratio = 0;
         has_configured_ratio = 1'b0;
         f_rst = new();
         f_load = new();
         f_div = new();
+    endfunction
+
+    virtual function void post_register_bind();
+        if (!_hardwired)
+            max_ratio = {{ settings.class_prefix }}div_max_ratio_for_width({{ settings.class_prefix }}reg_field_width(f_div));
     endfunction
 
     // Reports whether the programming controls are bound.

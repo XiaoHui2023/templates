@@ -133,13 +133,14 @@ def check_graph(executable: str, work: Path) -> int:
 
 
 def check_external_graph(executable: str, work: Path) -> int:
-    settings = {"class_regmodel": "regmodel_t", "strict_kinds": True, "kind_aliases": {"clock_sink": "clk"}}
+    settings = {"class_regmodel": "regmodel_t", "strict_kinds": True, "kind_aliases": {"clock_leaf": "clk"}}
     root = {"kind": "source", "freq": 24000000, "outputs": ["out"]}
-    sink = {"kind": "clock_sink", "source": "ref/axi[out]", "path": "dut.leaf"}
-    nodes = {"ref/axi": root, "cpu/leaf": sink}
+    sink = {"kind": "clock_leaf", "source": "ref/axi[out]", "path": "dut.leaf"}
+    select = {"kind": "mux", "source": {"1": "ref/axi[out]"}, "sel": 1}
+    nodes = {"ref/axi": root, "cpu/leaf": sink, "selector": select}
     config = work / "external.yaml"
     (work / "external-source.json").write_text(json.dumps({"ref/axi": root}), encoding="utf-8")
-    (work / "external-sink.json").write_text(json.dumps({"cpu/leaf": sink}), encoding="utf-8")
+    (work / "external-sink.json").write_text(json.dumps({"cpu/leaf": sink, "selector": select}), encoding="utf-8")
     config.write_text(f"settings: {json.dumps(settings)}\nnodes: !include external-source.json external-sink.json\n",
                       encoding="utf-8")
     result = render(executable, work, "external", config)
@@ -149,6 +150,8 @@ def check_external_graph(executable: str, work: Path) -> int:
     tree = products["node/base/tree.sv"]
     if ('clk_tree_clk cpu_leaf;' not in tree or '"cpu/leaf"' not in tree
             or 'cpu_leaf.set_source("", ref_axi["out"]);' not in tree
+            or 'selector.set_source("1", ref_axi["out"]);' not in tree
+            or 'selector.set_source("0",' in tree or "selector.sel = 1;" not in tree
             or "cpu_leaf_tap_default" not in products["connect.sv"]):
         raise ValueError("external graph lost a source, logical name, plugin, or interface")
     invalid = (
@@ -157,6 +160,7 @@ def check_external_graph(executable: str, work: Path) -> int:
         ("source", nodes | {"cpu/leaf": sink | {"source": "ref/axi[missing]"}}),
         ("必须指定输出组", nodes | {"cpu/leaf": sink | {"source": "ref/axi"}}),
         ("'gate'", nodes | {"gate": {"kind": "gate", "control_connections": {"enable": "reg.x"}}}),
+        ("'sel'，且不能解除固定", nodes | {"selector": {"kind": "mux", "source": {"1": "ref/axi[out]"}}}),
     )
     for i, (field, candidate) in enumerate(invalid):
         result = render(executable, work, f"invalid-external-{i}", {"settings": settings, "nodes": candidate})
@@ -185,6 +189,35 @@ def check_optional_load(executable: str, work: Path) -> None:
         if (f"direct_{name}.f_rst" not in tree or f"direct_{name}.f_load" in tree
                 or f"latched_{name}.f_load" not in tree):
             raise ValueError(f"incorrect optional load bindings for {name}")
+
+
+def check_divider_width(executable: str, work: Path) -> None:
+    nodes = {"root": {"kind": "source", "freq": 240_000_000}}
+    for name, role, ratio in (("wide", "div[15:2]", 128), ("narrow", "div[2:0]", 8)):
+        nodes[name] = {"kind": "div_div", "source": "root", "ratio": ratio,
+                       "regs": {"div": f"{name}_ctrl.{role}", "rst": f"{name}_ctrl.rst"}}
+    nodes["fixed_div"] = {"kind": "div_div", "source": "root", "ratio": 100}
+    result = render(executable, work, "divider-width", {
+        "settings": {"class_regmodel": "regmodel_t", "direct_config": True}, "nodes": nodes,
+    })
+    if result.returncode:
+        raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+    products = read_output(work / "divider-width")
+    tree = products["node/base/tree.sv"]
+    for assignment in ("wide.f_div.width = 14;", "wide.f_div.offset = 2;", "narrow.f_div.width = 3;",
+                       "wide.ratio = 128;", "narrow.ratio = 8;", "fixed_div._hardwired = 1'b1;"):
+        if assignment not in tree:
+            raise ValueError(f"divider fixture lost {assignment}")
+    divider = products["node/plugin/div_div.sv"]
+    bind_hook = divider.partition("function void post_register_bind();")[2].partition("endfunction")[0]
+    if ("if (!_hardwired)" not in bind_hook
+            or "max_ratio = clk_tree_div_max_ratio_for_width(clk_tree_reg_field_width(f_div));" not in bind_hook
+            or "!_hardwired -> max_ratio > 0 && _resolved_ratio <= max_ratio;" not in divider
+            or "max_ratio = 64;" in divider):
+        raise ValueError("divider solver ceiling must come from the bound field, not a fixed default")
+    build = tree.partition("tree::build(")[2].partition("endfunction")[0]
+    if not 0 <= build.find("narrow.f_div.width = 3;") < build.find(".post_register_bind();") < build.find("randomize()"):
+        raise ValueError("divider bind hook must run between register binding and solving")
 
 
 def main() -> None:
@@ -217,6 +250,7 @@ def main() -> None:
         rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)
         check_optional_load(executable, work)
+        check_divider_width(executable, work)
         rejected_graph = check_graph(executable, work)
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)

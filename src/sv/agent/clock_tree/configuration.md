@@ -78,6 +78,8 @@ nodes:
 
 直接引入外部节点文件时，建议启用 `strict_kinds`，并在 `kind_aliases` 中登记已确认等价的类型。别名不会转换端口或寄存器语义。寄存器绑定按节点或输出填写 `reg`、`regs` 或 `output_regs`，不从 `control_connections` 推断。
 
+参见[外部节点接入](node/imports.md)：何时用别名、何时保留多输出，以及如何声明固定选择与分频。
+
 频率字段统一为 `freq`，单位 Hz。迁移旧配置及 SV 调用时，将 `frequence` 改为 `freq`，`unfix_frequence` 改为 `unfix_freq`。旧输入名会报错，包括 `output_config` 中的配置。
 
 未注册的类型在非严格模式下仅使用公共字段，仍生成对应 SV 类的引用。自定义 SV 成员需要通过 Python 插件声明，不能靠附加字段透传。
