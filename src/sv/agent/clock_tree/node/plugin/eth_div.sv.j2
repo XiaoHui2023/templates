@@ -1,0 +1,60 @@
+`ifndef {{ (settings.class_prefix ~ "eth_div") | upper }}
+`define {{ (settings.class_prefix ~ "eth_div") | upper }}
+
+class {{ settings.class_prefix }}eth_div extends {{ settings.class_prefix }}ratio_base;
+    `uvm_object_utils({{ settings.class_prefix }}eth_div)
+    {{ settings.class_prefix }}reg f_div;
+    bit scan_mode;
+
+    constraint cst_ratio {
+        _resolved_ratio inside {[1:64]};
+        if (scan_mode)
+            _resolved_ratio == 1;
+        else if (_hardwired || (!unfix_ratio && ratio > 0))
+            _resolved_ratio == ratio;
+    }
+
+    function new(string name = "");
+        super.new(name);
+        kind = "eth_div";
+        f_div = new();
+    endfunction
+
+    virtual function void post_register_bind();
+        if (!_hardwired && (!f_div.is_bound() || f_div.width != 6))
+            `uvm_fatal("CLK_TREE", "eth_div requires a six-bit divisor binding")
+    endfunction
+
+    virtual function bit has_configuration(); return f_div.is_bound(); endfunction
+    virtual function bit requires_observed_descendant(); return 1'b0; endfunction
+
+    virtual task apply_configuration(
+            input {{ settings.class_prefix }}node_config_api cfg, output bit configured);
+        int current;
+        real input_hz;
+        configured = 1'b0;
+        if (!f_div.is_bound()) return;
+        cfg.read_reg(f_div, current);
+        if (current == _resolved_ratio - 1) return;
+        input_hz = source == null ? 0.0 : source.clock_rate_hz();
+        if (input_hz <= 0.0) begin
+            `uvm_fatal("CLK_TREE", "eth_div programming requires a running input")
+            return;
+        end
+        cfg.write_reg(f_div, _resolved_ratio - 1);
+        // 等待控制同步及一个最长计数周期。
+        {{ settings.class_prefix }}time_domain::delay_ns($ceil(68.0e9 / input_hz));
+        cfg.read_reg(f_div, current);
+        if (current != _resolved_ratio - 1) begin
+            `uvm_fatal("CLK_TREE", "eth_div divisor readback mismatch")
+            return;
+        end
+        configured = 1'b1;
+    endtask
+
+`ifdef {{ (settings.class_prefix ~ "interface") | upper }}
+    virtual function bit output_duty_check_enabled(string key = ""); return 1'b0; endfunction
+`endif
+endclass
+
+`endif

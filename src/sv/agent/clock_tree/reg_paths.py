@@ -82,15 +82,25 @@ def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[tuple[st
         ValueError: 路径无效、切片重叠或共享字段缺少编码定义
     """
     rows: List[RegBindingRow] = []
+    owners: dict[tuple[tuple[str, RegPathSpec], ...], str] = {}
     for node in tree.nodes_ordered:
         for output in node.output_groups or [""]:
             access = node.sv_access(output)
-            for key, raw_path in sorted(node.regs_for_output(output).items()):
+            identity: dict[str, RegPathSpec] = {}
+            roles = node.exclusive_control_roles
+            for key, raw_path in sorted(node.emitted_regs_for_output(output).items()):
                 if not _SV_ID.match(key):
                     raise ValueError(f"节点 {node.name!r} 的 regs 键 {key!r} 须为合法 SystemVerilog 名字")
                 spec = parse_reg_path(raw_path, ctx=f"节点 {node.name!r} regs[{key!r}]")
+                if key in roles:
+                    identity[key] = spec
                 rows.append(RegBindingRow(access, f"f_{key}", spec.path, spec.offset, spec.width,
                     node.name, key, encoding=node.register_encoding(output, key, access)))
+            if roles and len(identity) == len(roles):
+                signature = tuple((key, identity[key]) for key in sorted(identity))
+                other = owners.setdefault(signature, node.name)
+                if other != node.name:
+                    raise ValueError(f"CONTROL_OWNER_CONFLICT: 节点 {other!r} 和 {node.name!r} 共用同一物理配置")
     groups: dict[tuple[str, Optional[int], Optional[int]], list[RegBindingRow]] = {}
     by_path: dict[str, list[RegBindingRow]] = {}
     for row in rows:

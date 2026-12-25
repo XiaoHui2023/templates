@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, computed_field, field_validator, model_validator
 
 from node.python.base import Node, Tree
-from node.python.registry import PLUGIN_CONFIGS, parse_plugin_settings
+from node.python.registry import INTERNAL_KINDS, REGISTERED_KINDS, parse_plugin_settings
 from reg_paths import RegBindingRow, analyze_reg_bindings, any_reg_configured
 from schema_error import ERR
 
@@ -38,7 +38,8 @@ class Settings(BaseModel):
     @classmethod
     def _validate_kind_aliases(cls, aliases: dict[str, str]) -> dict[str, str]:
         for name, target in aliases.items():
-            if not _SV_TYPE.fullmatch(name) or name in PLUGIN_CONFIGS or target not in PLUGIN_CONFIGS:
+            if (not _SV_TYPE.fullmatch(name) or name in REGISTERED_KINDS or name in INTERNAL_KINDS
+                    or target not in REGISTERED_KINDS):
                 raise ValueError(
                     f"'kind_aliases' {name!r} -> {target!r}: "
                     "别名须为新名字，目标须为已注册的 kind"
@@ -157,13 +158,14 @@ class Models(BaseModel):
                     resolved = settings.kind_aliases.get(kind, kind)
                     if resolved != kind:
                         node = dict(node) | {"kind": resolved}
-                    if settings.strict_kinds and resolved not in PLUGIN_CONFIGS:
+                    if (settings.strict_kinds and resolved not in REGISTERED_KINDS
+                            and resolved not in INTERNAL_KINDS):
                         unknown.setdefault(kind, []).append(name)
                 normalized[name] = node
             if unknown:
                 raise ValueError(
                     f"未注册的 kind 与节点键: {unknown!r}；"
-                    f"已注册的 kind: {', '.join(sorted(PLUGIN_CONFIGS))}；"
+                    f"已注册的 kind: {', '.join(sorted(REGISTERED_KINDS))}；"
                     "请核对 RTL 后声明 'kind_aliases' 或注册插件"
                 )
             value = normalized

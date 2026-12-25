@@ -4,7 +4,8 @@ xtal:
   out_path: dut.xtal_clk
 
 pll_sc0:
-  kind: pll_sc
+  kind: pll
+  pll_kind: SC
   source: xtal
   freq: 1188000000
   in_path: dut.pll_sc_ref

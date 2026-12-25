@@ -1,0 +1,193 @@
+`ifndef {{ (settings.class_prefix ~ "clk_mux_3to3") | upper }}
+`define {{ (settings.class_prefix ~ "clk_mux_3to3") | upper }}
+
+class {{ settings.class_prefix }}clk_mux_3to3 extends {{ settings.class_prefix }}node_base;
+    `uvm_object_utils({{ settings.class_prefix }}clk_mux_3to3)
+    {{ settings.class_prefix }}clk_mux_3to3 controller;
+    {{ settings.class_prefix }}node_base input0;
+    {{ settings.class_prefix }}node_base input1;
+    {{ settings.class_prefix }}node_base input2;
+    {{ settings.class_prefix }}reg f_reg;
+    rand int _resolved_sel;
+    rand int _selected_input;
+    int sel = -1;
+    int scan_sel = -1;
+    bit unfix_sel;
+    bit _hardwired;
+    int shift;
+    protected int applied_sel = -1;
+
+    constraint cst_mux {
+        _resolved_sel inside {[0:63]};
+        if (scan_sel >= 0)
+            _resolved_sel == scan_sel;
+        else if (_hardwired || (sel >= 0 && !unfix_sel))
+            _resolved_sel == sel;
+        shift != 0 -> _resolved_sel == controller._resolved_sel;
+        _selected_input == (((_resolved_sel >> shift) & 2) != 0
+            ? 2 : ((_resolved_sel >> shift) & 1));
+    }
+    constraint cst_resolve_active_from_src {
+{%- for i in range(3) %}
+        _selected_input == {{ i }} -> _resolved_active == input{{ i }}._resolved_active;
+{%- endfor %}
+    }
+    constraint cst_resolve_freq_from_src {
+{%- for i in range(3) %}
+        _selected_input == {{ i }} -> _resolved_freq == input{{ i }}._resolved_freq;
+{%- endfor %}
+    }
+
+    function new(string name = "");
+        super.new(name);
+        kind = "clk_mux_3to3";
+        f_reg = new();
+    endfunction
+
+    virtual function void set_source(string key, {{ settings.class_prefix }}node_base parent);
+        super.set_source(key, parent);
+        case (key)
+            "0": input0 = parent;
+            "1": input1 = parent;
+            "2": input2 = parent;
+            default: `uvm_fatal("CLK_TREE", "invalid clk_mux_3to3 input")
+        endcase
+    endfunction
+
+    function {{ settings.class_prefix }}node_base input_at(int index);
+        case (index)
+            0: return input0;
+            1: return input1;
+            2: return input2;
+            default: return null;
+        endcase
+    endfunction
+
+    virtual function void set_output_peer(string key, {{ settings.class_prefix }}node_base peer);
+        super.set_output_peer(key, peer);
+        if (key == "out0") begin
+            if (!$cast(controller, peer))
+                `uvm_fatal("CLK_TREE", "invalid clk_mux_3to3 controller")
+            f_reg = controller.f_reg;
+        end
+    endfunction
+
+    virtual function void post_register_bind();
+        case (output_name)
+            "out0": shift = 0;
+            "out1": shift = 2;
+            "out2": shift = 4;
+            default: `uvm_fatal("CLK_TREE", "invalid clk_mux_3to3 output")
+        endcase
+        if (controller == null)
+            `uvm_fatal("CLK_TREE", "missing clk_mux_3to3 controller")
+        if (input0 == null || input1 == null || input2 == null)
+            `uvm_fatal("CLK_TREE", "missing clk_mux_3to3 input")
+        if (!_hardwired && (!f_reg.is_bound() || f_reg.width != 6))
+            `uvm_fatal("CLK_TREE", "clk_mux_3to3 requires one shared six-bit selector binding")
+    endfunction
+
+    function void post_randomize();
+        super.post_randomize();
+        source = input_at(_selected_input);
+    endfunction
+
+    virtual function {{ settings.class_prefix }}node_base configuration_owner();
+        return controller;
+    endfunction
+
+    virtual function bit has_configuration();
+        return controller == this && f_reg.is_bound();
+    endfunction
+
+    virtual function void collect_control_regs(output {{ settings.class_prefix }}reg regs[$]);
+        regs.delete();
+        if (f_reg.is_bound()) regs.push_back(f_reg);
+    endfunction
+
+    virtual function void plan_requirement(
+            {{ settings.class_prefix }}config_context context_h,
+            {{ settings.class_prefix }}config_lease lease_h);
+        // 物理节点的可用性不能只依赖第一路输出。
+        foreach (output_peers[key]) begin
+            {{ settings.class_prefix }}config_lease upstream;
+            upstream = context_h.require_available(output_peers[key].source, lease_h.release_action);
+            if (context_h.has_failed()) return;
+            context_h.after_action(lease_h.ready, upstream.ready);
+        end
+    endfunction
+
+    virtual function activity_e default_output_activity(output {{ settings.class_prefix }}node_base upstream);
+        int packed_sel;
+        int code;
+        packed_sel = _hardwired ? (scan_sel >= 0 ? scan_sel : sel) : controller.applied_sel;
+        code = (packed_sel >> shift) & 3;
+        upstream = packed_sel < 0 ? null : input_at((code & 2) != 0 ? 2 : (code & 1));
+        return ACTIVITY_AUTO;
+    endfunction
+
+    virtual task observe_configuration(input {{ settings.class_prefix }}config_context context_h);
+        uvm_queue#(int) state;
+        if (!has_configuration()) return;
+        context_h.io.read_reg(f_reg, applied_sel);
+        state = new();
+        state.push_back(applied_sel);
+        context_h.set_observation(this, state);
+    endtask
+
+    virtual function void plan_configuration(
+            {{ settings.class_prefix }}config_context context_h,
+            {{ settings.class_prefix }}config_action target);
+        uvm_queue#(int) state;
+        if (!$cast(state, context_h.observation(this)) || state == null || state.size() != 1) begin
+            context_h.fail("clk_mux_3to3 missing selector observation");
+            return;
+        end
+        if (state.get(0) == _resolved_sel) return;
+        // 写入打包值可能同时改变任意输出的两级选择。
+        for (int i = 0; i < 3; i++) begin
+            {{ settings.class_prefix }}config_lease input_lease;
+            input_lease = context_h.require_available(input_at(i), target);
+            if (context_h.has_failed()) return;
+            context_h.after_action(target, input_lease.ready);
+        end
+    endfunction
+
+    virtual task apply_configuration(
+            input {{ settings.class_prefix }}node_config_api cfg, output bit configured);
+        real slow_hz;
+        real wait_ns;
+        int current;
+        configured = 1'b0;
+        if (!has_configuration()) return;
+        if (applied_sel == _resolved_sel) return;
+        slow_hz = input0.clock_rate_hz();
+        for (int i = 1; i < 3; i++) begin
+            real hz;
+            {{ settings.class_prefix }}node_base candidate;
+            candidate = input_at(i);
+            hz = candidate.clock_rate_hz();
+            if (hz < slow_hz) slow_hz = hz;
+        end
+        if (slow_hz <= 0.0) begin
+            `uvm_fatal("CLK_TREE", "clk_mux_3to3 programming requires all inputs running")
+            return;
+        end
+        wait_ns = $ceil(1.0e9 * {{ plugin_value("mux", "switch_cycles", 8) }} / slow_hz);
+        if (wait_ns > {{ plugin_value("mux", "switch_timeout_ns", 1000000) }}) begin
+            `uvm_fatal("CLK_TREE", "clk_mux_3to3 switch budget exceeded")
+            return;
+        end
+        cfg.write_reg(f_reg, _resolved_sel);
+        {{ settings.class_prefix }}time_domain::delay_ns(wait_ns);
+        cfg.read_reg(f_reg, current);
+        if (current != _resolved_sel) begin
+            `uvm_fatal("CLK_TREE", "clk_mux_3to3 selector readback mismatch")
+            return;
+        end
+        applied_sel = current;
+        configured = 1'b1;
+    endtask
+endclass
+
+`endif

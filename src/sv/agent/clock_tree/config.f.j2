@@ -1,14 +1,11 @@
-{% macro files(with_tests=false) -%}
+{% if settings.direct_config -%}
+node/base/time_domain.sv
 node/base/base_object.sv
 node/base/base.sv
 node/base/reg.sv
 node/base/reg_access.sv
 node/base/core_tools.sv
 node/base/config_api.sv
-{% if with_tests -%}
-node/base/reg_snapshot.sv
-node/base/test_api.sv
-{% endif -%}
 node/base/config/action.sv
 node/base/config/lease.sv
 node/base/node_base.sv
@@ -25,9 +22,11 @@ node/plugin/support/frequency_synth_base.sv
 node/plugin/cell.sv
 node/plugin/clk.sv
 node/plugin/clk_div_with_clken.sv
+node/plugin/clk_mux_3to3.sv
 node/plugin/div_div.sv
 node/plugin/div_div_r.sv
 node/plugin/div_dto.sv
+node/plugin/eth_div.sv
 node/plugin/gate.sv
 node/plugin/inv.sv
 node/plugin/inv_cell.sv
@@ -40,8 +39,4 @@ node/plugin/pll_tci.sv
 node/plugin/source.sv
 node/plugin/source_pad.sv
 node/base/tree.sv
-{% endmacro -%}
-{% if settings.direct_config -%}
-node/base/time_domain.sv
-{{ files() -}}
 {% endif %}

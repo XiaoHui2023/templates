@@ -19,6 +19,16 @@ class {{ settings.class_prefix }}reg extends {{ settings.class_prefix }}base_obj
     function bit is_bound();
         return field != null;
     endfunction
+
+    // 无效绑定返回 0；未声明切片时取整个字段。
+    function int unsigned effective_width();
+        int unsigned full_width;
+        if (!is_bound()) return 0;
+        full_width = field.get_n_bits();
+        if (offset >= full_width) return 0;
+        if (width == 0) return offset == 0 ? full_width : 0;
+        return width <= full_width - offset ? width : 0;
+    endfunction
 endclass
 
 `endif

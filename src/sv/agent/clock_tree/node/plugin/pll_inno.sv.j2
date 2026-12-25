@@ -1,5 +1,6 @@
 `ifndef {{ (settings.class_prefix ~ "pll_inno") | upper }}
 `define {{ (settings.class_prefix ~ "pll_inno") | upper }}
+{%- set primary_group = plugin_value("pll_inno", "primary_group", "0") | string | tojson %}
 
 class {{ settings.class_prefix }}pll_inno extends {{ settings.class_prefix }}frequency_synth_base;
     `uvm_object_utils_begin({{ settings.class_prefix }}pll_inno)
@@ -13,7 +14,16 @@ class {{ settings.class_prefix }}pll_inno extends {{ settings.class_prefix }}fre
     {{ settings.class_prefix }}reg f_fbdiv;
 
     string group_id;
-    {{ settings.class_prefix }}pll_inno to_group[string];
+    protected {{ settings.class_prefix }}pll_inno primary;
+    protected {{ settings.class_prefix }}pll_inno secondary;
+    typedef struct packed {
+        int fb;
+        int ref_div;
+        int primary_post1;
+        int primary_post2;
+        int secondary_post1;
+        int secondary_post2;
+    } pair_plan_t;
 
     // Initializes PLL register handles and group membership.
     function new(string name = "");
@@ -37,42 +47,175 @@ class {{ settings.class_prefix }}pll_inno extends {{ settings.class_prefix }}fre
             && f_postdiv1.is_bound() && f_postdiv2.is_bound();
     endfunction
 
+    virtual function void post_register_bind();
+        if (kind != "pll2" || _hardwired) return;
+        foreach (output_peers[key]) begin
+            {{ settings.class_prefix }}pll_inno candidate;
+            if (!$cast(candidate, output_peers[key]))
+                `uvm_fatal("CLK_TREE", "INNO output peer type mismatch")
+            if (candidate.group_id == {{ primary_group }})
+                primary = candidate;
+            else
+                secondary = candidate;
+        end
+        if (primary == null || secondary == null)
+            `uvm_fatal("CLK_TREE", "programmable INNO pll2 needs a primary and a secondary group")
+    endfunction
+
+    protected function int binding_limit({{ settings.class_prefix }}reg field_h, int limit, bit minus_one);
+        int width;
+        int maximum;
+        width = field_h.effective_width();
+        if (width <= 0) return 0;
+        if (width >= 31) return limit;
+        maximum = (1 << width) - int'(!minus_one);
+        return maximum < limit ? maximum : limit;
+    endfunction
+
+    function bit solve_pair(output pair_plan_t plan);
+        longint ref_hz;
+        int fb_limit;
+        int ref_limit;
+        int p1_limit;
+        int p2_limit;
+        int s1_limit;
+        int s2_limit;
+        plan = '0;
+        if (primary == null || secondary == null || source == null
+                || !primary.configuration_is_bound() || !secondary.configuration_is_bound())
+            return 1'b0;
+        ref_hz = longint'(source.clock_rate_hz());
+        if (ref_hz <= 0 || primary.freq <= 0 || secondary.freq <= 0
+                || primary.freq > (64'sh7fff_ffff_ffff_ffff / (63 * 7 * 7)))
+            return 1'b0;
+        fb_limit = binding_limit(primary.f_fbdiv, 32'sh7fff_ffff, 0);
+        ref_limit = binding_limit(primary.f_refdiv, 63, 0);
+        p1_limit = binding_limit(primary.f_postdiv1, 7, 1);
+        p2_limit = binding_limit(primary.f_postdiv2, 7, 1);
+        s1_limit = binding_limit(secondary.f_postdiv1, 7, 1);
+        s2_limit = binding_limit(secondary.f_postdiv2, 7, 1);
+        // 两路必须由同一个振荡频率整除得到，再验证公共分频字段可编码。
+        for (int p1 = 1; p1 <= p1_limit; p1++)
+            for (int p2 = 1; p2 <= p2_limit; p2++) begin
+                longint vco_hz;
+                longint other_divisor;
+                vco_hz = primary.freq * p1 * p2;
+                if (vco_hz % secondary.freq != 0) continue;
+                other_divisor = vco_hz / secondary.freq;
+                for (int s1 = 1; s1 <= s1_limit; s1++) begin
+                    longint s2;
+                    if (other_divisor % s1 != 0) continue;
+                    s2 = other_divisor / s1;
+                    if (s2 < 1 || s2 > s2_limit) continue;
+                    for (int r = 1; r <= ref_limit; r++) begin
+                        longint numerator;
+                        longint feedback;
+                        numerator = vco_hz * r;
+                        if (numerator % ref_hz != 0) continue;
+                        feedback = numerator / ref_hz;
+                        if (feedback < 1 || feedback > fb_limit
+                                || !{{ settings.class_prefix }}feedback_divider_is_legal(int'(feedback)))
+                            continue;
+                        plan = '{int'(feedback), r, p1, p2, s1, int'(s2)};
+                        return 1'b1;
+                    end
+                end
+            end
+        return 1'b0;
+    endfunction
+
+    virtual function void plan_configuration(
+            {{ settings.class_prefix }}config_context context_h,
+            {{ settings.class_prefix }}config_action target);
+        {{ settings.class_prefix }}config_action prerequisite;
+        pair_plan_t plan;
+        if (primary == this && _resolved_active && !solve_pair(plan)) begin
+            context_h.fail("INNO pll2 has no common encoding for both target frequencies");
+            return;
+        end
+        if (primary != null && primary != this) begin
+            if (_resolved_active != primary._resolved_active) begin
+                context_h.fail("INNO pll2 outputs share power; final activity must agree");
+                return;
+            end
+            prerequisite = context_h.target(primary);
+            if (prerequisite == null) begin
+                context_h.fail("INNO pll2 primary has no configuration target");
+                return;
+            end
+        end
+        plan_synthesis(context_h, target, prerequisite);
+    endfunction
+
+    virtual function void plan_requirement(
+            {{ settings.class_prefix }}config_context context_h,
+            {{ settings.class_prefix }}config_lease lease_h);
+        if (primary != null && (!lease_h.has_target || !_resolved_active)) begin
+            context_h.fail("INNO pll2 does not temporarily override its shared power state");
+            return;
+        end
+        super.plan_requirement(context_h, lease_h);
+    endfunction
+
     // Applies the shared PLL configuration when register bindings exist.
     virtual task program_configuration(
             input {{ settings.class_prefix }}node_config_api cfg,
             input bit active,
             output bit configured);
-        {{ settings.class_prefix }}frequency_encoder encoder;
-        longint ref_hz;
-        bit write_shared;
-        bit reg_match;
+        pair_plan_t plan;
+        {{ settings.class_prefix }}reg fields[$];
+        int values[$];
+        int current;
+        bit shared_match;
+        bit local_match;
         configured = 1'b0;
-        if (active && source == null)
-            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_inno %s has no source for ref frequency", get_name()))
-        if (active && freq <= 0)
-            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_inno %s freq must be positive", get_name()))
-        ref_hz = active ? longint'(source.clock_rate_hz()) : 0;
-        if (active && ref_hz <= 0)
-            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_inno %s source %s freq must be positive", get_name(), source.get_name()))
-        if (!configuration_is_bound())
-            return;
-        write_shared = group_id == "{{ plugin_value("pll_inno", "primary_group", "0") }}";
-        encoder = new(cfg.tools.rw);
-        encoder.inno_regs_match_target(f_pd, f_refdiv, f_fbdiv, f_postdiv1, f_postdiv2,
-            freq, ref_hz, write_shared, active, reg_match);
-        if (reg_match) begin
-            `uvm_info("CLK_TREE", $sformatf("config_reg: pll_inno %s skip reg match out %0d Hz ref %0d Hz", get_name(), freq, ref_hz), UVM_HIGH)
+        if (!configuration_is_bound()) return;
+        if (!active) begin
+            if (primary == this) begin
+                cfg.read_reg(f_pd, current);
+                if (current != 1) cfg.write_reg(f_pd, 1);
+            end
             return;
         end
-        `uvm_info("CLK_TREE", $sformatf("config_reg: pll_inno %s %s", get_name(), active ? $sformatf("out %0d Hz ref %0d Hz group %s", freq, ref_hz, group_id) : "active 0"), UVM_LOW)
-        encoder.configure_inno_from_hz(f_pd, f_refdiv, f_fbdiv, f_postdiv1, f_postdiv2,
-            active, freq, ref_hz, write_shared);
-        configured = active;
+        if (!solve_pair(plan)) begin
+            `uvm_fatal("CLK_TREE", "INNO pll2 has no common encoding for both target frequencies")
+            return;
+        end
+        cfg.read_reg(f_pd, current);
+        shared_match = current == 0;
+        cfg.read_reg(f_refdiv, current);
+        shared_match &= current == plan.ref_div;
+        cfg.read_reg(f_fbdiv, current);
+        shared_match &= current == plan.fb;
+        if (!shared_match) begin
+            if (primary != this) begin
+                `uvm_fatal("CLK_TREE", "INNO pll2 secondary read unexpected common dividers")
+                return;
+            end
+            cfg.write_reg(f_pd, 1);
+            fields = '{f_pd, f_refdiv, f_fbdiv};
+            values = '{0, plan.ref_div, plan.fb};
+            cfg.write_regs(fields, values);
+            configured = 1'b1;
+        end
+        fields = '{f_postdiv1, f_postdiv2};
+        if (primary == this)
+            values = '{plan.primary_post1 - 1, plan.primary_post2 - 1};
+        else
+            values = '{plan.secondary_post1 - 1, plan.secondary_post2 - 1};
+        cfg.read_reg(fields[0], current);
+        local_match = current == values[0];
+        cfg.read_reg(fields[1], current);
+        local_match &= current == values[1];
+        if (!local_match) begin
+            cfg.write_regs(fields, values);
+            configured = 1'b1;
+        end
     endtask
 
     // Waits for the primary PLL group to lock.
     virtual task await_configuration(input {{ settings.class_prefix }}node_config_api cfg);
-        if (group_id != "{{ plugin_value("pll_inno", "primary_group", "0") }}")
+        if (group_id != {{ primary_group }})
             return;
         super.await_configuration(cfg);
     endtask

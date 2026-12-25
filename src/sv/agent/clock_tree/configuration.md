@@ -108,7 +108,9 @@ nodes:
 | `kind` | 字段 |
 | --- | --- |
 | `source`、`source_pad` | `freq` |
-| `pll_sc`、`pll_dw`、`pll_inno`、`pll_tci` | `freq`、`enabled`；`pll_inno` 还支持 `group_id` |
+| `pll`、`pll2` | `pll_kind` 选择实现；`freq`、`enabled`；INNO 还支持 `group_id` |
+| `clk_mux_3to3` | `sel`、`unfix_sel`、`scan_sel`，共享打包选择字段 |
+| `eth_div` | `ratio`、`unfix_ratio`、`scan_mode` |
 | `clk` | `freq`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_freq`、`unfix_enabled` |
 | `cell` | `cell_kind`、`freq`、`enabled` |
 | `gate` | `open`、`unfix_open`、`fix_open`、`fix_close` |
@@ -150,10 +152,10 @@ nodes:
 | div_div | `rst`、`div` | `load` |
 | div_dto | `rst`、`bypass`、`step` | `load` |
 | clk_div_with_clken | `div` 或 `reg` | `rst`、`load` |
-| pll_sc | `lock`、`vocpd`、`postdivpd`、`dsmpd`、`pd`、`bypass`、`refdiv`、`postdiv2`、`postdiv1`、`fbdiv` | |
-| pll_inno | `lock`、`pd`、`postdiv1`、`refdiv`、`postdiv2`、`fbdiv` | |
-| pll_tci | `lock`、`bypass`、`pwrdn`、`reset`、`clkod`、`clkf`、`clkr`、`bwadj` | |
-| pll_dw | `lock`、`fbdiv`、`prediv`、`reset`、`pwron`、`shift`、`bypass`、`divvcor`、`r`、`p`、`divvcop`、`enr`、`enp` | |
+| `pll` / `SC` | `lock`、`vocpd`、`postdivpd`、`dsmpd`、`pd`、`bypass`、`refdiv`、`postdiv2`、`postdiv1`、`fbdiv` | |
+| `pll2` / `INNO` | `lock`、`pd`、`postdiv1`、`refdiv`、`postdiv2`、`fbdiv` | |
+| `pll` / `TCI` | `lock`、`bypass`、`pwrdn`、`reset`、`clkod`、`clkf`、`clkr`、`bwadj` | |
+| `pll` / `DW` | `lock`、`fbdiv`、`prediv`、`reset`、`pwron`、`shift`、`bypass`、`divvcor`、`r`、`p`、`divvcop`、`enr`、`enp` | |
 
 `div_div_r` 不支持寄存器。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
 
@@ -221,16 +223,59 @@ nodes:
 
 多输出节点用 `output_config` 覆盖指定输出组，未覆盖的字段沿用节点顶层值。
 
+### PLL
+
+`kind: pll` 是单路，省略 `outputs`，`pll_kind` 选 `DW`、`SC` 或 `TCI`。
+`kind: pll2` 是双路，必须声明两个具名 `outputs`，`pll_kind` 选 `INNO` 或 `DW`。
+下游通过 `name[output]` 连线，物理观测路径使用同名 `out_paths`。可以只观测一路或不提供观测路径；如果两路都提供路径，两条路径必须不同。两路频率各自指定，单位 Hz。
+
 ```yaml
 nodes:
   pll_audio:
-    kind: pll_inno
+    kind: pll2
+    pll_kind: INNO
     outputs: [fast, slow]
     freq: 480000000
     output_config:
       slow:
         freq: 240000000
 ```
+
+PLL 节点的公开 `kind` 只有 `pll` 和 `pll2`。`pll_dw` 等名称是内部实现，不可用作节点类型或类型别名。
+
+可编程单路 DW 按绑定字段的实际位宽约束 `fbdiv` 和 `p`。在模板输入的 `settings.plugin.pll_dw` 中，为本项目选用的 DW 器件设置 `vco_min_hz` 和 `vco_max_hz`（Hz，含边界），同类节点统一使用这组范围，不逐节点覆盖。两项一起填写；全部省略时不猜测硬件频段。同一作用域内的 `freq_tolerance` 是输出频率相对误差上限，缺省沿用 `settings.period_tolerance`，填 `0` 只接受精确频率。无解时，配置计划在任何写入前报错。
+
+不必在设置里重复声明寄存器位宽：使用切片时先校验它完全落在 RAL 字段内，再采用切片宽度；绑定整个字段时从 RAL 字段获取。字段缺失或切片越界会在构建时钟树时停止。可选的 `fbdiv_max`、`p_max` 是器件允许的最大**编码值**（`p` 的实际分频比为 `p + 1`），只能进一步缩小候选范围，不能放宽实际绑定。留空时采用已有编码上限与实际宽度的交集。
+
+下面的数值只示范配置格式，实际填写所用器件规格：
+
+```yaml
+settings:
+  plugin:
+    pll_dw:
+      vco_min_hz: 1200000000
+      vco_max_hz: 3200000000
+      freq_tolerance: 0.02
+```
+两个可编程 DW 节点不能同时绑定同一组 `fbdiv`、`lock`、`pwron` 和 `reset` 字段。生成器报告相冲突的两个节点，不自动合并图节点或重写输出引用。
+
+可编程 INNO 的两路使用不同的 `group_id`，其中一路匹配 `settings.plugin.pll_inno.primary_group`（默认 `"0"`）。两路共享锁定、供电、参考分频和反馈分频，各自绑定后分频。主组先配置，两路的最终开关状态必须一致。模板在写入前检查同一组公共分频参数能否在绑定字段的位宽内精确实现两路目标；无解时报错，不写入近似值。这是寄存器编码校验，不验证模拟工作范围。双路 DW 仅支持观测，不接受寄存器绑定。
+
+同一组 INNO 公共控制字段只能归一个 `pll2` 节点。该节点的两个输出仍分别连接和观测；生成器不会合并输出，也不会把两个独立节点自动合并。
+
+### 三路时钟选择
+
+`clk_mux_3to3` 的 `source` 必须有三个编号键 `"0"`、`"1"`、`"2"`。输出固定为
+`out0`、`out1`、`out2`，可通过 `out_paths` 分别绑定，下游例如写 `select_bus[out1]`。
+三路分别使用 `sel[1:0]`、`sel[3:2]`、`sel[5:4]`。每路 `00` 选输入 0，`01` 选输入 1，`10` 和 `11` 都选输入 2。
+例如 `sel: 36`（二进制 `10_01_00`）使三路分别选 0、1、2。
+
+只填固定 `sel`、不绑定 `reg` 时，只建模，不写寄存器。绑定 `reg` 后，三路共同使用节点级的一个六位字段；即使指定了固定 `sel`，当前值与目标不同时也会一次写入整个字段。切换时保证三个输入可用，等待复用 `settings.plugin.mux` 的预算。外部测试已进入扫描模式时，可用 `scan_sel` 描述已知的打包路由，不同时指定 `sel` 或寄存器。模板不驱动扫描选择，也不根据延时推断无毛刺。
+
+### 受控分频
+
+`eth_div` 接收一个默认 `source`，只有一个时钟输出。显式 `ratio` 为实际分频比（1 到 64），不是编码；绑定 `regs.div` 时写入六位 `ratio - 1`。编码 0 旁路输入。外部模式已经确定时，可只写 `ratio`，不绑定寄存器；扫描场景可单独写 `scan_mode: true`，按直通检查。
+寄存器方式不合成复位或加载脉冲，不自动驱动扫描控制，不解析外部的模式表达式。使能脉冲不是时钟输出。
 
 ### clk_div_with_clken
 

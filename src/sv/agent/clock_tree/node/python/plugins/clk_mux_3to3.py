@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from pydantic import Field
+
+from ..config import NodePluginConfig, require_registers
+
+if TYPE_CHECKING:
+    from ..base import Node
+
+OUTPUTS = ("out0", "out1", "out2")
+INPUTS = {"0", "1", "2"}
+
+
+class ClkMux3To3Config(NodePluginConfig):
+    sel: int | None = Field(default=None, ge=0, le=63)
+    unfix_sel: bool | None = None
+    scan_sel: int | None = Field(default=None, ge=0, le=63)
+
+    def normalize_outputs(self, outputs: list[str]) -> list[str]:
+        if outputs and set(outputs) != set(OUTPUTS):
+            raise ValueError(f"'clk_mux_3to3' outputs must be {OUTPUTS!r}")
+        return list(OUTPUTS)
+
+    def validate_node(self, node: Node, input_keys: set[str]) -> None:
+        if input_keys != INPUTS:
+            raise ValueError("'clk_mux_3to3' requires 'source' keys '0', '1', '2'")
+        if node.output_config or node.output_regs:
+            raise ValueError("'clk_mux_3to3' selector and register are shared, not per-output")
+
+    def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
+        if registers:
+            require_registers(registers, ("reg",))
+            if self.scan_sel is not None:
+                raise ValueError("'scan_sel' describes an external scan scenario; omit the programming binding")
+        elif (self.sel is None and self.scan_sel is None) or self.unfix_sel:
+            raise ValueError("provide fixed 'sel' or 'scan_sel', or bind 'reg'")
+        if self.sel is not None and self.scan_sel is not None:
+            raise ValueError("'sel' and 'scan_sel' describe different scenarios")
+        return [("_hardwired", "1'b0" if registers else "1'b1")]
+
+    def register_encoding(self, role: str, access: str) -> str | None:
+        return f"{access}._resolved_sel" if role == "reg" else None
+
+    def owns_register_bindings(self, output: str) -> bool:
+        return output == OUTPUTS[0]
+
+    def port_paths_for_output(
+        self, output: str, ports: list[tuple[str, str, str]]
+    ) -> list[tuple[str, str, str]]:
+        result = []
+        for role, key, path in ports:
+            if role == "in" and key in INPUTS:
+                result.append((role, key, path))
+            elif role == "out" and key in OUTPUTS:
+                if key == output:
+                    result.append((role, "default", path))
+            else:
+                raise ValueError("'clk_mux_3to3' uses numbered 'in_paths' and named 'out_paths'")
+        return result

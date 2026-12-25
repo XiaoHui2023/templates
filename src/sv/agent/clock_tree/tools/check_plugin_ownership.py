@@ -77,7 +77,16 @@ def violations(root: Path = ROOT) -> list[str]:
         r"\bconfig_reg_pll_node\b",
         r"\bpll_cfg\b",
     )
-    for path in generic_sources(root):
+    core = generic_sources(root)
+    registry = root / "node" / "python" / "registry.py"
+    for path in [*core, registry]:
+        if path.exists() and re.search(
+            r"\b(?:pll_kind|PLL_IMPLEMENTATIONS|INTERNAL_PLL_TYPES)\b",
+            path.read_text(encoding="utf-8"),
+        ):
+            failures.append(f"{path.relative_to(root)}: PLL variant dispatch belongs in its plugin")
+
+    for path in core:
         text = path.read_text(encoding="utf-8")
         dispatch_text = without_runtime_queue_casts(text)
         for pattern in forbidden:
@@ -140,6 +149,12 @@ def self_test() -> int:
             print("Python core mutant was accepted")
             return 1
         core.unlink()
+        registry = root / "node" / "python" / "registry.py"
+        registry.write_text('selector = values.get("pll_kind")\n', encoding="utf-8")
+        if not violations(root):
+            print("registry discriminator mutant was accepted")
+            return 1
+        registry.unlink()
         if violations(root):
             print("leaf-plugin implementation was rejected")
             return 1

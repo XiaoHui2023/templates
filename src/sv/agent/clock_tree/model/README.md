@@ -45,7 +45,7 @@ PLL 可通过 SV 的 enabled 指定开关；-1 保持默认求解。关闭 PLL �
 | 成员 | 含义 |
 | --- | --- |
 | `source`、`sources[string]` | 默认输入或具名输入的前级 |
-| `output_name`、`output_peers[string]` | 当前输出组与同一器件的其他输出 |
+| `output_name`、`output_peers[string]` | 当前输出组名和同一器件的所有输出，包含当前输出 |
 | `_resolved_active`、`_resolved_freq` | 求解后的活动状态与频率，频率单位 Hz |
 | `_should_print` | 打印解析和固定控制等诊断字段，默认 0 |
 | `_should_check` | 允许测量、flip和route，默认 1；不改变配置 |

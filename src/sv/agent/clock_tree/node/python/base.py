@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, Pr
 from schema_error import ERR
 
 from .config import NodePluginConfig
-from .registry import parse_plugin_config
+from .registry import parse_plugin_config, resolve_plugin
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 _PORT_KEY = re.compile(r"^[A-Za-z0-9_]+$")
@@ -127,6 +127,7 @@ class Node(BaseModel):
     output_config: Dict[str, Dict[str, object]] = Field(default_factory=dict, description="按输出组覆盖的插件配置")
 
     _name: str = PrivateAttr(default="")
+    _sv_plugin: str = PrivateAttr()
     _plugin_config: NodePluginConfig = PrivateAttr()
     _output_plugin_configs: Dict[str, NodePluginConfig] = PrivateAttr(default_factory=dict)
     _binding_assignments: Dict[str, List[tuple[str, str]]] = PrivateAttr(default_factory=dict)
@@ -179,16 +180,22 @@ class Node(BaseModel):
         node = handler(values)
         if isinstance(values, cls):
             return node
-        node._plugin_config = parse_plugin_config(node.kind, values)
+        node._sv_plugin, config_type = resolve_plugin(node.kind, values)
+        node._plugin_config = parse_plugin_config(config_type, values)
         node.outputs = node._plugin_config.normalize_outputs(node.outputs)
         unknown_outputs = (node.output_config.keys() | node.output_regs.keys()) - set(node.outputs)
         if unknown_outputs:
             raise ValueError(f"输出组不存在: {sorted(unknown_outputs)!r}")
         node._output_plugin_configs = {
-            output: parse_plugin_config(node.kind, values, overrides)
+            output: parse_plugin_config(config_type, values, overrides)
             for output, overrides in node.output_config.items()
         }
         return node
+
+    @computed_field
+    @property
+    def sv_plugin(self) -> str:
+        return self._sv_plugin
 
     @computed_field
     @property
@@ -284,6 +291,15 @@ class Node(BaseModel):
         values.update(self.output_regs.get(output, {}))
         return values
 
+    def emitted_regs_for_output(self, output: str) -> Dict[str, str]:
+        if not self._plugin_config.owns_register_bindings(output):
+            return {}
+        return self.regs_for_output(output)
+
+    @property
+    def exclusive_control_roles(self) -> tuple[str, ...]:
+        return self._plugin_config.exclusive_control_roles
+
     def register_encoding(self, output: str, role: str, access: str) -> str | None:
         """由对应输出组的插件提供共享配置位编码。
 
@@ -334,6 +350,11 @@ class Tree(BaseModel):
                     raise ValueError(f"节点 {previous!r} 和 {name!r} 生成相同的 SV 名字 {node.sv_name!r}")
         dependencies = TopologicalSorter()
         for name, sources in self.sv_sources_by_node.items():
+            node = self.nodes[name]
+            try:
+                node._plugin_config.validate_node(node, {source.input_key for source in sources})
+            except ValueError as exc:
+                raise ValueError(f"节点 {name!r}: {exc}") from exc
             for source in sources:
                 peer = self.nodes.get(source.name)
                 if peer is None:

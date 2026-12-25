@@ -101,11 +101,20 @@ class {{ settings.class_prefix }}frequency_synth_base extends {{ settings.class_
     virtual function void plan_configuration(
             {{ settings.class_prefix }}config_context context_h,
             {{ settings.class_prefix }}config_action target);
+        plan_synthesis(context_h, target);
+    endfunction
+
+    protected function void plan_synthesis(
+            {{ settings.class_prefix }}config_context context_h,
+            {{ settings.class_prefix }}config_action target,
+            {{ settings.class_prefix }}config_action prerequisite = null);
         {{ settings.class_prefix }}config_lease reference_h;
         {{ settings.class_prefix }}config_action program_h;
         if (!_resolved_active) return;
         program_h = context_h.add_action(this, 1, {get_name(), ".program"});
         context_h.after_action(target, program_h);
+        if (prerequisite != null)
+            context_h.after_action(program_h, prerequisite);
         context_h.defer_action(target);
         if (source != null) begin
             reference_h = context_h.require_available(source, target);

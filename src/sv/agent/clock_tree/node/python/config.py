@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, ClassVar
+
 from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:
+    from .base import Node
 
 
 def require_registers(registers: dict[str, str], required: tuple[str, ...], optional: tuple[str, ...] = ()) -> None:
@@ -52,6 +57,14 @@ class NodePluginConfig(BaseModel):
     """节点插件声明的显式配置字段。"""
 
     model_config = ConfigDict(extra="ignore")
+    exclusive_control_roles: ClassVar[tuple[str, ...]] = ()
+
+    def validate_node(self, node: Node, input_keys: set[str]) -> None:
+        """Check plugin-specific topology and output override rules."""
+
+    def owns_register_bindings(self, output: str) -> bool:
+        """Indicate which output instances physically own the declared bindings."""
+        return True
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查绑定要求并返回由绑定方式决定的成员值。

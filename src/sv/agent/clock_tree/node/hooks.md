@@ -9,7 +9,9 @@
 | `binding_assignments(registers)` | 校验当前输出组的寄存器，返回额外SV成员赋值 |
 | `sv_assignments()` | 返回显式属性对应的SV成员赋值 |
 | `normalize_outputs(outputs)` | 校验或补充输出组 |
+| `validate_node(node, input_keys)` | 只校验当前节点和实际保留的输入键，不修改拓扑 |
 | `port_paths_for_output(output, ports)` | 为当前输出组分配输入、输出和测量端口 |
+| `owns_register_bindings(output)` | 默认每组各自绑定；单一物理控制者可只为自己的输出生成绑定 |
 | `register_encoding(role, access)` | 返回稳态控制编码表达式；reset、load等触发字段返回None |
 
 新增全局设置时继承 NodePluginSettings，向 `PLUGIN_SETTINGS` 登记作用域。模板通过 `plugin_value` 读取回退值；十进制容差用 `plugin_fraction` 转成整数分子、分母。
@@ -17,6 +19,7 @@
 框架校验节点的引用和环路，再绑定寄存器。
 
 共享寄存器比较的是最终写入编码，不是节点的分频比。表达式直接使用随机成员和整数运算，不能调用寄存器读回或有副作用的函数。
+共享控制只绑定一次时，插件负责将其他输出关联到物理控制者，并为路径保护暴露相同的控制字段。
 
 ## 连接与初始化
 
@@ -57,6 +60,22 @@
 | `apply_low_power_preference()` | 默认不改变状态 |
 
 共享key的多个最终目标要有相同且非空的编码签名。临时供钟放在lease，不修改 `_resolved_*`。完整机制见 [配置计划](base/config/README.md)。
+
+配置顺序由动作依赖决定，不由 `kind` 或输入文件顺序决定。消费者在 `plan_configuration()` 请求上游可用；提供者在 `plan_requirement()` 声明怎样满足请求。用 `after_action(后做的动作, 先做的动作)` 登记先后关系。例如分频器的 `require_source()` 会把其写入动作放在上游可用之后；若上游是可编程 PLL，PLL 写入后还需由 `poll_configuration()` 读到锁定，才能放行该下游。没有依赖的动作无需等待；动作依赖有环时不会执行配置动作。
+
+## 配置回归
+
+从仓库根运行以下命令。将 `JINJA_BUILD_EXECUTABLE` 指向生成器，`CLOCK_TREE_UVM_SRC` 指向包含 `uvm_pkg.sv` 的目录；安装 pyslang 检查 SystemVerilog 展开。每次生成探针时使用尚不存在的 `CLOCK_TREE_PROBE_OUTPUT` 目录。最后一步在安装了 Verilator 的 Linux 环境执行。
+
+```bash
+export JINJA_BUILD_EXECUTABLE=/path/to/jinja-build
+export CLOCK_TREE_UVM_SRC=/path/to/uvm/src
+export CLOCK_TREE_PROBE_OUTPUT=.agent-tmp/clock-tree-register-fixture
+python tools/check_clock_tree_generation.py &&
+    bash tools/run_clock_tree_register_probe.sh "$CLOCK_TREE_PROBE_OUTPUT" "$CLOCK_TREE_UVM_SRC" .agent-tmp/clock-tree-register-build
+```
+
+该测试使用生成的时钟树连接和配置调度器，直接提供已求解的目标值，用替身寄存器服务检查路由、编码、PLL 锁定前后顺序及重复写入。它不验收整树随机求解或真实 RAL 总线。
 
 ## 测量
 

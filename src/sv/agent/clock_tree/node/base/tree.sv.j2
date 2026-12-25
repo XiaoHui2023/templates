@@ -15,9 +15,9 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 
 {%- for node in tree.nodes_ordered %}
 {%- if node.output_groups %}
-    rand {{ settings.class_prefix }}{{ node.kind }} {{ node.sv_name }}[string];
+    rand {{ settings.class_prefix }}{{ node.sv_plugin }} {{ node.sv_name }}[string];
 {%- else %}
-    rand {{ settings.class_prefix }}{{ node.kind }} {{ node.sv_name }};
+    rand {{ settings.class_prefix }}{{ node.sv_plugin }} {{ node.sv_name }};
 {%- endif %}
 {%- endfor %}
 
@@ -35,7 +35,7 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 {%- for node in tree.nodes_ordered %}
 {%- for output in node.output_groups or [""] %}
 {%- set access = node.sv_access_by_output[output] %}
-        {{ access }} = {{ settings.class_prefix }}{{ node.kind }}::type_id::create("{{ node.name }}{% if output %}[{{ output }}]{% endif %}");
+        {{ access }} = {{ settings.class_prefix }}{{ node.sv_plugin }}::type_id::create("{{ node.name }}{% if output %}[{{ output }}]{% endif %}");
         {{ access }}.kind = "{{ node.kind }}";
 {%- if node.has_expected_activity %}
         {{ access }}.expected_activity = {{ settings.class_prefix }}node_base::ACTIVITY_{{ node.expected_activity | upper }};
@@ -82,10 +82,13 @@ function void {{ settings.class_prefix }}tree::build({{ settings.class_regmodel 
 {%- for binding in reg_bindings %}
         {{ binding.sv_access }}.{{ binding.member }}.field = regmodel.{{ binding.path }};
         {{ binding.sv_access }}.{{ binding.member }}.offset = {{ binding.offset if binding.offset is not none else 0 }};
+        {{ binding.sv_access }}.{{ binding.member }}.width = {{ binding.width if binding.width is not none else 0 }};
+        if ({{ binding.sv_access }}.{{ binding.member }}.effective_width() == 0) begin
+            `uvm_fatal("CLK_TREE", "build: invalid RAL slice at {{ binding.path }}")
+            return;
+        end
 {%- if binding.width is none %}
-        {{ binding.sv_access }}.{{ binding.member }}.width = {{ binding.sv_access }}.{{ binding.member }}.field.get_n_bits();
-{%- else %}
-        {{ binding.sv_access }}.{{ binding.member }}.width = {{ binding.width }};
+        {{ binding.sv_access }}.{{ binding.member }}.width = {{ binding.sv_access }}.{{ binding.member }}.effective_width();
 {%- endif %}
         {{ binding.sv_access }}.{{ binding.member }}.alias_count = {{ binding.alias_count }};
         {{ binding.sv_access }}.bind_control_reg({{ binding.sv_access }}.{{ binding.member }});

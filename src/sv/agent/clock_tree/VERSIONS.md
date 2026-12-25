@@ -8,6 +8,8 @@ Python与SV节点插件分别显式登记。tree通过基础接口完成配置�
 
 low_power独立于configure。配置使用动作依赖和临时运行需求，不再按器件类型设置数值优先级。完整验证使用all.f，纯配置可选config.f。
 
+PLL 的节点类型统一为单路 `pll` 和双路 `pll2`，具体实现由 `pll_kind` 选择。原 `pll_dw`、`pll_sc`、`pll_tci` 输入改为 `pll` 加对应标记；`pll_inno` 改为 `pll2` 加 `INNO`，并分别声明两个输出。三路选择器 `clk_mux_3to3` 和受控分频器 `eth_div` 使用各自的插件配置。
+
 ## 历史
 
 | 版本 | 变化 |

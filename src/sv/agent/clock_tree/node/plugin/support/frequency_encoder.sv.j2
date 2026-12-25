@@ -11,8 +11,6 @@ function automatic bit {{ settings.class_prefix }}feedback_divider_is_legal(inpu
 endfunction
 
 class {{ settings.class_prefix }}frequency_encoder extends {{ settings.class_prefix }}base_object;
-    localparam int DW_FBDIV_MIN = 1;
-    localparam int DW_FBDIV_MAX = 1023;
     {{ settings.class_prefix }}reg_rw rw;
     int sc_fbdiv_min;
     int sc_fbdiv_max;
@@ -70,31 +68,6 @@ class {{ settings.class_prefix }}frequency_encoder extends {{ settings.class_pre
         output int refdiv,
         output int postdiv1,
         output int postdiv2);
-    // 由 out_hz、ref_hz 搜 DW 分频
-    extern function void dw_divisors(
-        input longint out_hz,
-        input longint ref_hz,
-        output int fbdiv,
-        output int prediv,
-        output int divvcop,
-        output int p,
-        output int divvcor,
-        output int r);
-    // Inno 组内共用 fbdiv、refdiv
-    extern function void inno_shared_divisors(
-        input longint out_hz,
-        input longint ref_hz,
-        input int fbdiv_max,
-        output int fbdiv,
-        output int refdiv);
-    // 已知 fbdiv、refdiv 时搜 postdiv
-    extern function void inno_postdivisors(
-        input longint out_hz,
-        input longint ref_hz,
-        input int fbdiv,
-        input int refdiv,
-        output int postdiv1,
-        output int postdiv2);
     // 按给定 TCI 系数写寄存器序列
     extern task configure_tci(
         input {{ settings.class_prefix }}reg f_bypass,
@@ -126,26 +99,6 @@ class {{ settings.class_prefix }}frequency_encoder extends {{ settings.class_pre
         input int postdiv1,
         input int postdiv2);
     // 按给定 DW 系数写寄存器序列
-    extern task configure_dw(
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_prediv,
-        input {{ settings.class_prefix }}reg f_reset,
-        input {{ settings.class_prefix }}reg f_pwron,
-        input {{ settings.class_prefix }}reg f_shift,
-        input {{ settings.class_prefix }}reg f_bypass,
-        input {{ settings.class_prefix }}reg f_divvcor,
-        input {{ settings.class_prefix }}reg f_r,
-        input {{ settings.class_prefix }}reg f_p,
-        input {{ settings.class_prefix }}reg f_divvcop,
-        input {{ settings.class_prefix }}reg f_enr,
-        input {{ settings.class_prefix }}reg f_enp,
-        input bit active,
-        input int fbdiv,
-        input int prediv,
-        input int divvcop,
-        input int p,
-        input int divvcor,
-        input int r);
     // 由 Hz 算 SC 系数并 configure_sc
     extern task configure_sc_from_hz(
         input {{ settings.class_prefix }}reg f_vocpd,
@@ -160,48 +113,6 @@ class {{ settings.class_prefix }}frequency_encoder extends {{ settings.class_pre
         input bit active,
         input longint out_hz,
         input longint ref_hz);
-    // 由 Hz 算 DW 系数并 configure_dw
-    extern task configure_dw_from_hz(
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_prediv,
-        input {{ settings.class_prefix }}reg f_reset,
-        input {{ settings.class_prefix }}reg f_pwron,
-        input {{ settings.class_prefix }}reg f_shift,
-        input {{ settings.class_prefix }}reg f_bypass,
-        input {{ settings.class_prefix }}reg f_divvcor,
-        input {{ settings.class_prefix }}reg f_r,
-        input {{ settings.class_prefix }}reg f_p,
-        input {{ settings.class_prefix }}reg f_divvcop,
-        input {{ settings.class_prefix }}reg f_enr,
-        input {{ settings.class_prefix }}reg f_enp,
-        input bit active,
-        input longint out_hz,
-        input longint ref_hz);
-    // 写 Inno 组内共用 pd、refdiv、fbdiv
-    extern task configure_inno_shared(
-        input {{ settings.class_prefix }}reg f_pd,
-        input {{ settings.class_prefix }}reg f_refdiv,
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input bit active,
-        input int fbdiv,
-        input int refdiv);
-    // 写 Inno postdiv1、postdiv2
-    extern task configure_inno_postdiv(
-        input {{ settings.class_prefix }}reg f_postdiv1,
-        input {{ settings.class_prefix }}reg f_postdiv2,
-        input int postdiv1,
-        input int postdiv2);
-    // write_shared — 为真时重算组内共用分频，否则读回 fbdiv/refdiv
-    extern task configure_inno_from_hz(
-        input {{ settings.class_prefix }}reg f_pd,
-        input {{ settings.class_prefix }}reg f_refdiv,
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_postdiv1,
-        input {{ settings.class_prefix }}reg f_postdiv2,
-        input bit active,
-        input longint out_hz,
-        input longint ref_hz,
-        input bit write_shared);
     // Polls lock within a nanosecond budget, including register read time.
     extern task wait_lock(input {{ settings.class_prefix }}reg f_lock, input real timeout_ns);
     // out_hz、ref_hz — 读回 TCI 系数与运行态是否与目标一致
@@ -233,35 +144,6 @@ class {{ settings.class_prefix }}frequency_encoder extends {{ settings.class_pre
         input bit active,
         output bit match);
     // out_hz、ref_hz — 读回 DW 系数与运行态是否与目标一致
-    extern task dw_regs_match_target(
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_prediv,
-        input {{ settings.class_prefix }}reg f_reset,
-        input {{ settings.class_prefix }}reg f_pwron,
-        input {{ settings.class_prefix }}reg f_shift,
-        input {{ settings.class_prefix }}reg f_bypass,
-        input {{ settings.class_prefix }}reg f_divvcor,
-        input {{ settings.class_prefix }}reg f_r,
-        input {{ settings.class_prefix }}reg f_p,
-        input {{ settings.class_prefix }}reg f_divvcop,
-        input {{ settings.class_prefix }}reg f_enr,
-        input {{ settings.class_prefix }}reg f_enp,
-        input longint out_hz,
-        input longint ref_hz,
-        input bit active,
-        output bit match);
-    // write_shared — 为真时一并比对组内共用 pd、refdiv、fbdiv
-    extern task inno_regs_match_target(
-        input {{ settings.class_prefix }}reg f_pd,
-        input {{ settings.class_prefix }}reg f_refdiv,
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_postdiv1,
-        input {{ settings.class_prefix }}reg f_postdiv2,
-        input longint out_hz,
-        input longint ref_hz,
-        input bit write_shared,
-        input bit active,
-        output bit match);
 endclass
 
 function void {{ settings.class_prefix }}frequency_encoder::tci_divisors(
@@ -432,53 +314,6 @@ function void {{ settings.class_prefix }}frequency_encoder::resolve_sc_divisors(
             fbdiv, refdiv, postdiv1, postdiv2))
 endfunction
 
-function void {{ settings.class_prefix }}frequency_encoder::dw_divisors(
-        input longint out_hz,
-        input longint ref_hz,
-        output int fbdiv,
-        output int prediv,
-        output int divvcop,
-        output int p,
-        output int divvcor,
-        output int r);
-    int p_try;
-    int fbdiv_i;
-    longint actual_hz;
-    longint err;
-    longint best_err;
-    real fbdiv_r;
-    bit have_best;
-    int best_p;
-    int best_fbdiv;
-    prediv = 0;
-    divvcop = 0;
-    divvcor = 0;
-    r = 4;
-    p = 0;
-    fbdiv = 1;
-    if (ref_hz <= 0 || out_hz <= 0)
-        return;
-    have_best = 0;
-    for (p_try = 0; p_try <= 7; p_try++) begin
-        fbdiv_r = real'(out_hz) * real'(p_try + 1) / real'(ref_hz);
-        fbdiv_i = int'($rtoi(fbdiv_r + 0.5));
-        if (fbdiv_i < DW_FBDIV_MIN || fbdiv_i > DW_FBDIV_MAX)
-            continue;
-        actual_hz = (ref_hz * fbdiv_i) / (p_try + 1);
-        err = out_hz >= actual_hz ? out_hz - actual_hz : actual_hz - out_hz;
-        if (!have_best || err < best_err) begin
-            best_err = err;
-            best_fbdiv = fbdiv_i;
-            best_p = p_try;
-            have_best = 1;
-        end
-    end
-    if (have_best) begin
-        fbdiv = best_fbdiv;
-        p = best_p;
-    end
-endfunction
-
 task {{ settings.class_prefix }}frequency_encoder::configure_sc_from_hz(
         input {{ settings.class_prefix }}reg f_vocpd,
         input {{ settings.class_prefix }}reg f_postdivpd,
@@ -508,192 +343,6 @@ task {{ settings.class_prefix }}frequency_encoder::configure_sc_from_hz(
         f_vocpd, f_postdivpd, f_dsmpd, f_pd, f_bypass,
         f_refdiv, f_postdiv2, f_postdiv1, f_fbdiv,
         active, fbdiv, refdiv, postdiv1, postdiv2);
-endtask
-
-function void {{ settings.class_prefix }}frequency_encoder::inno_shared_divisors(
-        input longint out_hz,
-        input longint ref_hz,
-        input int fbdiv_max,
-        output int fbdiv,
-        output int refdiv);
-    int refdiv_try;
-    int fbdiv_i;
-    longint actual_hz;
-    longint err;
-    longint best_err;
-    real fbdiv_r;
-    bit have_best;
-    int best_refdiv;
-    int best_fbdiv;
-    refdiv = 1;
-    fbdiv = 1;
-    if (ref_hz <= 0 || out_hz <= 0)
-        return;
-    have_best = 0;
-    for (refdiv_try = 1; refdiv_try <= 63; refdiv_try++) begin
-        fbdiv_r = real'(out_hz) * real'(refdiv_try) / real'(ref_hz);
-        fbdiv_i = int'($rtoi(fbdiv_r + 0.5));
-        if (fbdiv_i < 1 || fbdiv_i > fbdiv_max)
-            continue;
-        if (!{{ settings.class_prefix }}feedback_divider_is_legal(fbdiv_i))
-            continue;
-        actual_hz = (ref_hz * fbdiv_i) / refdiv_try;
-        err = out_hz >= actual_hz ? out_hz - actual_hz : actual_hz - out_hz;
-        if (!have_best || err < best_err) begin
-            best_err = err;
-            best_fbdiv = fbdiv_i;
-            best_refdiv = refdiv_try;
-            have_best = 1;
-        end
-    end
-    if (have_best) begin
-        fbdiv = best_fbdiv;
-        refdiv = best_refdiv;
-    end
-endfunction
-
-function void {{ settings.class_prefix }}frequency_encoder::inno_postdivisors(
-        input longint out_hz,
-        input longint ref_hz,
-        input int fbdiv,
-        input int refdiv,
-        output int postdiv1,
-        output int postdiv2);
-    int postdiv1_try;
-    int postdiv2_try;
-    longint product;
-    longint actual_hz;
-    longint err;
-    longint best_err;
-    bit have_best;
-    int best_postdiv1;
-    int best_postdiv2;
-    postdiv1 = 1;
-    postdiv2 = 1;
-    if (ref_hz <= 0 || out_hz <= 0 || fbdiv < 1 || refdiv < 1)
-        return;
-    have_best = 0;
-    for (postdiv1_try = 1; postdiv1_try <= 7; postdiv1_try++) begin
-        for (postdiv2_try = 1; postdiv2_try <= 7; postdiv2_try++) begin
-            product = refdiv * postdiv1_try * postdiv2_try;
-            if (product < 1)
-                continue;
-            actual_hz = (ref_hz * fbdiv) / product;
-            err = out_hz >= actual_hz ? out_hz - actual_hz : actual_hz - out_hz;
-            if (!have_best || err < best_err) begin
-                best_err = err;
-                best_postdiv1 = postdiv1_try;
-                best_postdiv2 = postdiv2_try;
-                have_best = 1;
-            end
-        end
-    end
-    if (have_best) begin
-        postdiv1 = best_postdiv1;
-        postdiv2 = best_postdiv2;
-    end
-endfunction
-
-task {{ settings.class_prefix }}frequency_encoder::configure_inno_shared(
-        input {{ settings.class_prefix }}reg f_pd,
-        input {{ settings.class_prefix }}reg f_refdiv,
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input bit active,
-        input int fbdiv,
-        input int refdiv);
-    {{ settings.class_prefix }}reg binds[$];
-    int vals[$];
-
-    if (!active) begin
-        rw.set_write(f_pd, 1);
-        return;
-    end
-
-    rw.set_write(f_pd, 1);
-    binds = '{f_pd, f_refdiv, f_fbdiv};
-    vals = '{0, refdiv, fbdiv};
-    rw.apply(binds, vals);
-endtask
-
-task {{ settings.class_prefix }}frequency_encoder::configure_inno_postdiv(
-        input {{ settings.class_prefix }}reg f_postdiv1,
-        input {{ settings.class_prefix }}reg f_postdiv2,
-        input int postdiv1,
-        input int postdiv2);
-    {{ settings.class_prefix }}reg binds[$];
-    int vals[$];
-
-    binds = '{f_postdiv1, f_postdiv2};
-    vals = '{postdiv1 - 1, postdiv2 - 1};
-    rw.apply(binds, vals);
-endtask
-
-task {{ settings.class_prefix }}frequency_encoder::configure_inno_from_hz(
-        input {{ settings.class_prefix }}reg f_pd,
-        input {{ settings.class_prefix }}reg f_refdiv,
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_postdiv1,
-        input {{ settings.class_prefix }}reg f_postdiv2,
-        input bit active,
-        input longint out_hz,
-        input longint ref_hz,
-        input bit write_shared);
-    int fbdiv;
-    int refdiv;
-    int postdiv1;
-    int postdiv2;
-    if (!active) begin
-        if (write_shared)
-            configure_inno_shared(f_pd, f_refdiv, f_fbdiv, active, 1, 1);
-        return;
-    end
-    if (write_shared)
-        inno_shared_divisors(
-            out_hz, ref_hz, {{ settings.class_prefix }}reg_bound_max(f_fbdiv), fbdiv, refdiv);
-    else begin
-        rw.read(f_fbdiv, fbdiv);
-        rw.read(f_refdiv, refdiv);
-    end
-    inno_postdivisors(out_hz, ref_hz, fbdiv, refdiv, postdiv1, postdiv2);
-    if (write_shared)
-        configure_inno_shared(f_pd, f_refdiv, f_fbdiv, active, fbdiv, refdiv);
-    configure_inno_postdiv(f_postdiv1, f_postdiv2, postdiv1, postdiv2);
-endtask
-
-task {{ settings.class_prefix }}frequency_encoder::configure_dw_from_hz(
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_prediv,
-        input {{ settings.class_prefix }}reg f_reset,
-        input {{ settings.class_prefix }}reg f_pwron,
-        input {{ settings.class_prefix }}reg f_shift,
-        input {{ settings.class_prefix }}reg f_bypass,
-        input {{ settings.class_prefix }}reg f_divvcor,
-        input {{ settings.class_prefix }}reg f_r,
-        input {{ settings.class_prefix }}reg f_p,
-        input {{ settings.class_prefix }}reg f_divvcop,
-        input {{ settings.class_prefix }}reg f_enr,
-        input {{ settings.class_prefix }}reg f_enp,
-        input bit active,
-        input longint out_hz,
-        input longint ref_hz);
-    int fbdiv;
-    int prediv;
-    int divvcop;
-    int p;
-    int divvcor;
-    int r;
-    if (!active) begin
-        configure_dw(
-            f_fbdiv, f_prediv, f_reset, f_pwron, f_shift, f_bypass,
-            f_divvcor, f_r, f_p, f_divvcop, f_enr, f_enp,
-            active, 1, 0, 0, 0, 0, 4);
-        return;
-    end
-    dw_divisors(out_hz, ref_hz, fbdiv, prediv, divvcop, p, divvcor, r);
-    configure_dw(
-        f_fbdiv, f_prediv, f_reset, f_pwron, f_shift, f_bypass,
-        f_divvcor, f_r, f_p, f_divvcop, f_enr, f_enp,
-        active, fbdiv, prediv, divvcop, p, divvcor, r);
 endtask
 
 task {{ settings.class_prefix }}frequency_encoder::configure_tci(
@@ -762,61 +411,6 @@ task {{ settings.class_prefix }}frequency_encoder::configure_sc(
     binds = '{f_vocpd, f_postdivpd, f_dsmpd, f_pd, f_bypass,
         f_refdiv, f_postdiv2, f_postdiv1, f_fbdiv};
     vals = '{0, 0, 0, 0, 0, refdiv, postdiv2, postdiv1, fbdiv};
-    rw.apply(binds, vals);
-endtask
-
-task {{ settings.class_prefix }}frequency_encoder::configure_dw(
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_prediv,
-        input {{ settings.class_prefix }}reg f_reset,
-        input {{ settings.class_prefix }}reg f_pwron,
-        input {{ settings.class_prefix }}reg f_shift,
-        input {{ settings.class_prefix }}reg f_bypass,
-        input {{ settings.class_prefix }}reg f_divvcor,
-        input {{ settings.class_prefix }}reg f_r,
-        input {{ settings.class_prefix }}reg f_p,
-        input {{ settings.class_prefix }}reg f_divvcop,
-        input {{ settings.class_prefix }}reg f_enr,
-        input {{ settings.class_prefix }}reg f_enp,
-        input bit active,
-        input int fbdiv,
-        input int prediv,
-        input int divvcop,
-        input int p,
-        input int divvcor,
-        input int r);
-    {{ settings.class_prefix }}reg binds[$];
-    int vals[$];
-
-    if (!active) begin
-        binds = '{f_reset, f_pwron, f_shift, f_bypass, f_enr, f_enp};
-        vals = '{1, 0, 0, 0, 0, 0};
-        rw.apply(binds, vals);
-        return;
-    end
-
-    binds = '{f_fbdiv, f_prediv};
-    vals = '{fbdiv, prediv};
-    rw.apply(binds, vals);
-
-    rw.set_write(f_reset, 1);
-
-    binds = '{f_pwron, f_shift, f_bypass};
-    vals = '{1, 1, 0};
-    rw.apply(binds, vals);
-    {{ settings.class_prefix }}time_domain::delay_ns(4000.0);
-
-    binds = '{f_reset, f_shift};
-    vals = '{0, 0};
-    rw.apply(binds, vals);
-    {{ settings.class_prefix }}time_domain::delay_ns(10000.0);
-
-    binds = '{f_divvcor, f_r, f_p, f_divvcop};
-    vals = '{divvcor, r, p, divvcop};
-    rw.apply(binds, vals);
-
-    binds = '{f_enr, f_enp};
-    vals = '{1, 1};
     rw.apply(binds, vals);
 endtask
 
@@ -927,124 +521,6 @@ task {{ settings.class_prefix }}frequency_encoder::sc_regs_match_target(
     error_ratio = real'(error_num)
         / (real'(out_hz) * real'(actual_den));
     if (error_ratio > sc_freq_tolerance)
-        match = 1'b0;
-endtask
-
-task {{ settings.class_prefix }}frequency_encoder::dw_regs_match_target(
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_prediv,
-        input {{ settings.class_prefix }}reg f_reset,
-        input {{ settings.class_prefix }}reg f_pwron,
-        input {{ settings.class_prefix }}reg f_shift,
-        input {{ settings.class_prefix }}reg f_bypass,
-        input {{ settings.class_prefix }}reg f_divvcor,
-        input {{ settings.class_prefix }}reg f_r,
-        input {{ settings.class_prefix }}reg f_p,
-        input {{ settings.class_prefix }}reg f_divvcop,
-        input {{ settings.class_prefix }}reg f_enr,
-        input {{ settings.class_prefix }}reg f_enp,
-        input longint out_hz,
-        input longint ref_hz,
-        input bit active,
-        output bit match);
-    int exp_fbdiv;
-    int exp_prediv;
-    int exp_divvcop;
-    int exp_p;
-    int exp_divvcor;
-    int exp_r;
-    int act;
-    match = 1'b1;
-    rw.read(f_reset, act);
-    if (act != !active)
-        match = 1'b0;
-    rw.read(f_pwron, act);
-    if (act != active)
-        match = 1'b0;
-    rw.read(f_shift, act);
-    if (act != 0)
-        match = 1'b0;
-    rw.read(f_bypass, act);
-    if (act != 0)
-        match = 1'b0;
-    rw.read(f_enr, act);
-    if (act != active)
-        match = 1'b0;
-    rw.read(f_enp, act);
-    if (act != active)
-        match = 1'b0;
-    if (!active)
-        return;
-    dw_divisors(
-        out_hz, ref_hz, exp_fbdiv, exp_prediv, exp_divvcop, exp_p, exp_divvcor, exp_r);
-    rw.read(f_fbdiv, act);
-    if (act != exp_fbdiv)
-        match = 1'b0;
-    rw.read(f_prediv, act);
-    if (act != exp_prediv)
-        match = 1'b0;
-    rw.read(f_divvcor, act);
-    if (act != exp_divvcor)
-        match = 1'b0;
-    rw.read(f_r, act);
-    if (act != exp_r)
-        match = 1'b0;
-    rw.read(f_p, act);
-    if (act != exp_p)
-        match = 1'b0;
-    rw.read(f_divvcop, act);
-    if (act != exp_divvcop)
-        match = 1'b0;
-endtask
-
-task {{ settings.class_prefix }}frequency_encoder::inno_regs_match_target(
-        input {{ settings.class_prefix }}reg f_pd,
-        input {{ settings.class_prefix }}reg f_refdiv,
-        input {{ settings.class_prefix }}reg f_fbdiv,
-        input {{ settings.class_prefix }}reg f_postdiv1,
-        input {{ settings.class_prefix }}reg f_postdiv2,
-        input longint out_hz,
-        input longint ref_hz,
-        input bit write_shared,
-        input bit active,
-        output bit match);
-    int fbdiv;
-    int refdiv;
-    int exp_fbdiv;
-    int exp_refdiv;
-    int exp_postdiv1;
-    int exp_postdiv2;
-    int act;
-    match = 1'b1;
-    rw.read(f_pd, act);
-    if (act != !active)
-        match = 1'b0;
-    if (!active)
-        return;
-    if (write_shared)
-        inno_shared_divisors(
-            out_hz, ref_hz, {{ settings.class_prefix }}reg_bound_max(f_fbdiv),
-            exp_fbdiv, exp_refdiv);
-    else begin
-        rw.read(f_fbdiv, fbdiv);
-        rw.read(f_refdiv, refdiv);
-        exp_fbdiv = fbdiv;
-        exp_refdiv = refdiv;
-    end
-    inno_postdivisors(out_hz, ref_hz, exp_fbdiv, exp_refdiv, exp_postdiv1, exp_postdiv2);
-    if (write_shared) begin
-        rw.read(f_refdiv, act);
-        if (act != exp_refdiv)
-            match = 1'b0;
-        rw.read(f_fbdiv, act);
-        if (act != exp_fbdiv)
-            match = 1'b0;
-    end
-    rw.read(f_postdiv1, act);
-    if (act != exp_postdiv1 - 1)
-        match = 1'b0;
-    rw.read(f_postdiv2, act);
-    if (act != exp_postdiv2 - 1)
         match = 1'b0;
 endtask
 

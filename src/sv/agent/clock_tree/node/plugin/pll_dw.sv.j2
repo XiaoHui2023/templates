@@ -16,6 +16,12 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
     {{ settings.class_prefix }}reg f_divvcop;
     {{ settings.class_prefix }}reg f_enr;
     {{ settings.class_prefix }}reg f_enp;
+    localparam longint VCO_MIN_HZ = {{ plugin_value("pll_dw", "vco_min_hz", 0) }};
+    localparam longint VCO_MAX_HZ = {{ plugin_value("pll_dw", "vco_max_hz", 0) }};
+    localparam int FBDIV_MAX = {{ plugin_value("pll_dw", "fbdiv_max", 1023) }};
+    localparam int P_MAX = {{ plugin_value("pll_dw", "p_max", 7) }};
+    localparam real FREQ_TOLERANCE = {{ plugin_value("pll_dw", "freq_tolerance", settings.period_tolerance) }};
+    localparam int R_CODE = 4;
 
     // Initializes the synthesis and power control handles.
     function new(string name = "");
@@ -41,9 +47,77 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
 
     // Requires the full synthesis and power control set.
     virtual function bit configuration_is_bound();
-        return f_fbdiv.is_bound() && f_prediv.is_bound() && f_reset.is_bound() && f_pwron.is_bound()
+        return f_lock.is_bound() && f_fbdiv.is_bound() && f_prediv.is_bound() && f_reset.is_bound() && f_pwron.is_bound()
             && f_shift.is_bound() && f_bypass.is_bound() && f_divvcor.is_bound() && f_r.is_bound()
             && f_p.is_bound() && f_divvcop.is_bound() && f_enr.is_bound() && f_enp.is_bound();
+    endfunction
+
+    protected function int binding_max({{ settings.class_prefix }}reg field_h, int model_bits);
+        int width;
+        width = field_h.effective_width();
+        if (width > model_bits) width = model_bits;
+        return width > 0 ? (1 << width) - 1 : -1;
+    endfunction
+
+    protected function bit solve_output(output int feedback, output int divisor_code);
+        longint ref_hz;
+        int feedback_max;
+        int divisor_max;
+        real best_error;
+        feedback = 0;
+        divisor_code = 0;
+        if (source == null || freq <= 0 || !configuration_is_bound())
+            return 1'b0;
+        ref_hz = longint'(source.clock_rate_hz());
+        feedback_max = binding_max(f_fbdiv, 10);
+        divisor_max = binding_max(f_p, 3);
+        if (feedback_max > FBDIV_MAX) feedback_max = FBDIV_MAX;
+        if (divisor_max > P_MAX) divisor_max = P_MAX;
+        if (feedback_max < 1 || ref_hz <= 0 || ref_hz > 64'sh7fff_ffff_ffff_ffff / feedback_max
+                || divisor_max < 0 || binding_max(f_r, 3) < R_CODE)
+            return 1'b0;
+        // 先检查字段位宽与 VCO 范围，再比较合法编码的输出误差。
+        for (int p = 0; p <= divisor_max; p++)
+            for (int fb = 1; fb <= feedback_max; fb++) begin
+                longint vco_hz;
+                real delta;
+                vco_hz = ref_hz * fb;
+                if ((VCO_MIN_HZ > 0 && vco_hz < VCO_MIN_HZ)
+                        || (VCO_MAX_HZ > 0 && vco_hz > VCO_MAX_HZ)) continue;
+                delta = real'(vco_hz) / (p + 1) - real'(freq);
+                if (delta < 0.0) delta = -delta;
+                if (feedback == 0 || delta < best_error
+                        || (delta == best_error && p == divisor_code)) begin
+                    best_error = delta;
+                    feedback = fb;
+                    divisor_code = p;
+                end
+            end
+        return feedback != 0 && best_error <= real'(freq) * FREQ_TOLERANCE;
+    endfunction
+
+    virtual function void plan_configuration(
+            {{ settings.class_prefix }}config_context context_h,
+            {{ settings.class_prefix }}config_action target);
+        int fb;
+        int p;
+        if (_resolved_active && !solve_output(fb, p)) begin
+            context_h.fail($sformatf("DW %s has no legal encoding for the target frequency", get_name()));
+            return;
+        end
+        super.plan_configuration(context_h, target);
+    endfunction
+
+    virtual function void plan_requirement(
+            {{ settings.class_prefix }}config_context context_h,
+            {{ settings.class_prefix }}config_lease lease_h);
+        int fb;
+        int p;
+        if (!_hardwired && (!lease_h.has_target || !_resolved_active) && !solve_output(fb, p)) begin
+            context_h.fail($sformatf("DW %s has no legal encoding for the target frequency", get_name()));
+            return;
+        end
+        super.plan_requirement(context_h, lease_h);
     endfunction
 
     // Applies one explicit power state using the same readback optimization.
@@ -51,30 +125,53 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
             input {{ settings.class_prefix }}node_config_api cfg,
             input bit active,
             output bit configured);
-        {{ settings.class_prefix }}frequency_encoder encoder;
-        longint ref_hz;
-        bit reg_match;
+        {{ settings.class_prefix }}reg fields[$];
+        int values[$];
+        int fb;
+        int p;
+        int current;
+        bit regs_match;
         configured = 1'b0;
-        if (active && source == null)
-            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_dw %s has no source for ref frequency", get_name()))
-        if (active && freq <= 0)
-            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_dw %s freq must be positive", get_name()))
-        ref_hz = active ? longint'(source.clock_rate_hz()) : 0;
-        if (active && ref_hz <= 0)
-            `uvm_fatal("CLK_TREE", $sformatf("config_reg: pll_dw %s source %s freq must be positive", get_name(), source.get_name()))
-        if (!configuration_is_bound())
-            return;
-        encoder = new(cfg.tools.rw);
-        encoder.dw_regs_match_target(f_fbdiv, f_prediv, f_reset, f_pwron, f_shift, f_bypass,
-            f_divvcor, f_r, f_p, f_divvcop, f_enr, f_enp, freq, ref_hz, active, reg_match);
-        if (reg_match) begin
-            `uvm_info("CLK_TREE", $sformatf("config_reg: pll_dw %s skip reg match out %0d Hz ref %0d Hz", get_name(), freq, ref_hz), UVM_HIGH)
+        if (!configuration_is_bound()) return;
+        if (active && !solve_output(fb, p)) begin
+            `uvm_fatal("CLK_TREE", $sformatf("DW %s has no legal encoding for the target frequency", get_name()))
             return;
         end
-        `uvm_info("CLK_TREE", $sformatf("config_reg: pll_dw %s %s", get_name(), active ? $sformatf("out %0d Hz ref %0d Hz", freq, ref_hz) : "active 0"), UVM_LOW)
-        encoder.configure_dw_from_hz(f_fbdiv, f_prediv, f_reset, f_pwron, f_shift, f_bypass,
-            f_divvcor, f_r, f_p, f_divvcop, f_enr, f_enp, active, freq, ref_hz);
-        configured = active;
+        fields = '{f_reset, f_pwron, f_shift, f_bypass, f_enr, f_enp};
+        values = '{int'(!active), int'(active), 0, 0, int'(active), int'(active)};
+        if (active) begin
+            fields = {fields, f_fbdiv, f_prediv, f_divvcor, f_r, f_p, f_divvcop};
+            values = {values, fb, 0, 0, R_CODE, p, 0};
+        end
+        regs_match = 1'b1;
+        foreach (fields[i]) begin
+            cfg.read_reg(fields[i], current);
+            regs_match &= current === values[i];
+        end
+        if (regs_match) return;
+        if (!active) begin
+            cfg.write_regs(fields, values);
+            return;
+        end
+        fields = '{f_fbdiv, f_prediv};
+        values = '{fb, 0};
+        cfg.write_regs(fields, values);
+        cfg.write_reg(f_reset, 1);
+        fields = '{f_pwron, f_shift, f_bypass};
+        values = '{1, 1, 0};
+        cfg.write_regs(fields, values);
+        {{ settings.class_prefix }}time_domain::delay_ns(4000.0);
+        fields = '{f_reset, f_shift};
+        values = '{0, 0};
+        cfg.write_regs(fields, values);
+        {{ settings.class_prefix }}time_domain::delay_ns(10000.0);
+        fields = '{f_divvcor, f_r, f_p, f_divvcop};
+        values = '{0, R_CODE, p, 0};
+        cfg.write_regs(fields, values);
+        fields = '{f_enr, f_enp};
+        values = '{1, 1};
+        cfg.write_regs(fields, values);
+        configured = 1'b1;
     endtask
 endclass
 

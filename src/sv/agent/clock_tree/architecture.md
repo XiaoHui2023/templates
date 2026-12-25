@@ -4,7 +4,7 @@
 
 ![Python插件处理输入，SV插件定义节点行为，tree与检查通过基类使用插件](images/architecture.drawio.svg)
 
-Python 的注册表和 SV 的 filelist 是两份显式清单。新增节点时各登记一次，不扫描目录自动加载。未知 kind 仍生成对应的 SV 类型；缺少类定义时由 SV 编译报错。
+Python 注册表和 SV 文件清单都需显式登记，不扫描目录自动加载。支持完整和纯配置的 SV 插件分别列入 `all.f.j2` 和 `config.f.j2`。严格模式拒绝未注册类型；非严格模式允许外部 SV 类型，其类定义仍需由编译清单提供。
 
 ## 输入到实例
 

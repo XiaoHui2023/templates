@@ -5,6 +5,8 @@ from typing import TypeAlias
 from .config import NodePluginConfig, NodePluginSettings, OpaqueNodePluginSettings
 from .plugins.cell import CellConfig
 from .plugins.clk import ClkConfig
+from .plugins.clk_mux_3to3 import ClkMux3To3Config
+from .plugins.eth_div import EthDivConfig
 from .plugins.clk_div_with_clken import ClkDivWithClkenConfig, ClkDivWithClkenSettings
 from .plugins.div_div import DivDivConfig, DivDivSettings
 from .plugins.div_div_r import DivDivRConfig
@@ -14,13 +16,10 @@ from .plugins.inv import InvConfig
 from .plugins.inv_cell import InvCellConfig
 from .plugins.inv_mux import InvMuxConfig
 from .plugins.mux import MuxConfig, MuxSettings
-from .plugins.pll_dw import PllDwConfig
-from .plugins.pll_inno import PllInnoConfig
-from .plugins.pll_sc import PllScConfig, PllScSettings
-from .plugins.pll_tci import PllTciConfig
+from .plugins import _pll_family
 from .plugins.source import SourceNodeConfig
 from .plugins.source_pad import SourcePadConfig
-from .plugins._families import DividerSettings, InverterSettings, PllSettings
+from .plugins._families import DividerSettings, InverterSettings
 
 PluginConfigType: TypeAlias = type[NodePluginConfig]
 PluginSettingsType: TypeAlias = type[NodePluginSettings]
@@ -28,6 +27,8 @@ PluginSettingsType: TypeAlias = type[NodePluginSettings]
 PLUGIN_CONFIGS: dict[str, PluginConfigType] = {
     "cell": CellConfig,
     "clk": ClkConfig,
+    "clk_mux_3to3": ClkMux3To3Config,
+    "eth_div": EthDivConfig,
     "clk_div_with_clken": ClkDivWithClkenConfig,
     "div_div": DivDivConfig,
     "div_div_r": DivDivRConfig,
@@ -37,10 +38,6 @@ PLUGIN_CONFIGS: dict[str, PluginConfigType] = {
     "inv_cell": InvCellConfig,
     "inv_mux": InvMuxConfig,
     "mux": MuxConfig,
-    "pll_dw": PllDwConfig,
-    "pll_inno": PllInnoConfig,
-    "pll_sc": PllScConfig,
-    "pll_tci": PllTciConfig,
     "source": SourceNodeConfig,
     "source_pad": SourcePadConfig,
 }
@@ -53,15 +50,27 @@ PLUGIN_SETTINGS: dict[str, PluginSettingsType] = {
     "div_dto": DivDtoSettings,
     "gate": GateSettings,
     "inverter": InverterSettings,
-    "pll": PllSettings,
-    "pll_sc": PllScSettings,
+    **_pll_family.PLUGIN_SETTINGS,
 }
 
 _RETIRED_FIELDS = {"frequence": "freq", "unfix_frequence": "unfix_freq"}
 
+KIND_RESOLVERS = {**_pll_family.KIND_RESOLVERS}
+REGISTERED_KINDS = PLUGIN_CONFIGS.keys() | KIND_RESOLVERS.keys()
+INTERNAL_KINDS = {*_pll_family.INTERNAL_KINDS}
+
+
+def resolve_plugin(kind: str, values: dict[str, object]) -> tuple[str, PluginConfigType]:
+    if kind in INTERNAL_KINDS:
+        raise ValueError(f"{kind!r} is internal; use a registered kind")
+    resolver = KIND_RESOLVERS.get(kind)
+    if resolver is not None:
+        return resolver(kind, values)
+    return kind, PLUGIN_CONFIGS.get(kind, NodePluginConfig)
+
 
 def parse_plugin_config(
-    kind: str, values: dict[str, object], overrides: dict[str, object] | None = None
+    config_type: PluginConfigType, values: dict[str, object], overrides: dict[str, object] | None = None
 ) -> NodePluginConfig:
     """Parse declared plugin fields from the flat node and optional output overrides."""
     fields = overrides if overrides is not None else values
@@ -69,7 +78,6 @@ def parse_plugin_config(
         if previous in fields:
             location = "'output_config' 中的 " if overrides is not None else ""
             raise ValueError(f"{location}{previous!r} 已停用，请使用 {current!r}")
-    config_type = PLUGIN_CONFIGS.get(kind, NodePluginConfig)
     if overrides:
         unknown = overrides.keys() - config_type.model_fields.keys()
         if unknown:

@@ -11,7 +11,8 @@
             "freq": 24000000
         },
         "pll_tci": {
-            "kind": "pll_tci",
+            "kind": "pll",
+            "pll_kind": "TCI",
             "source": "osc",
             "freq": 48000000,
             "regs": {

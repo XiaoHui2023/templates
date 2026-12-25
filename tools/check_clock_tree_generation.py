@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shutil
 import subprocess
 import tempfile
 
@@ -13,6 +14,34 @@ from check_template_pruning import ROOT, renderer
 FAMILY = "src/sv/agent/clock_tree"
 CONFIG_OUTPUTS = {"config.f", "config.md"}
 CONFIG_EXCLUSIONS = {"node/base/test_api.sv", "node/base/reg_snapshot.sv"}
+
+PROBE_RAL = """import uvm_pkg::*;
+
+class fixture_reg extends uvm_reg;
+    function new(string name);
+        super.new(name, 32, UVM_NO_COVERAGE);
+    endfunction
+endclass
+
+class fixture_control;
+    fixture_reg div_register = new("div_register");
+    fixture_reg select_register = new("select_register");
+    uvm_reg_field div = new("div");
+    uvm_reg_field select = new("select");
+
+    function new(int div_width = 6);
+        div.configure(div_register, div_width, 0, "RW", 0, 0, 1, 1, 0);
+        select.configure(select_register, 6, 0, "RW", 0, 0, 1, 1, 0);
+    endfunction
+endclass
+class fixture_ral extends uvm_reg_block;
+    fixture_control ctrl;
+    function new(int div_width = 6);
+        super.new("fixture_ral");
+        ctrl = new(div_width);
+    endfunction
+endclass
+"""
 
 
 def read_output(output: Path) -> dict[str, str]:
@@ -68,6 +97,31 @@ def render(executable: str, work: Path, name: str, data: dict | Path) -> subproc
     return subprocess.run([executable, str(ROOT / FAMILY), str(config), str(output)],
                           capture_output=True, timeout=25,
                           env=os.environ | {"PYTHONIOENCODING": "utf-8"})
+
+
+def elaborate_routing(work: Path, uvm: Path) -> None:
+    from pyslang import DiagnosticEngine
+    from pyslang.driver import Driver
+
+    ral = work / "fixture_ral.sv"
+    ral.write_text(PROBE_RAL, encoding="ascii")
+    command = ["slang", "--single-unit", "--allow-use-before-declare", "--top", "clock_tree_plugins_probe",
+               "--top", "clock_tree_register_probe",
+               "--timescale", "1ns/1ps", "-DUVM_NO_DPI", f'-I"{uvm.as_posix()}"',
+               f'"{(uvm / "uvm_pkg.sv").as_posix()}"', f'"{ral.as_posix()}"',
+               "-F", f'"{(work / "pll-routing/config.f").as_posix()}"',
+               f'"{(ROOT / "tools/clock_tree_plugins_probe.sv").as_posix()}"']
+    driver = Driver()
+    driver.addStandardArgs()
+    if not driver.parseCommandLine(" ".join(command)) or not driver.processOptions() or not driver.parseAllSources():
+        raise ValueError("pyslang could not parse the clock-tree fixture")
+    compilation = driver.createCompilation()
+    errors = [diag for diag in compilation.getAllDiagnostics() if diag.isError()]
+    if errors:
+        raise ValueError(DiagnosticEngine.reportAll(compilation.sourceManager, errors[:20]))
+    if {item.name for item in compilation.getRoot().topInstances} != {
+            "clock_tree_plugins_probe", "clock_tree_register_probe"}:
+        raise ValueError("both clock-tree fixtures must be elaborated")
 
 
 def check_node_fields(executable: str, work: Path, data: dict, expected: dict[str, str]) -> int:
@@ -220,6 +274,165 @@ def check_divider_width(executable: str, work: Path) -> None:
         raise ValueError("divider bind hook must run between register binding and solving")
 
 
+def check_pll_and_routing(executable: str, work: Path) -> int:
+    selector = {"kind": "clk_mux_3to3", "source": {"0": "a", "1": "b", "2": "c"},
+                "sel": 36, "out_paths": {"out0": "dut.a", "out1": "dut.b", "out2": "dut.c"}}
+    dual = {"kind": "pll2", "pll_kind": "INNO", "source": "a", "outputs": ["left", "right"],
+            "output_config": {"left": {"freq": 480_000_000}, "right": {"freq": 240_000_000}}}
+    nodes = {key: {"kind": "source", "freq": rate}
+             for key, rate in zip("abc", (24_000_000, 30_000_000, 48_000_000))}
+    nodes.update({
+        "pick": selector,
+        "fixed_div": {"kind": "eth_div", "source": "pick[out1]", "ratio": 20},
+        "scan_div": {"kind": "eth_div", "source": "pick[out2]", "scan_mode": True},
+        "prog_div": {"kind": "eth_div", "source": "a", "regs": {"div": "ctrl.div[5:0]"}},
+        "prog_pick": (selector | {"reg": "ctrl.select[5:0]", "unfix_sel": True, "out_paths": {}}),
+        "single": {"kind": "pll", "pll_kind": "DW", "freq": 96_000_000},
+        "sc": {"kind": "pll", "pll_kind": "SC", "freq": 96_000_000},
+        "tci": {"kind": "pll", "pll_kind": "TCI", "freq": 96_000_000},
+        "dual": dual | {"out_paths": {"left": "dut.inno_left", "right": "dut.inno_right"}},
+        "dw_dual": dual | {"pll_kind": "DW", "out_paths": {"left": "dut.left", "right": "dut.right"}},
+        "watch": {"kind": "clk", "source": "dual[right]"},
+    })
+    dw_profile = {"vco_min_hz": 1_200_000_000, "vco_max_hz": 3_200_000_000, "freq_tolerance": 0.02,
+                  "fbdiv_max": 200, "p_max": 3}
+    data = {"settings": {"strict_kinds": True, "direct_config": True, "class_regmodel": "fixture_ral",
+                         "plugin": {"pll_dw": dw_profile}},
+            "nodes": nodes}
+    result = render(executable, work, "pll-routing", data)
+    if result.returncode:
+        raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+    generated = read_output(work / "pll-routing")
+    uvm_dir = os.environ.get("CLOCK_TREE_UVM_SRC")
+    if uvm_dir:
+        elaborate_routing(work, Path(uvm_dir).resolve())
+    tree = generated["node/base/tree.sv"]
+    for expected in (
+        'single.kind = "pll";', 'pll_dw single;', 'pll_sc sc;', 'pll_tci tci;',
+        'pll_inno dual[string];', 'pll_dw dw_dual[string];',
+        'dual["left"].freq = 480000000;', 'dual["right"].freq = 240000000;',
+        'watch.set_source("", dual["right"]);',
+        'fixed_div.set_source("", pick["out1"]);', 'scan_div.set_source("", pick["out2"]);',
+        'scan_div.scan_mode = 1\'b1;', 'fixed_div.ratio = 20;',
+        'pick["out2"].set_output_peer("out0", pick["out0"]);',
+        'prog_pick["out0"].f_reg.field = regmodel.ctrl.select;',
+        'prog_div.f_div.width = 6;',
+        'if (prog_div.f_div.effective_width() == 0)',
+    ):
+        if expected not in tree:
+            raise ValueError(f"new plugins did not generate {expected}")
+    if tree.count(".f_reg.field = regmodel.ctrl.select;") != 1:
+        raise ValueError("shared selector must have exactly one generated register binding")
+    dw = generated["node/plugin/pll_dw.sv"]
+    for setting in ("VCO_MIN_HZ = 1200000000", "VCO_MAX_HZ = 3200000000", "FREQ_TOLERANCE = 0.02",
+                    "FBDIV_MAX = 200", "P_MAX = 3"):
+        if setting not in dw:
+            raise ValueError(f"DW did not use its template settings: {setting}")
+    if ".vco_min_hz =" in tree or ".freq_tolerance =" in tree:
+        raise ValueError("DW device settings were assigned per node")
+    for plugin in ("eth_div", "clk_mux_3to3"):
+        for file in ("all.f", "config.f"):
+            if f"node/plugin/{plugin}.sv" not in filelist(generated, file):
+                raise ValueError(f"{file} is missing {plugin}")
+    common = {role: f"ctrl.{role}" for role in ("lock", "pd", "refdiv", "fbdiv")}
+    left = {role: f"ctrl.left_{role}" for role in ("postdiv1", "postdiv2")}
+    right = {role: f"ctrl.right_{role}" for role in left}
+    groups = {"left": {"freq": 480_000_000, "group_id": "0"},
+              "right": {"freq": 240_000_000, "group_id": "1"}}
+    paired = dual | {"outputs": ["right", "left"], "regs": common, "output_config": groups,
+                     "output_regs": {"left": left, "right": right}}
+    run = render(executable, work, "inno-pair", data | {"nodes": nodes | {"dual": paired}})
+    if run.returncode:
+        raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+    inno = read_output(work / "inno-pair")["node/base/tree.sv"]
+    for output, postdiv in (("left", "left_postdiv1"), ("right", "right_postdiv1")):
+        for member, field in (("lock", "lock"), ("postdiv1", postdiv)):
+            if f'dual["{output}"].f_{member}.field = regmodel.ctrl.{field};' not in inno:
+                raise ValueError(f"INNO {output}: incorrect binding for {member}")
+    other_output_regs = {output: {role: f"other.{output}_{role}" for role in fields}
+                         for output, fields in paired["output_regs"].items()}
+    for duplicate in (False, True):
+        other_common = common if duplicate else {role: f"other.{role}" for role in common}
+        other = paired | {"regs": other_common, "output_regs": other_output_regs}
+        candidate = data | {"nodes": nodes | {"dual": paired, "another_inno": other}}
+        run = render(executable, work, f"inno-owners-{duplicate}", candidate)
+        message = (run.stdout + run.stderr).decode(errors="replace")
+        if (not duplicate and run.returncode) or (
+                duplicate and (not run.returncode or "CONTROL_OWNER_CONFLICT" not in message)):
+            raise ValueError(f"incorrect INNO ownership decision: {message}")
+    rejected = (
+        ("single", {"pll_kind": "INNO"}, "pll_kind"),
+        ("single", {"outputs": ["o"]}, "one default"),
+        ("dual", {"outputs": ["left"]}, "exactly two"),
+        ("dual", {"pll_kind": ["INNO"]}, "pll_kind"),
+        ("dw_dual", {"regs": {"lock": "ctrl.lock"}}, "observation"),
+        ("dw_dual", {"out_paths": {"wrong": "dut.clock"}}, "declared"),
+        ("dw_dual", {"out_paths": {"left": "dut.same", "right": "dut.same"}}, "DUP_PLL_OUT_PATH"),
+        ("dual", {"out_paths": {"left": "dut.same", "right": "dut.same"}}, "DUP_PLL_OUT_PATH"),
+        ("watch", {"source": "dual"}, "'left'"),
+        ("pick", {"source": {"1": "b", "2": "c"}}, "'source' keys"),
+        ("pick", {"sel": 64}, "equal to 63"),
+        ("pick", {"sel": None}, "provide fixed"),
+        ("pick", {"output_config": {"out0": {"sel": 1}}}, "per-output"),
+        ("fixed_div", {"ratio": 65}, "equal to 64"),
+        ("fixed_div", {"source": None}, "upstream"),
+        ("scan_div", {"regs": {"div": "ctrl.div"}}, "external"),
+        ("c", {"exclude": True}, "'source' keys"),
+        ("dual", paired | {"source": None}, "reference"),
+        ("dual", paired | {"output_regs": {"left": left}}, "complete"),
+        ("dual", paired | {"output_config": groups | {"right": groups["right"] | {"group_id": "0"}}},
+         "distinct"),
+        ("dual", paired | {"output_regs": {"left": left, "right": right | {"lock": "ctrl.other_lock"}}},
+         "share"),
+        ("dual", paired | {"output_regs": {"left": left, "right": left}}, "belong"),
+    )
+    for index, (name, changes, expected) in enumerate(rejected):
+        candidate = data | {"nodes": nodes | {name: nodes[name] | changes}}
+        run = render(executable, work, f"bad-routing-{index}", candidate)
+        message = (run.stdout + run.stderr).decode(errors="replace")
+        if not run.returncode or expected not in message:
+            raise ValueError(f"{name} {changes}: expected {expected!r} in rejection: {message}")
+    retired = ("pll_dw", "pll_inno", "pll_sc", "pll_tci")
+    for strict in (False, True):
+        for kind in retired:
+            candidate = {"settings": {"strict_kinds": strict},
+                         "nodes": {"retired": {"kind": kind, "freq": 96_000_000}}}
+            run = render(executable, work, f"retired-pll-{strict}-{kind}", candidate)
+            if not run.returncode or b"internal" not in run.stdout + run.stderr:
+                message = (run.stdout + run.stderr).decode(errors="replace")
+                raise ValueError(f"expected internal PLL rejection for {kind} (strict={strict}): {message}")
+    alias_rejections = ({"pll_dw": "pll"}, {"vendor": "pll_inno"})
+    for index, aliases in enumerate(alias_rejections):
+        candidate = data | {"settings": data["settings"] | {"kind_aliases": aliases}}
+        run = render(executable, work, f"retired-pll-alias-{index}", candidate)
+        if not run.returncode or b"kind_aliases" not in run.stdout + run.stderr:
+            raise ValueError(f"accepted internal PLL alias {aliases}")
+    bad_profiles = (dw_profile | {"vco_min_hz": 3_300_000_000},
+                    {key: value for key, value in dw_profile.items() if key != "vco_max_hz"})
+    for index, profile in enumerate(bad_profiles):
+        candidate = data | {"settings": data["settings"] | {"plugin": {"pll_dw": profile}}}
+        run = render(executable, work, f"dw-invalid-profile-{index}", candidate)
+        if not run.returncode or b"VCO" not in run.stdout + run.stderr:
+            raise ValueError("invalid DW VCO settings were not rejected")
+    candidate = data | {"settings": data["settings"] | {"plugin": {"pll_dw": dw_profile | {"p_max": 8}}}}
+    run = render(executable, work, "dw-invalid-p-max", candidate)
+    if not run.returncode or b"p_max" not in run.stdout + run.stderr:
+        raise ValueError("invalid DW post-divider upper bound was not rejected")
+    dw_roles = ("lock", "fbdiv", "prediv", "reset", "pwron", "shift", "bypass",
+                "divvcor", "r", "p", "divvcop", "enr", "enp")
+    first = nodes["single"] | {"source": "a", "regs": {role: f"ctrl.first_{role}" for role in dw_roles}}
+    second = first | {"regs": {role: f"ctrl.second_{role}" for role in dw_roles}
+                     | {"reset": first["regs"]["reset"]}}
+    for duplicate in (False, True):
+        candidate = data | {"nodes": nodes | {"single": first, "another_dw": first if duplicate else second}}
+        run = render(executable, work, f"dw-owners-{duplicate}", candidate)
+        message = (run.stdout + run.stderr).decode(errors="replace")
+        if (not duplicate and run.returncode) or (
+                duplicate and (not run.returncode or "CONTROL_OWNER_CONFLICT" not in message)):
+            raise ValueError(f"incorrect DW ownership decision: {message}")
+    return len(rejected) + 2 * len(retired) + len(alias_rejections) + len(bad_profiles) + 3
+
+
 def main() -> None:
     executable = renderer()
     workspace = ROOT / ".agent-tmp"
@@ -227,6 +440,19 @@ def main() -> None:
     results = {}
     with tempfile.TemporaryDirectory(prefix="clock-tree-generation-", dir=workspace) as directory:
         work = Path(directory)
+        for suffix, implementation in (("yaml", "sc"), ("json", "tci")):
+            name = f"example-{suffix}"
+            run = render(executable, work, name, ROOT / FAMILY / f"example.{suffix}")
+            if run.returncode:
+                raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+            products = read_output(work / name)
+            tree = products["node/base/tree.sv"]
+            if f"pll_{implementation}::type_id::create(" not in tree or '.kind = "pll";' not in tree:
+                raise ValueError(f"{name} did not route a public PLL kind to {implementation}")
+            dw = products["node/plugin/pll_dw.sv"]
+            for setting in ("FBDIV_MAX = 1023", "P_MAX = 7", "VCO_MIN_HZ = 0", "VCO_MAX_HZ = 0"):
+                if setting not in dw:
+                    raise ValueError(f"{name} missing default DW setting: {setting}")
         for name, enabled in (("normal", False), ("direct_config", True)):
             data = {
                 "settings": {"class_regmodel": "regmodel_t", "direct_config": enabled},
@@ -252,11 +478,19 @@ def main() -> None:
         check_optional_load(executable, work)
         check_divider_width(executable, work)
         rejected_graph = check_graph(executable, work)
+        rejected_routing = check_pll_and_routing(executable, work)
+        probe_output = os.environ.get("CLOCK_TREE_PROBE_OUTPUT")
+        if probe_output:
+            destination = Path(probe_output)
+            shutil.copytree(work / "pll-routing", destination)
+            (destination / "fixture_ral.sv").write_text(PROBE_RAL, encoding="ascii")
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)
     print(json.dumps({"passed": True, "family": FAMILY,
+                      "sv_elaborated": bool(os.environ.get("CLOCK_TREE_UVM_SRC")),
                       "profiles": {name: len(products) for name, products in results.items()},
-                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields + rejected_external + rejected_graph}))
+                      "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields
+                      + rejected_external + rejected_graph + rejected_routing}))
 
 
 if __name__ == "__main__":

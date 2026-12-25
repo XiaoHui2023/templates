@@ -46,11 +46,12 @@ seq.start(clk_agt.sqr);
 | --- | --- |
 | `source` | 正频率表示应有自然跳变；其余为 `auto` |
 | `source_pad` | `auto`；标称频率不保证外部激励已开启 |
-| `pll_sc`、`pll_dw`、`pll_inno`、`pll_tci` | 配置为运行且已读到锁定时为 `toggling`；其余为 `auto`，因为可能旁路 |
+| `pll`、`pll2` | 配置为运行且已读到锁定时为 `toggling`；其余为 `auto`，因为可能旁路 |
 | `clk`、`cell`、`inv`、`inv_cell` | 跟随上游；无上游时为 `auto` |
 | `gate` | 固定关闭为 `static`；固定开启或已配置为开启时跟随上游；可编程关闭为 `auto`，寄存器写回不代表门控已经切换 |
 | `mux`、`inv_mux` | 跟随固定选项或已确认切换完成的输入；输入未知时为 `auto` |
-| `div_div`、`div_div_r`、`div_dto` | `auto`；分频目标值不能确认输出已启动或停止 |
+| `clk_mux_3to3` | 各路跟随自己选中的输入；使用固定选择或已读回的共享选择值，未知时为 `auto` |
+| `div_div`、`div_div_r`、`div_dto`、`eth_div` | `auto`；分频目标值不能确认输出已启动或停止 |
 | `clk_div_with_clken` | `clk_arm_core` 跟随上游；`hclk` 和 `hclken` 为 `auto` |
 
 新插件可重载 `default_output_activity`，直接返回活动预期，或通过 `upstream` 指定一个可继承预期的输入。
