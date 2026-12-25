@@ -43,6 +43,10 @@ class QuotientNode(NodeBase):
         """生成整数分频关系与合法分频范围。"""
         add_node_constraints(builder, self.name, self)
 
+    def intrinsic_ratio_limit(self) -> int | None:
+        """Return the plugin's upper bound independent of a register binding."""
+        return self.maximum_ratio
+
     def read_solution(self, builder, raw, model) -> None:
         """读取求解器选定的分频比。"""
         symbol = builder.variable(self.name, "ratio")
@@ -55,14 +59,14 @@ class QuotientNode(NodeBase):
         """保留已求解分频比，不替换非法配置值。"""
         ratio = self.ratio or model.values(self.name).get("ratio", 0)
         minimum = self.minimum_ratio
-        maximum = self.maximum_ratio
+        maximum = self.intrinsic_ratio_limit()
         if (
             type(ratio) is not int
             or ratio < minimum
-            or (self.ratio is None and ratio > maximum)
+            or (self.ratio is None and maximum is not None and ratio > maximum)
         ):
             raise ValueError(
-                f"nodes[{self.name!r}].ratio={ratio!r} 不在合法范围 {minimum}..{maximum}"
+                f"nodes[{self.name!r}].ratio={ratio!r} 不在合法范围 {minimum}..{maximum if maximum is not None else 'inf'}"
             )
         return {"ratio": ratio}
 
@@ -103,10 +107,13 @@ class QuotientNode(NodeBase):
         if self.init_ratio is not None:
             if not self.regs or self.ratio is not None:
                 raise ValueError(f"nodes[{name!r}].init_ratio requires regs and no fixed ratio")
-            if not self.minimum_ratio <= self.init_ratio <= self.maximum_ratio:
+            maximum = self.intrinsic_ratio_limit()
+            if self.init_ratio < self.minimum_ratio or (
+                maximum is not None and self.init_ratio > maximum
+            ):
                 raise ValueError(
                     f"nodes[{name!r}].init_ratio must be in "
-                    f"{self.minimum_ratio}..{self.maximum_ratio}"
+                    f"{self.minimum_ratio}..{maximum if maximum is not None else 'inf'}"
                 )
         if self.fixed_required and self.ratio is None:
             raise ValueError(f"nodes[{name!r}].ratio is required")
@@ -131,15 +138,15 @@ def add_node_constraints(builder, name: str, node) -> None:
     ratio = builder.variable(name, "ratio")
     builder._declare(ratio, "Int")
     minimum = node.minimum_ratio
-    maximum = node.maximum_ratio
-    upper = (
-        f"(= {ratio} {node.ratio})"
-        if node.ratio is not None
-        else f"(<= {ratio} {maximum})"
-    )
+    maximum = node.intrinsic_ratio_limit()
+    domain = f"(>= {ratio} {minimum})"
+    if node.ratio is not None:
+        domain = f"(and {domain} (= {ratio} {node.ratio}))"
+    elif maximum is not None:
+        domain = f"(and {domain} (<= {ratio} {maximum}))"
     builder._add(
         f"{name}__configured_ratio_domain",
-        f"(and (>= {ratio} {minimum}) {upper})",
+        domain,
     )
     if node.init_ratio is not None:
         builder._add(f"{name}__init_ratio", f"(= {ratio} {node.init_ratio})")

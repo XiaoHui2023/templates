@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -102,6 +103,66 @@ def check_divider_load(executable: str, family: Path, work: Path, data: dict) ->
             raise ValueError(f"divider programming missing for {name}")
     if "load=1" not in outputs[True] or "load=1" in outputs[False]:
         raise ValueError("incorrect DTO load control")
+
+
+def check_divider_width(executable: str, family: Path, work: Path) -> int:
+    cases = (
+        ("wide_initial", 14, "", 128, "init", True),
+        ("wide_solved", 14, "", 16384, "search", True),
+        ("wide_overflow", 14, "", 16385, "init", False),
+        ("slice_edge", 14, "[4:2]", 8, "init", True),
+        ("slice_overflow", 14, "[4:2]", 9, "init", False),
+        ("idle_slice_overflow", 14, "[4:2]", 9, "idle_init", False),
+        ("wide_fixed", 14, "", 128, "fixed", True),
+        ("maximum_width", 30, "", 1 << 30, "init", True),
+        ("unsupported_width", 31, "", 2, "init", False),
+    )
+    for label, width, suffix, ratio, mode, expected in cases:
+        ralf = work / f"{label}.ralf"
+        ralf.write_text(
+            "block blk_div { bytes 4; register ctrl @'h0 { bytes 4; "
+            f"field div @0 {{ bits {width}; access rw; }} "
+            "field rst @31 { bits 1; access rw; } } }\n",
+            encoding="ascii",
+        )
+        divider = {"kind": "div_div", "source": "xtal"}
+        if mode == "fixed":
+            divider["ratio"] = ratio
+        else:
+            divider["regs"] = {"rst": "blk_div.ctrl.rst", "div": f"blk_div.ctrl.div{suffix}"}
+        if mode in {"init", "idle_init"}:
+            divider["init_ratio"] = ratio
+        upstream_hz = ratio * 1_000_000
+        target = ({"kind": "clk", "source": "xtal", "freq": upstream_hz}
+                  if mode == "idle_init" else {"kind": "clk", "source": "divider", "freq": 1_000_000})
+        config = work / f"{label}.json"
+        config.write_text(json.dumps({
+            "ralf": str(ralf),
+            "nodes": {
+                "xtal": {"kind": "source", "freq": upstream_hz},
+                "divider": divider,
+                "out": target,
+            },
+            "settings": {"period_tolerance": 0.000001, "solve_timeout_ms": 3000},
+        }), encoding="utf-8")
+        output = work / label
+        status, log = render(executable, family, config, output)
+        if not expected:
+            reason = "1..30" if width == 31 else "[solve/unsat]"
+            if not status or "divider" not in log or reason not in log or (output / "pll_mini.c").exists():
+                raise ValueError(f"{label}: expected a field-width error: {log}")
+            continue
+        if status:
+            raise ValueError(f"{label}: {log}")
+        source = (output / "pll_mini.c").read_text(encoding="utf-8")
+        if mode == "fixed":
+            if "REG_BLK_DIV_CTRL_ADDR" in source:
+                raise ValueError(f"{label}: a fixed ratio emitted a register write")
+        else:
+            encoded = re.search(r"\(0x([0-9A-F]+)\s*<<\s*(\d+)\s*\)[^\n]*ratio=", source)
+            if not encoded or (int(encoded[1], 16), int(encoded[2])) != (ratio - 1, 2 if suffix else 0):
+                raise ValueError(f"{label}: incorrect generated N-1 encoding or bit offset")
+    return len(cases)
 
 
 def check_node_input(executable: str, family: Path, work: Path, data: dict) -> int:
@@ -271,9 +332,11 @@ def main() -> None:
         rejected += check_import(executable, family, work, data)
         rejected += check_node_input(executable, family, work, data)
         check_divider_load(executable, family, work, data)
+        divider_width_cases = check_divider_width(executable, family, work)
         check_unsat(executable, family, work, data)
         rejected += 1
-    print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles, "rejected_controls": rejected}))
+    print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles,
+                      "rejected_controls": rejected, "divider_width_cases": divider_width_cases}))
 
 
 if __name__ == "__main__":

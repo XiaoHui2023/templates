@@ -207,7 +207,7 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 | `kind` | `str` | `div` | |
 | `div_kind` | `str` | `div` | 取 `div`、`div_n`、`dto`、`dto_n`、`div_r`。 |
 | `source` | `str` | | 前级引用。 |
-| `ratio` | `int` | | 固定分频比，不配置寄存器；`div_r` 必填，其它型号上限为 64。 |
+| `ratio` | `int` | | 固定分频比，不配置寄存器；`div_r` 必填，`dto` 和 `dto_n` 上限为 64。 |
 | `init_ratio` | `int` | | 可编程初始分频比，不与 `ratio` 共用；同时填写 `regs`。 |
 | `regs` | `dict` | `{}` | 键由 `div_kind` 决定；`div_r` 保持为空。 |
 
@@ -217,7 +217,7 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 | --- | --- | --- |
 | `regs.rst` | `str` | 复位位。 |
 | `regs.load` | `str` | 可选。硬件直接采纳写入的分频值时省略。 |
-| `regs.div` | `str` | 分频系数。 |
+| `regs.div` | `str` | 写入分频比减一。绑定字段或位片支持 1 到 30 位；3 位允许分频比 1 到 8，14 位允许 1 到 16384。 |
 
 #### dto / dto_n
 

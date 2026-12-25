@@ -14,7 +14,7 @@ from node.ratio import QuotientNode
 class DivDivNode(QuotientNode):
     minimum_ratio = 1
     maximum_ratio = 64
-    configured_maximum = 64
+    configured_maximum = None
     reg_keys = frozenset(("rst", "div"))
     optional_reg_keys = frozenset(("load",))
     input_forms = (
@@ -28,6 +28,9 @@ class DivDivNode(QuotientNode):
         default="div", description="Device variant"
     )
 
+    def intrinsic_ratio_limit(self) -> int | None:
+        return None if self.regs else super().intrinsic_ratio_limit()
+
     def control_encodings(self, builder):
         if self.ratio is not None or not self.regs:
             return {}
@@ -36,11 +39,9 @@ class DivDivNode(QuotientNode):
 
     def control_domain(self, builder, role, encoding, maximum):
         if role == "div":
-            return (
-                "true"
-                if maximum >= 63
-                else f"(<= {builder.variable(self.name, 'ratio')} {maximum + 1})"
-            )
+            if not 1 <= maximum.bit_length() <= 30:
+                raise ValueError(f"regs.div field width must be in 1..30, got {maximum.bit_length()}")
+            return f"(<= {builder.variable(self.name, 'ratio')} {maximum + 1})"
         return super().control_domain(builder, role, encoding, maximum)
 
     def plan_patches(self, index, settings, resolved):
