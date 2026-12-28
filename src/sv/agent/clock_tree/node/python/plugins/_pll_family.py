@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from pydantic import PrivateAttr
+
 from reg_paths import parse_reg_path
 
 from ..config import NodePluginConfig
@@ -98,11 +100,27 @@ class DualInnoConfig(NamedOutputs, PllInnoConfig):
         return super().binding_assignments(registers)
 
 
-class DualDwConfig(NamedOutputs, PllConfig):
-    def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
-        if registers:
-            raise ValueError("DW 'pll2' supports observation only; dual-output register encoding is not defined")
-        return super().binding_assignments(registers)
+class DualDwConfig(NamedOutputs, PllDwConfig):
+    _primary: str | None = PrivateAttr(default=None)
+
+    def validate_node(self, node: Node, input_keys: set[str]) -> None:
+        super().validate_node(node, input_keys)
+        self._primary = node.outputs[0]
+        if node.output_regs:
+            raise ValueError("DW 'pll2' uses one shared 'regs' mapping, not 'output_regs'")
+        if not node.regs and not node.reg:
+            return
+        if input_keys != {""}:
+            raise ValueError("programmable DW 'pll2' requires one reference clock")
+        configs = [dict(node.assignments_for_output(output)) for output in node.outputs]
+        active = [cfg.get("enabled") != "0" for cfg in configs]
+        if active[0] != active[1]:
+            raise ValueError("programmable DW 'pll2' outputs must share the same enabled state")
+        if active[0] and any(int(cfg.get("freq", "0")) <= 0 for cfg in configs):
+            raise ValueError("enabled DW 'pll2' requires a positive frequency for each output")
+
+    def owns_register_bindings(self, output: str) -> bool:
+        return output == self._primary
 
 
 _VARIANTS: dict[str, dict[str, tuple[str, type[NodePluginConfig]]]] = {

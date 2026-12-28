@@ -220,14 +220,7 @@ module clock_tree_register_probe;
             $fatal(1, "incompatible INNO targets were not rejected before writing");
     endtask
 
-    task automatic check_dw();
-        clk_tree_pll_dw node_h;
-        clock_tree_plan_rejection expected_failure;
-        int writes;
-        node_h = tree.single;
-        node_h._hardwired = 0;
-        node_h._resolved_active = 1;
-        node_h.set_source("", tree.a);
+    function automatic void bind_dw(clk_tree_pll_dw node_h);
         probe_io.bind_pll(node_h.f_lock, "dw_lock", 1, 1);
         probe_io.bind_pll(node_h.f_fbdiv, "dw_fbdiv", 7, 0, 1);
         probe_io.bind_pll(node_h.f_prediv, "dw_prediv", 2, 0);
@@ -241,6 +234,17 @@ module clock_tree_register_probe;
         probe_io.bind_pll(node_h.f_divvcop, "dw_divvcop", 1, 0);
         probe_io.bind_pll(node_h.f_enr, "dw_enr", 1, 0);
         probe_io.bind_pll(node_h.f_enp, "dw_enp", 1, 0);
+    endfunction
+
+    task automatic check_dw();
+        clk_tree_pll_dw node_h;
+        clock_tree_plan_rejection expected_failure;
+        int writes;
+        node_h = tree.single;
+        node_h._hardwired = 0;
+        node_h._resolved_active = 1;
+        node_h.set_source("", tree.a);
+        bind_dw(node_h);
         node_h.freq = 700_000_000;
         probe_io.configure_tree(tree);
         if (probe_io.pll_value(node_h.f_fbdiv) != 117 || probe_io.pll_value(node_h.f_p) != 3
@@ -283,6 +287,54 @@ module clock_tree_register_probe;
         if (expected_failure.caught != 1 || probe_io.pll_writes != writes)
             $fatal(1, "DW planned a slice wider than its RAL field");
         node_h.f_fbdiv.width = 0;
+    endtask
+
+    task automatic check_dw_pair();
+        clk_tree_pll_dw p_node, r_node;
+        clock_tree_plan_rejection rejected;
+        int writes, divider_writes;
+        p_node = tree.dw_dual["left"];
+        r_node = tree.dw_dual["right"];
+        p_node._hardwired = 0;
+        r_node._hardwired = 0;
+        p_node._resolved_active = 1;
+        r_node._resolved_active = 1;
+        p_node.freq = 600_000_000;
+        r_node.freq = 400_000_000;
+        bind_dw(p_node);
+        if (r_node.has_configuration() || r_node.configuration_owner() != p_node)
+            $fatal(1, "DW R output does not use the P configuration owner");
+        tree.prog_div.set_source("", r_node);
+        tree.prog_div._resolved_ratio = 7;
+        probe_io.delayed_lock = p_node.f_lock;
+        probe_io.start_lock_on_write = p_node.f_enp;
+        probe_io.lock_started = 0;
+        probe_io.lock_seen = 0;
+        probe_io.unlocked_polls = 0;
+        writes = probe_io.pll_writes;
+        divider_writes = probe_io.divider_writes;
+        probe_io.configure_tree(tree);
+        if (probe_io.pll_writes != writes + 14
+                || probe_io.pll_value(p_node.f_fbdiv) != 50
+                || probe_io.pll_value(p_node.f_p) != 1
+                || probe_io.pll_value(p_node.f_r) != 2
+                || probe_io.unlocked_polls == 0 || !probe_io.lock_seen
+                || probe_io.divider_writes != divider_writes + 1 || probe_io.div_code != 6)
+            $fatal(1, "DW pair did not jointly program and lock before its R consumer");
+        writes = probe_io.pll_writes;
+        probe_io.configure_tree(tree);
+        if (probe_io.pll_writes != writes) $fatal(1, "unchanged DW pair was written again");
+        probe_io.bind_pll(p_node.f_r, "dw_r_narrow", 1, 0, 1);
+        rejected = new("DW dw_dual[left] and dw_dual[right] have no common encoding for both target frequencies");
+        uvm_report_cb::add(null, rejected);
+        probe_io.configure_tree(tree);
+        uvm_report_cb::delete(null, rejected);
+        if (rejected.caught != 1 || probe_io.pll_writes != writes)
+            $fatal(1, "DW pair did not reject a too-narrow R divider before writing");
+        probe_io.bind_pll(p_node.f_r, "dw_r_restored", 3, 2);
+        probe_io.delayed_lock = null;
+        probe_io.start_lock_on_write = null;
+        tree.prog_div.set_source("", tree.a);
     endtask
 
     task automatic check_configure_chain();
@@ -365,6 +417,7 @@ module clock_tree_register_probe;
         expect_program(57, 64, 2, 3);
         check_dw();
         check_configure_chain();
+        check_dw_pair();
         check_inno_pair();
         reject_invalid_build();
         $display("clock_tree_register_probe PASS: selectors, divide/bypass, PLL encoding, lock order and RAL slices");

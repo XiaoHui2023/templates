@@ -22,6 +22,7 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
     localparam int P_MAX = {{ plugin_value("pll_dw", "p_max", 7) }};
     localparam real FREQ_TOLERANCE = {{ plugin_value("pll_dw", "freq_tolerance", settings.period_tolerance) }};
     localparam int R_CODE = 4;
+    protected {{ settings.class_prefix }}pll_dw paired_output;
 
     // Initializes the synthesis and power control handles.
     function new(string name = "");
@@ -44,6 +45,25 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
 
     // Returns the lock-status field.
     virtual function {{ settings.class_prefix }}reg lock_reg(); return f_lock; endfunction
+
+    virtual function void set_output_peer(string key, {{ settings.class_prefix }}node_base peer);
+        super.set_output_peer(key, peer);
+        if (peer != this && !$cast(paired_output, peer))
+            `uvm_fatal("CLK_TREE", "DW PLL output peer type mismatch")
+    endfunction
+
+    virtual function {{ settings.class_prefix }}node_base configuration_owner();
+        if (paired_output != null && paired_output.configuration_is_bound())
+            return paired_output;
+        return this;
+    endfunction
+
+    virtual function activity_e default_output_activity(
+            output {{ settings.class_prefix }}node_base upstream);
+        if (configuration_owner() == this) return super.default_output_activity(upstream);
+        upstream = null;
+        return _resolved_active && paired_output.locked ? ACTIVITY_TOGGLING : ACTIVITY_AUTO;
+    endfunction
 
     // Requires the full synthesis and power control set.
     virtual function bit configuration_is_bound();
@@ -96,13 +116,92 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
         return feedback != 0 && best_error <= real'(freq) * FREQ_TOLERANCE;
     endfunction
 
+    // 在共享 VCO 频率下，求单路输出的最小相对误差。
+    protected function real best_postdiv(longint vco_hz, longint target_hz,
+                                         int max_code, output int best_code);
+        real best_error;
+        best_error = 1.0e30;
+        best_code = 0;
+        for (int code = 0; code <= max_code; code++) begin
+            real error;
+            error = real'(vco_hz) / (code + 1) / real'(target_hz) - 1.0;
+            if (error < 0.0) error = -error;
+            if (error < best_error) begin
+                best_error = error;
+                best_code = code;
+            end
+        end
+        return best_error;
+    endfunction
+
+    protected function bit solve_pair(output int feedback, output int p, output int r);
+        longint ref_hz;
+        int feedback_max, p_max, r_max;
+        real best_error;
+        feedback = 0;
+        p = 0;
+        r = 0;
+        if (source == null || freq <= 0 || paired_output.freq <= 0 || !configuration_is_bound())
+            return 1'b0;
+        ref_hz = longint'(source.clock_rate_hz());
+        feedback_max = binding_max(f_fbdiv, 10);
+        p_max = binding_max(f_p, 3);
+        r_max = binding_max(f_r, 3);
+        if (feedback_max > FBDIV_MAX) feedback_max = FBDIV_MAX;
+        if (p_max > P_MAX) p_max = P_MAX;
+        if (r_max > P_MAX) r_max = P_MAX;
+        if (feedback_max < 1 || p_max < 0 || r_max < 0 || ref_hz <= 0
+                || ref_hz > 64'sh7fff_ffff_ffff_ffff / feedback_max)
+            return 1'b0;
+        for (int fb = 1; fb <= feedback_max; fb++) begin
+            longint vco_hz;
+            real p_error, r_error, error;
+            int p_code, r_code;
+            vco_hz = ref_hz * fb;
+            if ((VCO_MIN_HZ > 0 && vco_hz < VCO_MIN_HZ)
+                    || (VCO_MAX_HZ > 0 && vco_hz > VCO_MAX_HZ)) continue;
+            p_error = best_postdiv(vco_hz, freq, p_max, p_code);
+            r_error = best_postdiv(vco_hz, paired_output.freq, r_max, r_code);
+            error = p_error > r_error ? p_error : r_error;
+            if (feedback == 0 || error < best_error) begin
+                feedback = fb;
+                p = p_code;
+                r = r_code;
+                best_error = error;
+            end
+        end
+        return feedback != 0 && best_error <= FREQ_TOLERANCE;
+    endfunction
+
+    protected function bit solve_registers(output int fb, output int p, output int r);
+        if (paired_output != null) return solve_pair(fb, p, r);
+        r = R_CODE;
+        return solve_output(fb, p);
+    endfunction
+
+    protected function bit pair_activity_agrees();
+        return paired_output == null || _resolved_active == paired_output._resolved_active;
+    endfunction
+
+    protected function string solve_error();
+        if (paired_output == null)
+            return $sformatf("DW %s has no legal encoding for the target frequency", get_name());
+        return $sformatf("DW %s and %s have no common encoding for both target frequencies",
+                         get_name(), paired_output.get_name());
+    endfunction
+
     virtual function void plan_configuration(
             {{ settings.class_prefix }}config_context context_h,
             {{ settings.class_prefix }}config_action target);
         int fb;
-        int p;
-        if (_resolved_active && !solve_output(fb, p)) begin
-            context_h.fail($sformatf("DW %s has no legal encoding for the target frequency", get_name()));
+        int p, r;
+        if (!pair_activity_agrees()) begin
+            context_h.fail($sformatf("DW %s and %s must share the final enabled state",
+                                     get_name(), paired_output.get_name()));
+            return;
+        end
+        if (_resolved_active && !solve_registers(fb, p, r)) begin
+            context_h.fail(solve_error());
             return;
         end
         super.plan_configuration(context_h, target);
@@ -112,9 +211,13 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
             {{ settings.class_prefix }}config_context context_h,
             {{ settings.class_prefix }}config_lease lease_h);
         int fb;
-        int p;
-        if (!_hardwired && (!lease_h.has_target || !_resolved_active) && !solve_output(fb, p)) begin
-            context_h.fail($sformatf("DW %s has no legal encoding for the target frequency", get_name()));
+        int p, r;
+        if (!_hardwired && paired_output != null && (!pair_activity_agrees() || !_resolved_active)) begin
+            context_h.fail($sformatf("DW %s cannot temporarily override shared PLL power", get_name()));
+            return;
+        end
+        if (!_hardwired && (!lease_h.has_target || !_resolved_active) && !solve_registers(fb, p, r)) begin
+            context_h.fail(solve_error());
             return;
         end
         super.plan_requirement(context_h, lease_h);
@@ -128,20 +231,20 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
         {{ settings.class_prefix }}reg fields[$];
         int values[$];
         int fb;
-        int p;
+        int p, r;
         int current;
         bit regs_match;
         configured = 1'b0;
         if (!configuration_is_bound()) return;
-        if (active && !solve_output(fb, p)) begin
-            `uvm_fatal("CLK_TREE", $sformatf("DW %s has no legal encoding for the target frequency", get_name()))
+        if (active && !solve_registers(fb, p, r)) begin
+            `uvm_fatal("CLK_TREE", solve_error())
             return;
         end
         fields = '{f_reset, f_pwron, f_shift, f_bypass, f_enr, f_enp};
         values = '{int'(!active), int'(active), 0, 0, int'(active), int'(active)};
         if (active) begin
             fields = {fields, f_fbdiv, f_prediv, f_divvcor, f_r, f_p, f_divvcop};
-            values = {values, fb, 0, 0, R_CODE, p, 0};
+            values = {values, fb, 0, 0, r, p, 0};
         end
         regs_match = 1'b1;
         foreach (fields[i]) begin
@@ -166,7 +269,7 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
         cfg.write_regs(fields, values);
         {{ settings.class_prefix }}time_domain::delay_ns(10000.0);
         fields = '{f_divvcor, f_r, f_p, f_divvcop};
-        values = '{0, R_CODE, p, 0};
+        values = '{0, r, p, 0};
         cfg.write_regs(fields, values);
         fields = '{f_enr, f_enp};
         values = '{1, 1};

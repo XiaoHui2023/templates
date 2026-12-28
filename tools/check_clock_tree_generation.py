@@ -365,7 +365,6 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
         ("single", {"outputs": ["o"]}, "one default"),
         ("dual", {"outputs": ["left"]}, "exactly two"),
         ("dual", {"pll_kind": ["INNO"]}, "pll_kind"),
-        ("dw_dual", {"regs": {"lock": "ctrl.lock"}}, "observation"),
         ("dw_dual", {"out_paths": {"wrong": "dut.clock"}}, "declared"),
         ("dw_dual", {"out_paths": {"left": "dut.same", "right": "dut.same"}}, "DUP_PLL_OUT_PATH"),
         ("dual", {"out_paths": {"left": "dut.same", "right": "dut.same"}}, "DUP_PLL_OUT_PATH"),
@@ -420,6 +419,34 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
         raise ValueError("invalid DW post-divider upper bound was not rejected")
     dw_roles = ("lock", "fbdiv", "prediv", "reset", "pwron", "shift", "bypass",
                 "divvcor", "r", "p", "divvcop", "enr", "enp")
+    dw_regs = {role: f"ctrl.dual_{role}" for role in dw_roles}
+    dw_pair = nodes["dw_dual"] | {"regs": dw_regs, "output_config": {
+        "left": {"freq": 600_000_000}, "right": {"freq": 400_000_000}}}
+    dw_nodes = nodes | {"dw_dual": dw_pair,
+                       "watch_dw": {"kind": "clk", "source": "dw_dual[right]"}}
+    run = render(executable, work, "dw-pair", data | {"nodes": dw_nodes})
+    if run.returncode:
+        raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+    dw_tree = read_output(work / "dw-pair")["node/base/tree.sv"]
+    for role in dw_roles:
+        binding = f".f_{role}.field = regmodel.ctrl.dual_{role};"
+        if dw_tree.count(binding) != 1 or f'dw_dual["left"]{binding}' not in dw_tree:
+            raise ValueError(f"programmable DW must bind {role} on P only")
+    if 'watch_dw.set_source("", dw_dual["right"]);' not in dw_tree:
+        raise ValueError("DW R output was not routed independently")
+    rejected_dw = (
+        ({"dw_dual": dw_pair | {"regs": {"lock": "ctrl.lock"}}}, "fbdiv"),
+        ({"dw_dual": dw_pair | {"source": None}}, "reference"),
+        ({"dw_dual": dw_pair | {"output_regs": {"right": {"p": "ctrl.other"}}}}, "one shared"),
+        ({"dw_dual": dw_pair | {"output_config": {
+            "left": {"freq": 600_000_000}, "right": {"enabled": 0}}}}, "same enabled"),
+        ({"other_dw": dw_pair | {"out_paths": {}}}, "CONTROL_OWNER_CONFLICT"),
+    )
+    for index, (changes, expected) in enumerate(rejected_dw):
+        run = render(executable, work, f"dw-pair-invalid-{index}", data | {"nodes": dw_nodes | changes})
+        message = (run.stdout + run.stderr).decode(errors="replace")
+        if not run.returncode or expected not in message:
+            raise ValueError(f"invalid DW pair did not report {expected!r}: {message}")
     first = nodes["single"] | {"source": "a", "regs": {role: f"ctrl.first_{role}" for role in dw_roles}}
     second = first | {"regs": {role: f"ctrl.second_{role}" for role in dw_roles}
                      | {"reset": first["regs"]["reset"]}}
@@ -430,7 +457,7 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
         if (not duplicate and run.returncode) or (
                 duplicate and (not run.returncode or "CONTROL_OWNER_CONFLICT" not in message)):
             raise ValueError(f"incorrect DW ownership decision: {message}")
-    return len(rejected) + 2 * len(retired) + len(alias_rejections) + len(bad_profiles) + 3
+    return len(rejected) + len(rejected_dw) + 2 * len(retired) + len(alias_rejections) + len(bad_profiles) + 3
 
 
 def main() -> None:

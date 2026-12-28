@@ -154,6 +154,7 @@ nodes:
 | clk_div_with_clken | `div` 或 `reg` | `rst`、`load` |
 | `pll` / `SC` | `lock`、`vocpd`、`postdivpd`、`dsmpd`、`pd`、`bypass`、`refdiv`、`postdiv2`、`postdiv1`、`fbdiv` | |
 | `pll2` / `INNO` | `lock`、`pd`、`postdiv1`、`refdiv`、`postdiv2`、`fbdiv` | |
+| `pll2` / `DW` | 与单路 DW 相同的整组字段，仅通过节点级 `regs` 绑定一次 | |
 | `pll` / `TCI` | `lock`、`bypass`、`pwrdn`、`reset`、`clkod`、`clkf`、`clkr`、`bwadj` | |
 | `pll` / `DW` | `lock`、`fbdiv`、`prediv`、`reset`、`pwron`、`shift`、`bypass`、`divvcor`、`r`、`p`、`divvcop`、`enr`、`enp` | |
 
@@ -259,9 +260,13 @@ settings:
 ```
 两个可编程 DW 节点不能同时绑定同一组 `fbdiv`、`lock`、`pwron` 和 `reset` 字段。生成器报告相冲突的两个节点，不自动合并图节点或重写输出引用。
 
-可编程 INNO 的两路使用不同的 `group_id`，其中一路匹配 `settings.plugin.pll_inno.primary_group`（默认 `"0"`）。两路共享锁定、供电、参考分频和反馈分频，各自绑定后分频。主组先配置，两路的最终开关状态必须一致。模板在写入前检查同一组公共分频参数能否在绑定字段的位宽内精确实现两路目标；无解时报错，不写入近似值。这是寄存器编码校验，不验证模拟工作范围。双路 DW 仅支持观测，不接受寄存器绑定。
+可编程 INNO 的两路使用不同的 `group_id`，其中一路匹配 `settings.plugin.pll_inno.primary_group`（默认 `"0"`）。两路共享锁定、供电、参考分频和反馈分频，各自绑定后分频。主组先配置，两路的最终开关状态必须一致。模板在写入前检查同一组公共分频参数能否在绑定字段的位宽内精确实现两路目标；无解时报错，不写入近似值。这是寄存器编码校验，不验证模拟工作范围。
 
 同一组 INNO 公共控制字段只能归一个 `pll2` 节点。该节点的两个输出仍分别连接和观测；生成器不会合并输出，也不会把两个独立节点自动合并。
+
+对于 DW，不填 `regs` 时保留原有固定频率观测用法。可编程节点需绑定一个参考时钟，并用节点级 `regs` 提供整组 DW 字段，不使用 `output_regs`。两个用户自定义的 `outputs` 按顺序对应 P、R；`output_config.<name>.freq` 可为两路设不同目标。两路共享开关状态，由 P 所代表的物理实例执行一次编程和锁定等待；两路下游都依赖这次锁定。同一组寄存器不得由另一个节点重复声明。
+
+双路 DW 沿用单路 DW 的固定 `prediv=0`、`divvcop=0`、`divvcor=0` 寄存器编码及寄存器写入顺序。联合搜索使用 `VCO = ref_hz * fbdiv`、`P = VCO / (p + 1)`、`R = VCO / (r + 1)`。器件范围和容差沿用 `settings.plugin.pll_dw`，其中 `p_max` 在双路模式同时限制两路后分频编码；求解还会分别考虑实际 `fbdiv`、`p`、`r` 字段位宽。两路都必须满足容差，否则在写入前报错，不回退到单路。
 
 ### 三路时钟选择
 
