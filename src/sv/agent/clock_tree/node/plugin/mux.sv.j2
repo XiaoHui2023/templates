@@ -19,13 +19,22 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
     {{ settings.class_prefix }}node_base to_source[int];
     int input_keys[$];
     {{ settings.class_prefix }}reg f_reg;
+    string external_sel;
+    string external_scan;
+    int scan_sel = -1;
+    protected int sampled_sel = -1;
+    protected int sampled_scan;
 
     constraint cst_mux {
         _resolved_sel >= 0;
         input_keys.size() > 0 -> _resolved_sel inside {input_keys};
         max_sel >= 0 -> _resolved_sel <= max_sel;
-        !(unfix_sel || sel < 0) -> sel == _resolved_sel;
-        _hardwired -> sel == _resolved_sel;
+        if (sampled_sel >= 0)
+            _resolved_sel == sampled_sel;
+        else {
+            !(unfix_sel || sel < 0) -> sel == _resolved_sel;
+            _hardwired -> sel == _resolved_sel;
+        }
     }
 
     constraint cst_resolve_active_from_src {
@@ -94,11 +103,32 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
     endfunction
 
     // Provides a selectable final input.
-    virtual function bit has_configuration(); return f_reg.is_bound(); endfunction
+    virtual function bit has_configuration(); return f_reg.is_bound() && !sampled_scan; endfunction
+
+    virtual function bit sample_external_controls(const ref int values[string]);
+        int selected;
+        sampled_scan = 0;
+        sampled_sel = -1;
+        if (external_scan != "" && !read_external_control(values, external_scan, 0, 1, sampled_scan))
+            return 1'b0;
+        if (sampled_scan)
+            sampled_sel = scan_sel;
+        else if (external_sel != "") begin
+            if (!read_external_control(values, external_sel, 0, 32'h7fff_ffff, selected))
+                return 1'b0;
+            sampled_sel = selected;
+        end
+        if (sampled_sel >= 0 && (!to_source.exists(sampled_sel) || to_source[sampled_sel] == null ||
+                (max_sel >= 0 && sampled_sel > max_sel))) begin
+            `uvm_error("CLK_TREE", $sformatf("%s: no source for selector %0d", get_name(), sampled_sel))
+            return 1'b0;
+        end
+        return 1'b1;
+    endfunction
 
     // Shares a selector field while preserving all logical input requirements.
     virtual function string availability_key();
-        if (!f_reg.is_bound()) return super.availability_key();
+        if (!has_configuration()) return super.availability_key();
         return $sformatf("mux-control:%0d:%0d:%0d", f_reg.field.get_inst_id(), f_reg.offset, f_reg.width);
     endfunction
 
@@ -120,7 +150,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
     virtual function activity_e default_output_activity(
             output {{ settings.class_prefix }}node_base upstream);
         int selection;
-        selection = _hardwired ? sel : applied_sel;
+        selection = sampled_sel >= 0 ? sampled_sel : (_hardwired ? sel : applied_sel);
         upstream = to_source.exists(selection) ? to_source[selection] : null;
         return ACTIVITY_AUTO;
     endfunction
@@ -147,7 +177,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
         uvm_queue#(int) state;
         int current_sel;
         applied_sel = -1;
-        if (!f_reg.is_bound())
+        if (!has_configuration())
             return;
         context_h.io.read_reg(f_reg, current_sel);
         state = new();
@@ -173,7 +203,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
         {{ settings.class_prefix }}config_lease old_input;
         {{ settings.class_prefix }}config_lease new_input;
         int current_sel;
-        if (!f_reg.is_bound())
+        if (!has_configuration())
             return;
         current_sel = observed_sel(context_h);
         if (current_sel == _resolved_sel)

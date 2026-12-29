@@ -9,6 +9,7 @@ class {{ settings.class_prefix }}clk_mux_3to3 extends {{ settings.class_prefix }
     {{ settings.class_prefix }}node_base input2;
     {{ settings.class_prefix }}reg f_reg;
     rand int _resolved_sel;
+    rand int effective_sel;
     rand int _selected_input;
     int sel = -1;
     int scan_sel = -1;
@@ -16,16 +17,23 @@ class {{ settings.class_prefix }}clk_mux_3to3 extends {{ settings.class_prefix }
     bit _hardwired;
     int shift;
     protected int applied_sel = -1;
+    string external_sel;
+    string external_scan;
+    protected int sampled_sel = -1;
+    protected int sampled_scan;
 
     constraint cst_mux {
         _resolved_sel inside {[0:63]};
-        if (scan_sel >= 0)
+        if (sampled_sel >= 0 && !sampled_scan)
+            _resolved_sel == sampled_sel;
+        else if (external_scan == "" && scan_sel >= 0)
             _resolved_sel == scan_sel;
         else if (_hardwired || (sel >= 0 && !unfix_sel))
-            _resolved_sel == sel;
+            _resolved_sel == (sampled_scan && external_sel != "" ? scan_sel : sel);
         shift != 0 -> _resolved_sel == controller._resolved_sel;
-        _selected_input == (((_resolved_sel >> shift) & 2) != 0
-            ? 2 : ((_resolved_sel >> shift) & 1));
+        effective_sel == (sampled_scan ? scan_sel : _resolved_sel);
+        _selected_input == (((effective_sel >> shift) & 2) != 0
+            ? 2 : ((effective_sel >> shift) & 1));
     }
     constraint cst_resolve_active_from_src {
 {%- for i in range(3) %}
@@ -97,7 +105,19 @@ class {{ settings.class_prefix }}clk_mux_3to3 extends {{ settings.class_prefix }
     endfunction
 
     virtual function bit has_configuration();
-        return controller == this && f_reg.is_bound();
+        return controller == this && f_reg.is_bound() && !sampled_scan;
+    endfunction
+
+    virtual function bit sample_external_controls(const ref int values[string]);
+        sampled_sel = -1;
+        sampled_scan = 0;
+        if (external_scan != "" && !read_external_control(values, external_scan, 0, 1, sampled_scan))
+            return 1'b0;
+        if (sampled_scan)
+            sampled_sel = scan_sel;
+        else if (external_sel != "" && !read_external_control(values, external_sel, 0, 63, sampled_sel))
+            return 1'b0;
+        return 1'b1;
     endfunction
 
     virtual function void collect_control_regs(output {{ settings.class_prefix }}reg regs[$]);
@@ -120,7 +140,12 @@ class {{ settings.class_prefix }}clk_mux_3to3 extends {{ settings.class_prefix }
     virtual function activity_e default_output_activity(output {{ settings.class_prefix }}node_base upstream);
         int packed_sel;
         int code;
-        packed_sel = _hardwired ? (scan_sel >= 0 ? scan_sel : sel) : controller.applied_sel;
+        if (sampled_sel >= 0)
+            packed_sel = sampled_sel;
+        else if (external_scan == "" && scan_sel >= 0)
+            packed_sel = scan_sel;
+        else
+            packed_sel = _hardwired ? sel : controller.applied_sel;
         code = (packed_sel >> shift) & 3;
         upstream = packed_sel < 0 ? null : input_at((code & 2) != 0 ? 2 : (code & 1));
         return ACTIVITY_AUTO;

@@ -116,6 +116,7 @@ class Node(BaseModel):
     )
     source: SourceValue = Field(default=None, description="默认或具名上游节点引用")
     outputs: List[str] = Field(default_factory=list, description="展开为数组实例的输出组")
+    output_aliases: Dict[str, str] = Field(default_factory=dict, description="上游输出引用别名到正式输出组")
     path: Optional[str] = Field(default=None, description="无功能端点的观测路径")
     in_path: Optional[str] = Field(default=None, description="默认输入端口路径")
     out_path: Optional[str] = Field(default=None, description="默认输出端口路径")
@@ -183,6 +184,10 @@ class Node(BaseModel):
         node._sv_plugin, config_type = resolve_plugin(node.kind, values)
         node._plugin_config = parse_plugin_config(config_type, values)
         node.outputs = node._plugin_config.normalize_outputs(node.outputs)
+        for alias, target in node.output_aliases.items():
+            require_port_key(alias, field="output_aliases")
+            if alias in node.outputs or target not in node.outputs:
+                raise ValueError(f"'output_aliases' {alias!r} -> {target!r} 必须指向已有输出组，且不可遮蔽正式名称")
         unknown_outputs = (node.output_config.keys() | node.output_regs.keys()) - set(node.outputs)
         if unknown_outputs:
             raise ValueError(f"输出组不存在: {sorted(unknown_outputs)!r}")
@@ -364,7 +369,7 @@ class Tree(BaseModel):
                     choices = ", ".join(repr(output) for output in outputs)
                     raise ValueError(f"节点 {name!r} 的 'source' {source.name!r} 必须指定输出组: {choices}")
                 if source.output and source.output not in outputs:
-                    raise ValueError(f"节点 {name!r} 的 source 输出不存在: {source.endpoint}")
+                    raise ValueError(f"节点 {name!r} 的 source 输出不存在: {source.endpoint}；可选输出: {outputs + list(peer.output_aliases)}")
             dependencies.add(name, *(source.name for source in sources))
         try:
             dependencies.prepare()
@@ -390,11 +395,19 @@ class Tree(BaseModel):
     @property
     def sv_sources_by_node(self) -> Dict[str, List[SourceRef]]:
         """返回各节点的连接，忽略指向排除节点的引用。"""
-        excluded = {name for name, node in self.nodes.items() if node.exclude}
-        return {
-            node.name: [source for source in node.sources if source.name not in excluded]
-            for node in self.nodes_ordered
-        }
+        result = {}
+        for node in self.nodes_ordered:
+            sources = []
+            for source in node.sources:
+                upstream = self.nodes.get(source.name)
+                if upstream is not None:
+                    if upstream.exclude:
+                        continue
+                    output = upstream.output_aliases.get(source.output, source.output)
+                    source = SourceRef(source.name, output, source.input_key)
+                sources.append(source)
+            result[node.name] = sources
+        return result
 
     @computed_field
     @property

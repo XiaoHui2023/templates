@@ -39,7 +39,7 @@ class SingleTciConfig(SingleOutput, PllTciConfig):
 class NamedOutputs:
     def normalize_outputs(self, outputs: list[str]) -> list[str]:
         if len(outputs) != 2:
-            raise ValueError("'pll2' requires exactly two named 'outputs'")
+            raise ValueError("'pll2' requires exactly two named 'outputs'; declare both outputs on one node")
         return outputs
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:

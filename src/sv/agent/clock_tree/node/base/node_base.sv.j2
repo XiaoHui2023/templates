@@ -222,6 +222,23 @@ class {{ settings.class_prefix }}node_base extends {{ settings.class_prefix }}ba
     endtask
     // Finalizes plugin state after register binding.
     virtual function void post_register_bind(); endfunction
+
+    virtual function bit sample_external_controls(const ref int values[string]);
+        return 1'b1;
+    endfunction
+
+    protected function bit read_external_control(const ref int values[string],
+            input string key, input int minimum, input int maximum, output int value);
+        if (!values.exists(key) || $isunknown(values[key]) ||
+                values[key] < minimum || values[key] > maximum) begin
+            `uvm_error("CLK_TREE", $sformatf(
+                "%s: missing or invalid external control %s (expected %0d..%0d)",
+                get_name(), key, minimum, maximum))
+            return 1'b0;
+        end
+        value = values[key];
+        return 1'b1;
+    endfunction
     // Registers a bound control slice once, including aliases from other nodes.
     function void bind_control_reg({{ settings.class_prefix }}reg field_h);
         foreach (control_regs[i])

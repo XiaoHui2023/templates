@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import Field
 
-from ..config import NodePluginConfig, require_registers
+from ..config import ExternalKey, NodePluginConfig, require_registers
 
 if TYPE_CHECKING:
     from ..base import Node
@@ -17,6 +17,8 @@ class ClkMux3To3Config(NodePluginConfig):
     sel: int | None = Field(default=None, ge=0, le=63)
     unfix_sel: bool | None = None
     scan_sel: int | None = Field(default=None, ge=0, le=63)
+    external_sel: ExternalKey | None = None
+    external_scan: ExternalKey | None = None
 
     def normalize_outputs(self, outputs: list[str]) -> list[str]:
         if outputs and set(outputs) != set(OUTPUTS):
@@ -30,13 +32,18 @@ class ClkMux3To3Config(NodePluginConfig):
             raise ValueError("'clk_mux_3to3' selector and register are shared, not per-output")
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
+        if self.external_sel is not None and (registers or self.sel is not None or self.unfix_sel):
+            raise ValueError("'external_sel' cannot be combined with 'sel', 'unfix_sel' or a register")
+        if self.external_scan is not None and self.scan_sel is None:
+            raise ValueError("'external_scan' requires 'scan_sel'")
+        scan_only = self.scan_sel is not None and self.external_scan is None
         if registers:
             require_registers(registers, ("reg",))
-            if self.scan_sel is not None:
+            if scan_only:
                 raise ValueError("'scan_sel' describes an external scan scenario; omit the programming binding")
-        elif (self.sel is None and self.scan_sel is None) or self.unfix_sel:
+        elif (self.sel is None and self.external_sel is None and not scan_only) or self.unfix_sel:
             raise ValueError("provide fixed 'sel' or 'scan_sel', or bind 'reg'")
-        if self.sel is not None and self.scan_sel is not None:
+        if scan_only and (self.sel is not None or self.external_sel is not None):
             raise ValueError("'sel' and 'scan_sel' describe different scenarios")
         return [("_hardwired", "1'b0" if registers else "1'b1")]
 

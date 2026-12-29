@@ -74,6 +74,22 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
     extern function void build({{ settings.class_regmodel or 'uvm_reg_block' }} regmodel = null);
     // Resolves requested state and applies node configuration.
     extern virtual task configure();
+
+    local int external_controls[string];
+
+    function void set_external_control(string key, int value);
+        external_controls[key] = value;
+    endfunction
+
+    function void clear_external_controls();
+        external_controls.delete();
+    endfunction
+
+    function bit resolve_configuration();
+        foreach (nodes[i])
+            if (!nodes[i].sample_external_controls(external_controls)) return 1'b0;
+        return randomize();
+    endfunction
 endclass
 
 function void {{ settings.class_prefix }}tree::build({{ settings.class_regmodel or 'uvm_reg_block' }} regmodel);
@@ -96,8 +112,10 @@ function void {{ settings.class_prefix }}tree::build({{ settings.class_regmodel 
     end
     foreach (nodes[i])
         nodes[i].post_register_bind();
-    if (!randomize())
+    if (!resolve_configuration()) begin
         `uvm_fatal("CLK_TREE", "build: tree randomize failed")
+        return;
+    end
     built = 1'b1;
 endfunction
 
@@ -106,8 +124,10 @@ task {{ settings.class_prefix }}tree::configure();
     {{ settings.class_prefix }}config_reg_core cfg;
 
     require_built("tree.configure");
-    if (!randomize())
+    if (!resolve_configuration()) begin
         `uvm_fatal("CLK_TREE", "tree.configure: tree randomize failed")
+        return;
+    end
     tools = new;
     cfg = new(tools);
     cfg.configure_tree(this);

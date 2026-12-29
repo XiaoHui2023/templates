@@ -100,17 +100,23 @@ def render(executable: str, work: Path, name: str, data: dict | Path) -> subproc
 
 
 def elaborate_routing(work: Path, uvm: Path) -> None:
+    ral = work / "fixture_ral.sv"
+    ral.write_text(PROBE_RAL, encoding="ascii")
+    elaborate(work / "pll-routing", uvm, "clock_tree_plugins_probe",
+              ("clock_tree_plugins_probe", "clock_tree_register_probe"), ral)
+
+
+def elaborate(output: Path, uvm: Path, probe: str, tops: tuple[str, ...], *sources: Path) -> None:
     from pyslang import DiagnosticEngine
     from pyslang.driver import Driver
 
-    ral = work / "fixture_ral.sv"
-    ral.write_text(PROBE_RAL, encoding="ascii")
-    command = ["slang", "--single-unit", "--allow-use-before-declare", "--top", "clock_tree_plugins_probe",
-               "--top", "clock_tree_register_probe",
+    command = ["slang", "--single-unit", "--allow-use-before-declare",
+               *(arg for top in tops for arg in ("--top", top)),
                "--timescale", "1ns/1ps", "-DUVM_NO_DPI", f'-I"{uvm.as_posix()}"',
-               f'"{(uvm / "uvm_pkg.sv").as_posix()}"', f'"{ral.as_posix()}"',
-               "-F", f'"{(work / "pll-routing/config.f").as_posix()}"',
-               f'"{(ROOT / "tools/clock_tree_plugins_probe.sv").as_posix()}"']
+               f'"{(uvm / "uvm_pkg.sv").as_posix()}"',
+               *(f'"{source.as_posix()}"' for source in sources),
+               "-F", f'"{(output / "config.f").as_posix()}"',
+               f'"{(ROOT / f"tools/{probe}.sv").as_posix()}"']
     driver = Driver()
     driver.addStandardArgs()
     if not driver.parseCommandLine(" ".join(command)) or not driver.processOptions() or not driver.parseAllSources():
@@ -119,9 +125,8 @@ def elaborate_routing(work: Path, uvm: Path) -> None:
     errors = [diag for diag in compilation.getAllDiagnostics() if diag.isError()]
     if errors:
         raise ValueError(DiagnosticEngine.reportAll(compilation.sourceManager, errors[:20]))
-    if {item.name for item in compilation.getRoot().topInstances} != {
-            "clock_tree_plugins_probe", "clock_tree_register_probe"}:
-        raise ValueError("both clock-tree fixtures must be elaborated")
+    if {item.name for item in compilation.getRoot().topInstances} != set(tops):
+        raise ValueError(f"clock-tree fixtures not elaborated: {tops}")
 
 
 def check_node_fields(executable: str, work: Path, data: dict, expected: dict[str, str]) -> int:
@@ -270,7 +275,10 @@ def check_divider_width(executable: str, work: Path) -> None:
             or "max_ratio = 64;" in divider):
         raise ValueError("divider solver ceiling must come from the bound field, not a fixed default")
     build = tree.partition("tree::build(")[2].partition("endfunction")[0]
-    if not 0 <= build.find("narrow.f_div.width = 3;") < build.find(".post_register_bind();") < build.find("randomize()"):
+    resolve = tree.partition("function bit resolve_configuration();")[2].partition("endfunction")[0]
+    if (not 0 <= build.find("narrow.f_div.width = 3;") < build.find(".post_register_bind();")
+            < build.find("resolve_configuration()")
+            or not 0 <= resolve.find(".sample_external_controls(") < resolve.find("randomize()")):
         raise ValueError("divider bind hook must run between register binding and solving")
 
 
@@ -460,6 +468,68 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
     return len(rejected) + len(rejected_dw) + 2 * len(retired) + len(alias_rejections) + len(bad_profiles) + 3
 
 
+def check_external_controls(executable: str, work: Path) -> int:
+    data = {"settings": {"direct_config": True}, "nodes": {
+        "root": {"kind": "source", "freq": 24_000_000},
+        "alternate": {"kind": "source", "freq": 12_000_000},
+        "route": {"kind": "clk_mux_3to3", "source": {
+            "0": "root", "1": "alternate", "2": "root"},
+            "output_aliases": {"0": "out0", "1": "out1", "2": "out2"},
+            "external_sel": "packed_selector", "external_scan": "scan", "scan_sel": 36},
+        "mux_scan": {"kind": "mux", "source": {"0": "root", "1": "route[2]"},
+                     "sel": 0, "external_scan": "scan", "scan_sel": 1},
+        "polarity": {"kind": "inv_mux", "source": {"0": "root", "1": "alternate"},
+                     "external_sel": "effective_polarity"},
+        "peripheral": {"kind": "eth_div", "source": "mux_scan",
+                       "external_ratio": "div_code", "external_scan": "scan"},
+        "with_enable": {"kind": "clk_div_with_clken", "source": "root", "ratio": 2,
+                        "output_aliases": {"enable_port": "hclken"}},
+        "enable_sink": {"kind": "clk", "source": "with_enable[enable_port]"},
+        "synth": {"kind": "pll2", "pll_kind": "DW", "source": "root",
+                  "outputs": ["clkoutp", "clkoutr"], "freq": 480_000_000,
+                  "output_config": {"clkoutr": {"freq": 240_000_000}},
+                  "output_aliases": {"p": "clkoutp", "r": "clkoutr"}},
+        "synth_sink": {"kind": "clk", "source": "synth[r]"},
+    }}
+    run = render(executable, work, "external-controls", data)
+    if run.returncode:
+        raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+    tree = read_output(work / "external-controls")["node/base/tree.sv"]
+    for witness in (
+        'mux_scan.set_source("1", route["out2"]);',
+        'route["out0"].external_sel = "packed_selector";',
+        'mux_scan.external_scan = "scan";',
+        'polarity.external_sel = "effective_polarity";',
+        'peripheral.external_ratio = "div_code";',
+        'enable_sink.set_source("", with_enable["hclken"]);',
+        'synth_sink.set_source("", synth["clkoutr"]);',
+    ):
+        if witness not in tree:
+            raise ValueError(f"外部控制生成缺少 {witness}")
+    rejected = (
+        ("route", {"output_aliases": {"0": "unknown"}}, "output_aliases"),
+        ("route", {"output_aliases": {"out2": "out2"}}, "output_aliases"),
+        ("route", {"sel": 0}, "cannot be combined"),
+        ("mux_scan", {"scan_sel": 2}, "has no selectable source"),
+        ("polarity", {"external_sel": "signal[0]"}, "external_sel"),
+        ("peripheral", {"ratio": 2}, "be combined with fixed"),
+        ("peripheral", {"scan_mode": True}, "'scan_mode'"),
+    )
+    for index, (name, patch, diagnostic) in enumerate(rejected):
+        nodes = data["nodes"].copy()
+        nodes[name] = nodes[name] | patch
+        run = render(executable, work, f"external-invalid-{index}", {"nodes": nodes})
+        message = (run.stdout + run.stderr).decode(errors="replace")
+        if run.returncode == 0 or diagnostic not in message:
+            raise ValueError(f"{name}: expected {diagnostic!r}, got {message}")
+    if uvm_dir := os.environ.get("CLOCK_TREE_UVM_SRC"):
+        probe = "clock_tree_external_controls_probe"
+        ral = work / "fixture_ral.sv"
+        ral.write_text(PROBE_RAL, encoding="ascii")
+        elaborate(work / "external-controls", Path(uvm_dir).resolve(), probe, (probe,), ral)
+    return len(rejected)
+
+
 def main() -> None:
     executable = renderer()
     workspace = ROOT / ".agent-tmp"
@@ -506,6 +576,7 @@ def main() -> None:
         check_divider_width(executable, work)
         rejected_graph = check_graph(executable, work)
         rejected_routing = check_pll_and_routing(executable, work)
+        rejected_controls = check_external_controls(executable, work)
         probe_output = os.environ.get("CLOCK_TREE_PROBE_OUTPUT")
         if probe_output:
             destination = Path(probe_output)
@@ -517,7 +588,7 @@ def main() -> None:
                       "sv_elaborated": bool(os.environ.get("CLOCK_TREE_UVM_SRC")),
                       "profiles": {name: len(products) for name, products in results.items()},
                       "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields
-                      + rejected_external + rejected_graph + rejected_routing}))
+                      + rejected_external + rejected_graph + rejected_routing + rejected_controls}))
 
 
 if __name__ == "__main__":

@@ -93,6 +93,7 @@ nodes:
 | `expected_activity` | `auto` / `static` / `toggling` | 由插件决定 | 覆盖低功耗配置后的 route 输出活动预期；同一节点的各展开实例共用。 |
 | `source` | `str` / `dict[str, str]` | | 前级引用；前级声明输出组时写 `节点[输出组]`。 |
 | `outputs` | `list[str]` | `[]` | 输出组。 |
+| `output_aliases` | `dict[str, str]` | `{}` | 下游 `source` 引用别名到正式输出组，不新增输出或 owner。 |
 | `path` | `str` | | 信号测量路径。 |
 | `in_path`、`out_path` | `str` | | 默认输入、输出路径。 |
 | `in_paths`、`out_paths` | `dict[str, str]` | `{}` | 具名端口路径。 |
@@ -109,12 +110,12 @@ nodes:
 | --- | --- |
 | `source`、`source_pad` | `freq` |
 | `pll`、`pll2` | `pll_kind` 选择实现；`freq`、`enabled`；INNO 还支持 `group_id` |
-| `clk_mux_3to3` | `sel`、`unfix_sel`、`scan_sel`，共享打包选择字段 |
-| `eth_div` | `ratio`、`unfix_ratio`、`scan_mode` |
+| `clk_mux_3to3` | `sel`、`unfix_sel`、`scan_sel`、`external_sel`、`external_scan`，共享打包选择字段 |
+| `eth_div` | `ratio`、`unfix_ratio`、`scan_mode`、`external_ratio`、`external_scan` |
 | `clk` | `freq`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_freq`、`unfix_enabled` |
 | `cell` | `cell_kind`、`freq`、`enabled` |
 | `gate` | `open`、`unfix_open`、`fix_open`、`fix_close` |
-| `mux`、`inv_mux` | `max_sel`、`sel`、`unfix_sel` |
+| `mux`、`inv_mux` | `max_sel`、`sel`、`unfix_sel`、`external_sel`、`external_scan`、`scan_sel` |
 | `div_div` | `ratio`、`unfix_ratio` |
 | `div_div_r`、`div_dto` | `ratio`、`unfix_ratio` |
 | `clk_div_with_clken` | `ratio`、`unfix_ratio`，ratio 为 2、3、4 或 6 |
@@ -224,6 +225,12 @@ nodes:
 
 多输出节点用 `output_config` 覆盖指定输出组，未覆盖的字段沿用节点顶层值。
 
+`output_aliases` 只用于下游 `source`，例如在上游指定
+`output_aliases: {"0": out0, "2": out2}` 后，下游可写 `source: route[2]`。
+编号别名在 YAML 中用引号。别名必须直接指向已有输出组，不能覆盖正式名称或串接别名。
+`outputs`、`out_paths`、`output_config`、`output_regs` 仍使用正式名称。
+同一个物理 PLL 只声明一个可编程节点；各消费者引用该节点的正式输出组或别名，不重复绑定独占字段。
+
 ### PLL
 
 `kind: pll` 是单路，省略 `outputs`，`pll_kind` 选 `DW`、`SC` 或 `TCI`。
@@ -281,6 +288,25 @@ settings:
 
 `eth_div` 接收一个默认 `source`，只有一个时钟输出。显式 `ratio` 为实际分频比（1 到 64），不是编码；绑定 `regs.div` 时写入六位 `ratio - 1`。编码 0 旁路输入。外部模式已经确定时，可只写 `ratio`，不绑定寄存器；扫描场景可单独写 `scan_mode: true`，按直通检查。
 寄存器方式不合成复位或加载脉冲，不自动驱动扫描控制，不解析外部的模式表达式。使能脉冲不是时钟输出。
+
+### 外部控制采样
+
+`external_sel`、`external_scan`、`external_ratio` 是由测试平台提供采样值的键，
+不是 HDL 路径、表达式或寄存器名。测试平台先驱动或观测实际信号，再把值写入树的采样表：
+
+```systemverilog
+tree.clear_external_controls();
+tree.set_external_control("scan", 0);
+tree.set_external_control("route_code", observed_route_code);
+tree.set_external_control("div_code", observed_div_code);
+tree.build(); // 首次构建；后续更新采样表后使用 tree.configure()
+```
+
+- `mux` 和 `inv_mux` 的 `external_sel` 是现有 `source` 的数字键，稀疏键不重新编号。组合控制用其最终选择值。扫描覆盖同时配置 `external_scan` 与 `scan_sel`。
+- `clk_mux_3to3.external_sel` 和 `scan_sel` 是同一种六位打包值。省略 `external_scan` 时，原有仅用 `scan_sel` 描述固定扫描场景的方式仍有效。
+- `eth_div.external_ratio` 是六位原始编码；例如 19 表示除以 20。扫描为 1 时旁路。原有固定 `scan_mode` 与 `external_scan` 互斥。
+- 外部普通选择或分频与同一节点的固定值、RAL 编程互斥；扫描覆盖可以叠加到固定、外部或 RAL 模式。扫描激活时无需普通外部值，不编程被覆盖的寄存器字段。
+- `build()`、`configure()` 都在求解前读取采样表，不驱动 DUT。缺失、X/Z、越界或选中不存在的输入均报错。采样值保留至覆盖或清空；模式变更后重新采样，并在本次配置和检查完成前保持对应信号稳定。
 
 ### clk_div_with_clken
 

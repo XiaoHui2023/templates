@@ -100,7 +100,10 @@ def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[tuple[st
                 signature = tuple((key, identity[key]) for key in sorted(identity))
                 other = owners.setdefault(signature, node.name)
                 if other != node.name:
-                    raise ValueError(f"CONTROL_OWNER_CONFLICT: 节点 {other!r} 和 {node.name!r} 共用同一物理配置")
+                    raise ValueError(
+                        f"CONTROL_OWNER_CONFLICT: 节点 {other!r} 和 {node.name!r} 共用同一物理配置；"
+                        "同一器件只声明一个可编程节点，下游引用该节点的输出组"
+                    )
     groups: dict[tuple[str, Optional[int], Optional[int]], list[RegBindingRow]] = {}
     by_path: dict[str, list[RegBindingRow]] = {}
     for row in rows:

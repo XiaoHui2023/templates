@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from pydantic import Field
 
-from ..config import NodePluginConfig, NodePluginSettings, require_registers
+from ..config import ExternalKey, NodePluginConfig, NodePluginSettings, require_registers
+
+if TYPE_CHECKING:
+    from ..base import Node
 
 
 class MuxSettings(NodePluginSettings):
@@ -18,14 +23,28 @@ class MuxConfig(NodePluginConfig):
     max_sel: int | None = Field(default=None, ge=0, description="source 键集合的可选选择上限")
     sel: int | None = Field(default=None, ge=0, description="目标输入选择值")
     unfix_sel: bool | None = Field(default=None, description="解除选择值固定约束")
+    external_sel: ExternalKey | None = None
+    external_scan: ExternalKey | None = None
+    scan_sel: int | None = Field(default=None, ge=0)
+
+    def validate_node(self, node: Node, input_keys: set[str]) -> None:
+        if self.scan_sel is None:
+            return
+        keys = {"0" if key == "" else key for key in input_keys}
+        if str(self.scan_sel) not in keys or (self.max_sel is not None and self.scan_sel > self.max_sel):
+            raise ValueError(f"'scan_sel' {self.scan_sel} has no selectable source on node {node.name!r}")
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查可编程选择或固定选择的配置。"""
         values = []
+        if self.external_sel is not None and (registers or self.sel is not None or self.unfix_sel):
+            raise ValueError("'external_sel' cannot be combined with 'sel', 'unfix_sel' or a register")
+        if (self.external_scan is None) != (self.scan_sel is None):
+            raise ValueError("'external_scan' and 'scan_sel' must be supplied together")
         if registers:
             require_registers(registers, ("reg",))
         else:
-            if self.sel is None or self.unfix_sel:
+            if (self.sel is None and self.external_sel is None) or self.unfix_sel:
                 raise ValueError("缺少 'reg'；固定选择需要填写 'sel'，且不能解除固定")
             values.append(("_hardwired", "1'b1"))
         if self.sel is not None and self.unfix_sel is None:

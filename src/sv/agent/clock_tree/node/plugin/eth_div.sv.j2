@@ -5,13 +5,19 @@ class {{ settings.class_prefix }}eth_div extends {{ settings.class_prefix }}rati
     `uvm_object_utils({{ settings.class_prefix }}eth_div)
     {{ settings.class_prefix }}reg f_div;
     bit scan_mode;
+    string external_ratio;
+    string external_scan;
+    rand int _programmed_ratio;
+    protected int sampled_ratio;
+    protected int sampled_scan;
 
     constraint cst_ratio {
-        _resolved_ratio inside {[1:64]};
-        if (scan_mode)
-            _resolved_ratio == 1;
-        else if (_hardwired || (!unfix_ratio && ratio > 0))
-            _resolved_ratio == ratio;
+        _programmed_ratio inside {[1:64]};
+        if (external_ratio != "" && !sampled_scan)
+            _programmed_ratio == sampled_ratio;
+        else if (ratio > 0 && (_hardwired || !unfix_ratio))
+            _programmed_ratio == ratio;
+        _resolved_ratio == (scan_mode || sampled_scan ? 1 : _programmed_ratio);
     }
 
     function new(string name = "");
@@ -25,15 +31,28 @@ class {{ settings.class_prefix }}eth_div extends {{ settings.class_prefix }}rati
             `uvm_fatal("CLK_TREE", "eth_div requires a six-bit divisor binding")
     endfunction
 
-    virtual function bit has_configuration(); return f_div.is_bound(); endfunction
+    virtual function bit has_configuration(); return f_div.is_bound() && !sampled_scan; endfunction
     virtual function bit requires_observed_descendant(); return 1'b0; endfunction
+
+    virtual function bit sample_external_controls(const ref int values[string]);
+        int code;
+        sampled_scan = 0;
+        if (external_scan != "" && !read_external_control(values, external_scan, 0, 1, sampled_scan))
+            return 1'b0;
+        if (!sampled_scan && external_ratio != "") begin
+            if (!read_external_control(values, external_ratio, 0, 63, code))
+                return 1'b0;
+            sampled_ratio = code + 1;
+        end
+        return 1'b1;
+    endfunction
 
     virtual task apply_configuration(
             input {{ settings.class_prefix }}node_config_api cfg, output bit configured);
         int current;
         real input_hz;
         configured = 1'b0;
-        if (!f_div.is_bound()) return;
+        if (!has_configuration()) return;
         cfg.read_reg(f_div, current);
         if (current == _resolved_ratio - 1) return;
         input_hz = source == null ? 0.0 : source.clock_rate_hz();
