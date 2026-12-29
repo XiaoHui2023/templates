@@ -20,11 +20,6 @@ class EthDivConfig(DividerConfig):
     external_scan: ExternalKey | None = None
     register_roles = ("div",)
 
-    def normalize_outputs(self, outputs: list[str]) -> list[str]:
-        if outputs:
-            raise ValueError("'eth_div' has one clock output; the enable pulse is not a clock")
-        return outputs
-
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         if input_keys != {""}:
             raise ValueError("'eth_div' requires one upstream clock in 'source'")

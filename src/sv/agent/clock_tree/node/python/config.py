@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, ClassVar
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
 if TYPE_CHECKING:
     from .base import Node
@@ -60,6 +60,7 @@ class NodePluginConfig(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
     exclusive_control_roles: ClassVar[tuple[str, ...]] = ()
+    output_ports: ClassVar[tuple[str, ...]] = ()
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         """Check plugin-specific topology and output override rules."""
@@ -78,17 +79,6 @@ class NodePluginConfig(BaseModel):
             list[tuple[str, str]]: 需要补充的成员赋值
         """
         return []
-
-    def normalize_outputs(self, outputs: list[str]) -> list[str]:
-        """返回插件支持的输出组。
-
-        Args:
-            outputs: 用户声明的输出组
-
-        Returns:
-            list[str]: 校验后的输出组，默认保持原值
-        """
-        return outputs
 
     def port_paths_for_output(
             self, output: str, ports: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
@@ -127,6 +117,22 @@ class NodePluginSettings(BaseModel):
     """节点插件声明的全局设置字段。"""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class OutputSettings(NodePluginSettings):
+    """Project-wide port names, in fixed hardware channel order."""
+
+    output_ports: ClassVar[tuple[str, ...]]
+    outputs: tuple[ExternalKey, ...] | None = None
+
+    @field_validator("outputs")
+    @classmethod
+    def validate_output_names(cls, names: tuple[str, ...] | None) -> tuple[str, ...]:
+        if names is None or len(names) != len(cls.output_ports) or len(set(names)) != len(names):
+            raise ValueError(f"'outputs' requires {len(cls.output_ports)} distinct names in channel order")
+        if "default" in names:
+            raise ValueError("'default' is reserved for the unnamed port")
+        return names
 
 
 class OpaqueNodePluginSettings(NodePluginSettings):

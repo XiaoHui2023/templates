@@ -92,7 +92,6 @@ nodes:
 | `exclude` | `bool` | `false` | 排除该节点，不生成实例、接口和寄存器绑定。 |
 | `expected_activity` | `auto` / `static` / `toggling` | 由插件决定 | 覆盖低功耗配置后的 route 输出活动预期；同一节点的各展开实例共用。 |
 | `source` | `str` / `dict[str, str]` | | 前级引用；前级声明输出组时写 `节点[输出组]`。 |
-| `outputs` | `list[str]` | `[]` | 输出组。 |
 | `output_aliases` | `dict[str, str]` | `{}` | 下游 `source` 引用别名到正式输出组，不新增输出或 owner。 |
 | `path` | `str` | | 信号测量路径。 |
 | `in_path`、`out_path` | `str` | | 默认输入、输出路径。 |
@@ -225,16 +224,36 @@ nodes:
 
 多输出节点用 `output_config` 覆盖指定输出组，未覆盖的字段沿用节点顶层值。
 
-`output_aliases` 只用于下游 `source`，例如在上游指定
-`output_aliases: {"0": out0, "2": out2}` 后，下游可写 `source: route[2]`。
-编号别名在 YAML 中用引号。别名必须直接指向已有输出组，不能覆盖正式名称或串接别名。
-`outputs`、`out_paths`、`output_config`、`output_regs` 仍使用正式名称。
-同一个物理 PLL 只声明一个可编程节点；各消费者引用该节点的正式输出组或别名，不重复绑定独占字段。
+### 输出端口
+
+单输出节点用 `source: node` 引用。插件没有声明端口名时，按固定顺序用 `source: node[0]`、`source: node[1]` 引用；例如双路 PLL 和三路选择器。插件已声明名字时使用实际名字，例如 `source: divider[hclk]`，不会自动提供数字别名。
+
+节点不得填写 `outputs` 或 `output`。项目器件接口先于模板更新时，可在 `settings.plugin.<插件>.outputs` 按通道顺序统一覆盖名字；每个使用该插件输出契约的节点都采用这组名字。覆盖只能改名，不能改变路数或调换实际通道。
+
+| 配置作用域 | 默认输出 | 通道顺序 |
+| --- | --- | --- |
+| `settings.plugin.pll_inno.outputs` | `0`、`1` | INNO 两路 |
+| `settings.plugin.pll_dw.outputs` | `0`、`1` | DW 双路 P、R；单路不受影响 |
+| `settings.plugin.clk_mux_3to3.outputs` | `0`、`1`、`2` | 打包选择字段的低、中、高两位 |
+| `settings.plugin.clk_div_with_clken.outputs` | `clk_arm_core`、`hclk`、`hclken` | 核心、总线、使能 |
+
+`out_paths`、`output_config`、`output_regs` 按当前正式输出键填写；YAML 的数字键写成字符串，如 `"1"`。为旧下游引用保留名字时，`output_aliases` 只把旧引用指向现有输出，不改变正式键，不能遮蔽正式键或增加端口。
+
+迁移旧节点时，删除节点的 `outputs`，按原顺序更新下游 `source` 和按输出键配置的字段。原三路 `out0/out1/out2` 按顺序迁移为 `0/1/2`；未覆盖名字时，双路 PLL 的第二项迁移到 `1`。
+
+例如，同一项目的所有 INNO 实例需要暂时使用 `fast` 和 `slow` 时，在项目设置中填写一次，下游改用 `pll_audio[slow]`：
+
+```yaml
+settings:
+  plugin:
+    pll_inno:
+      outputs: [fast, slow]
+```
 
 ### PLL
 
 `kind: pll` 是单路，省略 `outputs`，`pll_kind` 选 `DW`、`SC` 或 `TCI`。
-`kind: pll2` 是双路，必须声明两个具名 `outputs`，`pll_kind` 选 `INNO` 或 `DW`。
+`kind: pll2` 是双路，默认输出为 `0`、`1`，`pll_kind` 选 `INNO` 或 `DW`。
 下游通过 `name[output]` 连线，物理观测路径使用同名 `out_paths`。可以只观测一路或不提供观测路径；如果两路都提供路径，两条路径必须不同。两路频率各自指定，单位 Hz。
 
 ```yaml
@@ -242,10 +261,9 @@ nodes:
   pll_audio:
     kind: pll2
     pll_kind: INNO
-    outputs: [fast, slow]
     freq: 480000000
     output_config:
-      slow:
+      "1":
         freq: 240000000
 ```
 
@@ -271,14 +289,14 @@ settings:
 
 同一组 INNO 公共控制字段只能归一个 `pll2` 节点。该节点的两个输出仍分别连接和观测；生成器不会合并输出，也不会把两个独立节点自动合并。
 
-对于 DW，不填 `regs` 时保留原有固定频率观测用法。可编程节点需绑定一个参考时钟，并用节点级 `regs` 提供整组 DW 字段，不使用 `output_regs`。两个用户自定义的 `outputs` 按顺序对应 P、R；`output_config.<name>.freq` 可为两路设不同目标。两路共享开关状态，由 P 所代表的物理实例执行一次编程和锁定等待；两路下游都依赖这次锁定。同一组寄存器不得由另一个节点重复声明。
+对于 DW，不填 `regs` 时保留原有固定频率观测用法。可编程节点需绑定一个参考时钟，并用节点级 `regs` 提供整组 DW 字段，不使用 `output_regs`。输出位置 0、1 始终对应 P、R；`output_config.<name>.freq` 可为两路设不同目标。两路共享开关状态，由 P 所代表的物理实例执行一次编程和锁定等待；两路下游都依赖这次锁定。同一组寄存器不得由另一个节点重复声明。
 
 双路 DW 沿用单路 DW 的固定 `prediv=0`、`divvcop=0`、`divvcor=0` 寄存器编码及寄存器写入顺序。联合搜索使用 `VCO = ref_hz * fbdiv`、`P = VCO / (p + 1)`、`R = VCO / (r + 1)`。器件范围和容差沿用 `settings.plugin.pll_dw`，其中 `p_max` 在双路模式同时限制两路后分频编码；求解还会分别考虑实际 `fbdiv`、`p`、`r` 字段位宽。两路都必须满足容差，否则在写入前报错，不回退到单路。
 
 ### 三路时钟选择
 
 `clk_mux_3to3` 的 `source` 必须有三个编号键 `"0"`、`"1"`、`"2"`。输出固定为
-`out0`、`out1`、`out2`，可通过 `out_paths` 分别绑定，下游例如写 `select_bus[out1]`。
+`0`、`1`、`2`，可通过 `out_paths` 分别绑定，下游例如写 `select_bus[1]`。
 三路分别使用 `sel[1:0]`、`sel[3:2]`、`sel[5:4]`。每路 `00` 选输入 0，`01` 选输入 1，`10` 和 `11` 都选输入 2。
 例如 `sel: 36`（二进制 `10_01_00`）使三路分别选 0、1、2。
 
@@ -327,7 +345,7 @@ nodes:
     ratio: 3
 ```
 
-三个输出名固定，无需填写 outputs。clk_arm_core 直通输入，hclk 和 hclken 共用分频。div 绑定四位字段，rst 和 load 可省略；仅有分频字段时也可使用 reg。全局 `settings.plugin.clk_div_with_clken` 支持 `reg_high_means_reset` 和 `settle_ns`，默认分别为 false 和 200。
+默认使用三个具名输出；下游用对应名字引用。clk_arm_core 直通输入，hclk 和 hclken 共用分频。div 绑定四位字段，rst 和 load 可省略；仅有分频字段时也可使用 reg。全局 `settings.plugin.clk_div_with_clken` 支持 `reg_high_means_reset` 和 `settle_ns`，默认分别为 false 和 200。
 
 | 编码 | 分频比 |
 | --- | --- |

@@ -182,7 +182,9 @@ class Models(BaseModel):
     @computed_field
     @property
     def tree(self) -> Tree:
-        return self._cached("tree", lambda: Tree(nodes=self.nodes))
+        return self._cached("tree", lambda: Tree.model_validate(
+            {"nodes": self.nodes}, context={"plugin": self.settings.plugin}
+        ))
 
     @computed_field
     @property

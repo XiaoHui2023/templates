@@ -2,14 +2,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pydantic import PrivateAttr
-
 from reg_paths import parse_reg_path
 
 from ..config import NodePluginConfig
-from ._families import PllConfig, PllSettings
+from ._families import DualPllOutputSettings, PllSettings
 from .pll_dw import PllDwConfig, PllDwSettings
-from .pll_inno import PllInnoConfig
+from .pll_inno import PllInnoConfig, PllInnoSettings
 from .pll_sc import PllScConfig, PllScSettings
 from .pll_tci import PllTciConfig
 
@@ -17,34 +15,10 @@ if TYPE_CHECKING:
     from ..base import Node
 
 
-class SingleOutput:
-    def normalize_outputs(self, outputs: list[str]) -> list[str]:
-        if outputs:
-            raise ValueError("'pll' has one default output; omit 'outputs'")
-        return outputs
-
-
-class SingleDwConfig(SingleOutput, PllDwConfig):
-    pass
-
-
-class SingleScConfig(SingleOutput, PllScConfig):
-    pass
-
-
-class SingleTciConfig(SingleOutput, PllTciConfig):
-    pass
-
-
-class NamedOutputs:
-    def normalize_outputs(self, outputs: list[str]) -> list[str]:
-        if len(outputs) != 2:
-            raise ValueError("'pll2' requires exactly two named 'outputs'; declare both outputs on one node")
-        return outputs
+class DualOutputs:
+    output_ports = DualPllOutputSettings.output_ports
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
-        if not node.out_paths.keys() <= set(node.outputs):
-            raise ValueError("'pll2' 'out_paths' must name declared 'outputs'")
         left, right = node.outputs
         if left in node.out_paths and node.out_paths[left] == node.out_paths.get(right):
             raise ValueError(f"DUP_PLL_OUT_PATH: outputs {left!r} and {right!r} use the same observation path")
@@ -68,7 +42,7 @@ class NamedOutputs:
         return result
 
 
-class DualInnoConfig(NamedOutputs, PllInnoConfig):
+class DualInnoConfig(DualOutputs, PllInnoConfig):
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         super().validate_node(node, input_keys)
         left, right = node.outputs
@@ -100,12 +74,9 @@ class DualInnoConfig(NamedOutputs, PllInnoConfig):
         return super().binding_assignments(registers)
 
 
-class DualDwConfig(NamedOutputs, PllDwConfig):
-    _primary: str | None = PrivateAttr(default=None)
-
+class DualDwConfig(DualOutputs, PllDwConfig):
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         super().validate_node(node, input_keys)
-        self._primary = node.outputs[0]
         if node.output_regs:
             raise ValueError("DW 'pll2' uses one shared 'regs' mapping, not 'output_regs'")
         if not node.regs and not node.reg:
@@ -120,14 +91,14 @@ class DualDwConfig(NamedOutputs, PllDwConfig):
             raise ValueError("enabled DW 'pll2' requires a positive frequency for each output")
 
     def owns_register_bindings(self, output: str) -> bool:
-        return output == self._primary
+        return output == self.output_ports[0]
 
 
 _VARIANTS: dict[str, dict[str, tuple[str, type[NodePluginConfig]]]] = {
     "pll": {
-        "DW": ("pll_dw", SingleDwConfig),
-        "SC": ("pll_sc", SingleScConfig),
-        "TCI": ("pll_tci", SingleTciConfig),
+        "DW": ("pll_dw", PllDwConfig),
+        "SC": ("pll_sc", PllScConfig),
+        "TCI": ("pll_tci", PllTciConfig),
     },
     "pll2": {
         "DW": ("pll_dw", DualDwConfig),
@@ -146,4 +117,4 @@ def resolve_variant(kind: str, values: dict[str, object]) -> tuple[str, type[Nod
 
 KIND_RESOLVERS = dict.fromkeys(_VARIANTS, resolve_variant)
 INTERNAL_KINDS = {implementation for variants in _VARIANTS.values() for implementation, _ in variants.values()}
-PLUGIN_SETTINGS = {"pll": PllSettings, "pll_dw": PllDwSettings, "pll_sc": PllScSettings}
+PLUGIN_SETTINGS = {"pll": PllSettings, "pll_dw": PllDwSettings, "pll_sc": PllScSettings, "pll_inno": PllInnoSettings}

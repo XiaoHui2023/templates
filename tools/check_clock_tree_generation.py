@@ -1,11 +1,13 @@
-"""Verify that the optional config entry leaves the full clock tree unchanged."""
+"""Check clock-tree generation, with a small compile check for routine changes."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from check_template_pruning import ROOT, renderer
@@ -106,17 +108,21 @@ def elaborate_routing(work: Path, uvm: Path) -> None:
               ("clock_tree_plugins_probe", "clock_tree_register_probe"), ral)
 
 
-def elaborate(output: Path, uvm: Path, probe: str, tops: tuple[str, ...], *sources: Path) -> None:
+def elaborate(output: Path, uvm: Path, probe: str | Path, tops: tuple[str, ...], *sources: Path,
+              filelist_name: str = "config.f") -> None:
     from pyslang import DiagnosticEngine
-    from pyslang.driver import Driver
+    try:
+        from pyslang import Driver
+    except ImportError:
+        from pyslang.driver import Driver
 
+    probe_path = ROOT / f"tools/{probe}.sv" if isinstance(probe, str) else probe
     command = ["slang", "--single-unit", "--allow-use-before-declare",
                *(arg for top in tops for arg in ("--top", top)),
                "--timescale", "1ns/1ps", "-DUVM_NO_DPI", f'-I"{uvm.as_posix()}"',
                f'"{(uvm / "uvm_pkg.sv").as_posix()}"',
                *(f'"{source.as_posix()}"' for source in sources),
-               "-F", f'"{(output / "config.f").as_posix()}"',
-               f'"{(ROOT / f"tools/{probe}.sv").as_posix()}"']
+               "-F", f'"{(output / filelist_name).as_posix()}"', f'"{probe_path.as_posix()}"']
     driver = Driver()
     driver.addStandardArgs()
     if not driver.parseCommandLine(" ".join(command)) or not driver.processOptions() or not driver.parseAllSources():
@@ -147,7 +153,7 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
         (("'frequence'", "已停用", "'freq'"), {"freq": 12_000_000, "frequence": 12_000_000}),
         (("'unfix_frequence'", "已停用", "'unfix_freq'"), {"unfix_frequence": True}),
         (("'output_config'", "'frequence'", "已停用", "'freq'"),
-         {"output_config": {"leaf": {"frequence": 12_000_000}}}),
+         {"output_config": {"1": {"frequence": 12_000_000}}}),
         ((".path",), {"path": ["dut", "clk"]}),
         (("'notes'",), {"output_config": {"leaf": {"notes": ["bringup"]}}}),
     )
@@ -164,9 +170,9 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
 
 def check_graph(executable: str, work: Path) -> int:
     settings = {"strict_kinds": True, "direct_config": True, "class_regmodel": "regmodel_t"}
-    root = {"kind": "source", "freq": 24_000_000, "outputs": ["core", "bus"]}
-    mux = {"kind": "mux", "sel": 2, "source": {"2": "root[core]", "5": "root[bus]"}}
-    leaf = {"kind": "clk", "source": "root[core]", "path": "dut.clk"}
+    root = {"freq": 24_000_000, "kind": "pll2", "pll_kind": "INNO"}
+    mux = {"kind": "mux", "sel": 2, "source": {"2": "root[0]", "5": "root[1]"}}
+    leaf = {"kind": "clk", "source": "root[0]", "path": "dut.clk"}
     nodes = {"root": root, "sel_node": mux, "leaf": leaf}
     cyclic = (
         {"leaf": leaf | {"source": "leaf"}},
@@ -178,7 +184,7 @@ def check_graph(executable: str, work: Path) -> int:
         if not result.returncode or not all(token in output for token in ("'source'", "成环:", "ValidationError")):
             raise ValueError(f"expected final graph cycle: {output}")
 
-    external = nodes | {"external": {"kind": "my_sv_plugin", "source": "root[bus]"}}
+    external = nodes | {"external": {"kind": "my_sv_plugin", "source": "root[1]"}}
     for name, graph in (("opaque-plain", external),
                         ("opaque-metadata", external | {"external": external["external"] |
                             {"notes": [{"k": None}], "stray-field": 123, "name": "ignored"}})):
@@ -193,9 +199,9 @@ def check_graph(executable: str, work: Path) -> int:
 
 def check_external_graph(executable: str, work: Path) -> int:
     settings = {"class_regmodel": "regmodel_t", "strict_kinds": True, "kind_aliases": {"clock_leaf": "clk"}}
-    root = {"kind": "source", "freq": 24000000, "outputs": ["out"]}
-    sink = {"kind": "clock_leaf", "source": "ref/axi[out]", "path": "dut.leaf"}
-    select = {"kind": "mux", "source": {"1": "ref/axi[out]"}, "sel": 1}
+    root = {"kind": "pll2", "pll_kind": "INNO", "freq": 24000000}
+    sink = {"kind": "clock_leaf", "source": "ref/axi[0]", "path": "dut.leaf"}
+    select = {"kind": "mux", "source": {"1": "ref/axi[0]"}, "sel": 1}
     nodes = {"ref/axi": root, "cpu/leaf": sink, "selector": select}
     config = work / "external.yaml"
     (work / "external-source.json").write_text(json.dumps({"ref/axi": root}), encoding="utf-8")
@@ -208,8 +214,8 @@ def check_external_graph(executable: str, work: Path) -> int:
     products = read_output(work / "external")
     tree = products["node/base/tree.sv"]
     if ('clk_tree_clk cpu_leaf;' not in tree or '"cpu/leaf"' not in tree
-            or 'cpu_leaf.set_source("", ref_axi["out"]);' not in tree
-            or 'selector.set_source("1", ref_axi["out"]);' not in tree
+            or 'cpu_leaf.set_source("", ref_axi["0"]);' not in tree
+            or 'selector.set_source("1", ref_axi["0"]);' not in tree
             or 'selector.set_source("0",' in tree or "selector.sel = 1;" not in tree
             or "cpu_leaf_tap_default" not in products["connect.sv"]):
         raise ValueError("external graph lost a source, logical name, plugin, or interface")
@@ -219,7 +225,7 @@ def check_external_graph(executable: str, work: Path) -> int:
         ("source", nodes | {"cpu/leaf": sink | {"source": "ref/axi[missing]"}}),
         ("必须指定输出组", nodes | {"cpu/leaf": sink | {"source": "ref/axi"}}),
         ("'gate'", nodes | {"gate": {"kind": "gate", "control_connections": {"enable": "reg.x"}}}),
-        ("'sel'，且不能解除固定", nodes | {"selector": {"kind": "mux", "source": {"1": "ref/axi[out]"}}}),
+        ("'sel'，且不能解除固定", nodes | {"selector": {"kind": "mux", "source": {"1": "ref/axi[0]"}}}),
     )
     for i, (field, candidate) in enumerate(invalid):
         result = render(executable, work, f"invalid-external-{i}", {"settings": settings, "nodes": candidate})
@@ -284,15 +290,15 @@ def check_divider_width(executable: str, work: Path) -> None:
 
 def check_pll_and_routing(executable: str, work: Path) -> int:
     selector = {"kind": "clk_mux_3to3", "source": {"0": "a", "1": "b", "2": "c"},
-                "sel": 36, "out_paths": {"out0": "dut.a", "out1": "dut.b", "out2": "dut.c"}}
-    dual = {"kind": "pll2", "pll_kind": "INNO", "source": "a", "outputs": ["left", "right"],
+                "sel": 36, "out_paths": {"0": "dut.a", "1": "dut.b", "2": "dut.c"}}
+    dual = {"kind": "pll2", "pll_kind": "INNO", "source": "a",
             "output_config": {"left": {"freq": 480_000_000}, "right": {"freq": 240_000_000}}}
     nodes = {key: {"kind": "source", "freq": rate}
              for key, rate in zip("abc", (24_000_000, 30_000_000, 48_000_000))}
     nodes.update({
         "pick": selector,
-        "fixed_div": {"kind": "eth_div", "source": "pick[out1]", "ratio": 20},
-        "scan_div": {"kind": "eth_div", "source": "pick[out2]", "scan_mode": True},
+        "fixed_div": {"kind": "eth_div", "source": "pick[1]", "ratio": 20},
+        "scan_div": {"kind": "eth_div", "source": "pick[2]", "scan_mode": True},
         "prog_div": {"kind": "eth_div", "source": "a", "regs": {"div": "ctrl.div[5:0]"}},
         "prog_pick": (selector | {"reg": "ctrl.select[5:0]", "unfix_sel": True, "out_paths": {}}),
         "single": {"kind": "pll", "pll_kind": "DW", "freq": 96_000_000},
@@ -302,10 +308,10 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
         "dw_dual": dual | {"pll_kind": "DW", "out_paths": {"left": "dut.left", "right": "dut.right"}},
         "watch": {"kind": "clk", "source": "dual[right]"},
     })
-    dw_profile = {"vco_min_hz": 1_200_000_000, "vco_max_hz": 3_200_000_000, "freq_tolerance": 0.02,
+    dw_profile = {"outputs": ["left", "right"], "vco_min_hz": 1_200_000_000, "vco_max_hz": 3_200_000_000, "freq_tolerance": 0.02,
                   "fbdiv_max": 200, "p_max": 3}
     data = {"settings": {"strict_kinds": True, "direct_config": True, "class_regmodel": "fixture_ral",
-                         "plugin": {"pll_dw": dw_profile}},
+                         "plugin": {"pll_dw": dw_profile, "pll_inno": {"outputs": ["left", "right"]}}},
             "nodes": nodes}
     result = render(executable, work, "pll-routing", data)
     if result.returncode:
@@ -320,10 +326,11 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
         'pll_inno dual[string];', 'pll_dw dw_dual[string];',
         'dual["left"].freq = 480000000;', 'dual["right"].freq = 240000000;',
         'watch.set_source("", dual["right"]);',
-        'fixed_div.set_source("", pick["out1"]);', 'scan_div.set_source("", pick["out2"]);',
+        'fixed_div.set_source("", pick["1"]);', 'scan_div.set_source("", pick["2"]);',
         'scan_div.scan_mode = 1\'b1;', 'fixed_div.ratio = 20;',
-        'pick["out2"].set_output_peer("out0", pick["out0"]);',
-        'prog_pick["out0"].f_reg.field = regmodel.ctrl.select;',
+        'pick["2"].set_output_peer("0", pick["0"]);',
+        'dual["left"].output_name = "0";', 'dual["right"].output_name = "1";',
+        'prog_pick["0"].f_reg.field = regmodel.ctrl.select;',
         'prog_div.f_div.width = 6;',
         'if (prog_div.f_div.effective_width() == 0)',
     ):
@@ -347,7 +354,7 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
     right = {role: f"ctrl.right_{role}" for role in left}
     groups = {"left": {"freq": 480_000_000, "group_id": "0"},
               "right": {"freq": 240_000_000, "group_id": "1"}}
-    paired = dual | {"outputs": ["right", "left"], "regs": common, "output_config": groups,
+    paired = dual | {"regs": common, "output_config": groups,
                      "output_regs": {"left": left, "right": right}}
     run = render(executable, work, "inno-pair", data | {"nodes": nodes | {"dual": paired}})
     if run.returncode:
@@ -370,17 +377,17 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
             raise ValueError(f"incorrect INNO ownership decision: {message}")
     rejected = (
         ("single", {"pll_kind": "INNO"}, "pll_kind"),
-        ("single", {"outputs": ["o"]}, "one default"),
-        ("dual", {"outputs": ["left"]}, "exactly two"),
+        ("single", {"outputs": ["o"]}, "settings.plugin"),
+        ("dual", {"outputs": ["left"]}, "settings.plugin"),
         ("dual", {"pll_kind": ["INNO"]}, "pll_kind"),
-        ("dw_dual", {"out_paths": {"wrong": "dut.clock"}}, "declared"),
+        ("dw_dual", {"out_paths": {"wrong": "dut.clock"}}, "'wrong'"),
         ("dw_dual", {"out_paths": {"left": "dut.same", "right": "dut.same"}}, "DUP_PLL_OUT_PATH"),
         ("dual", {"out_paths": {"left": "dut.same", "right": "dut.same"}}, "DUP_PLL_OUT_PATH"),
         ("watch", {"source": "dual"}, "'left'"),
         ("pick", {"source": {"1": "b", "2": "c"}}, "'source' keys"),
         ("pick", {"sel": 64}, "equal to 63"),
         ("pick", {"sel": None}, "provide fixed"),
-        ("pick", {"output_config": {"out0": {"sel": 1}}}, "per-output"),
+        ("pick", {"output_config": {"0": {"sel": 1}}}, "per-output"),
         ("fixed_div", {"ratio": 65}, "equal to 64"),
         ("fixed_div", {"source": None}, "upstream"),
         ("scan_div", {"regs": {"div": "ctrl.div"}}, "external"),
@@ -417,11 +424,11 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
     bad_profiles = (dw_profile | {"vco_min_hz": 3_300_000_000},
                     {key: value for key, value in dw_profile.items() if key != "vco_max_hz"})
     for index, profile in enumerate(bad_profiles):
-        candidate = data | {"settings": data["settings"] | {"plugin": {"pll_dw": profile}}}
+        candidate = data | {"settings": data["settings"] | {"plugin": {"pll_dw": profile, "pll_inno": {"outputs": ["left", "right"]}}}}
         run = render(executable, work, f"dw-invalid-profile-{index}", candidate)
         if not run.returncode or b"VCO" not in run.stdout + run.stderr:
             raise ValueError("invalid DW VCO settings were not rejected")
-    candidate = data | {"settings": data["settings"] | {"plugin": {"pll_dw": dw_profile | {"p_max": 8}}}}
+    candidate = data | {"settings": data["settings"] | {"plugin": {"pll_dw": dw_profile | {"p_max": 8}, "pll_inno": {"outputs": ["left", "right"]}}}}
     run = render(executable, work, "dw-invalid-p-max", candidate)
     if not run.returncode or b"p_max" not in run.stdout + run.stderr:
         raise ValueError("invalid DW post-divider upper bound was not rejected")
@@ -469,12 +476,12 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
 
 
 def check_external_controls(executable: str, work: Path) -> int:
-    data = {"settings": {"direct_config": True}, "nodes": {
+    data = {"settings": {"direct_config": True, "plugin": {
+        "pll_dw": {"outputs": ["clkoutp", "clkoutr"]}}}, "nodes": {
         "root": {"kind": "source", "freq": 24_000_000},
         "alternate": {"kind": "source", "freq": 12_000_000},
         "route": {"kind": "clk_mux_3to3", "source": {
             "0": "root", "1": "alternate", "2": "root"},
-            "output_aliases": {"0": "out0", "1": "out1", "2": "out2"},
             "external_sel": "packed_selector", "external_scan": "scan", "scan_sel": 36},
         "mux_scan": {"kind": "mux", "source": {"0": "root", "1": "route[2]"},
                      "sel": 0, "external_scan": "scan", "scan_sel": 1},
@@ -486,7 +493,7 @@ def check_external_controls(executable: str, work: Path) -> int:
                         "output_aliases": {"enable_port": "hclken"}},
         "enable_sink": {"kind": "clk", "source": "with_enable[enable_port]"},
         "synth": {"kind": "pll2", "pll_kind": "DW", "source": "root",
-                  "outputs": ["clkoutp", "clkoutr"], "freq": 480_000_000,
+                  "freq": 480_000_000,
                   "output_config": {"clkoutr": {"freq": 240_000_000}},
                   "output_aliases": {"p": "clkoutp", "r": "clkoutr"}},
         "synth_sink": {"kind": "clk", "source": "synth[r]"},
@@ -496,8 +503,8 @@ def check_external_controls(executable: str, work: Path) -> int:
         raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
     tree = read_output(work / "external-controls")["node/base/tree.sv"]
     for witness in (
-        'mux_scan.set_source("1", route["out2"]);',
-        'route["out0"].external_sel = "packed_selector";',
+        'mux_scan.set_source("1", route["2"]);',
+        'route["0"].external_sel = "packed_selector";',
         'mux_scan.external_scan = "scan";',
         'polarity.external_sel = "effective_polarity";',
         'peripheral.external_ratio = "div_code";',
@@ -508,17 +515,17 @@ def check_external_controls(executable: str, work: Path) -> int:
             raise ValueError(f"外部控制生成缺少 {witness}")
     rejected = (
         ("route", {"output_aliases": {"0": "unknown"}}, "output_aliases"),
-        ("route", {"output_aliases": {"out2": "out2"}}, "output_aliases"),
-        ("route", {"sel": 0}, "cannot be combined"),
+        ("route", {"output_aliases": {"2": "2"}}, "output_aliases"),
+        ("route", {"sel": 0}, "combined"),
         ("mux_scan", {"scan_sel": 2}, "has no selectable source"),
         ("polarity", {"external_sel": "signal[0]"}, "external_sel"),
-        ("peripheral", {"ratio": 2}, "be combined with fixed"),
+        ("peripheral", {"ratio": 2}, "combined"),
         ("peripheral", {"scan_mode": True}, "'scan_mode'"),
     )
     for index, (name, patch, diagnostic) in enumerate(rejected):
         nodes = data["nodes"].copy()
         nodes[name] = nodes[name] | patch
-        run = render(executable, work, f"external-invalid-{index}", {"nodes": nodes})
+        run = render(executable, work, f"external-invalid-{index}", data | {"nodes": nodes})
         message = (run.stdout + run.stderr).decode(errors="replace")
         if run.returncode == 0 or diagnostic not in message:
             raise ValueError(f"{name}: expected {diagnostic!r}, got {message}")
@@ -530,10 +537,131 @@ def check_external_controls(executable: str, work: Path) -> int:
     return len(rejected)
 
 
+def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None = None) -> int:
+    xtal = {"kind": "source", "freq": 24_000_000}
+    pll = {"kind": "pll2", "pll_kind": "INNO", "source": "xtal", "freq": 480_000_000}
+    mux = {"kind": "clk_mux_3to3", "source": {"0": "xtal", "1": "inno[0]", "2": "dw[1]"}, "sel": 36}
+    divider = {"kind": "clk_div_with_clken", "source": "xtal", "ratio": 2}
+    nodes = {"xtal": xtal, "inno": pll, "dw": pll | {"pll_kind": "DW"},
+             "mux": mux, "other": mux, "divider": divider,
+             "sink": {"kind": "clk", "source": "mux[2]"},
+             "enable": {"kind": "clk", "source": "divider[hclken]"}}
+    defaults = {"class_regmodel": "regmodel_t"}
+    run = render(executable, work, "default-output-ports", {"settings": defaults, "nodes": nodes})
+    if run.returncode:
+        raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+    tree = read_output(work / "default-output-ports")["node/base/tree.sv"]
+    for line in ('mux["2"].set_source("1", inno["0"]);',
+                 'other["2"].set_source("2", dw["1"]);',
+                 'sink.set_source("", mux["2"]);',
+                 'enable.set_source("", divider["hclken"]);'):
+        if line not in tree:
+            raise ValueError(f"Default output contract lost {line}")
+
+    settings = defaults | {"plugin": {"clk_mux_3to3": {"outputs": ["route_a", "route_b", "route_c"]},
+                           "clk_div_with_clken": {"outputs": ["core", "bus", "valid"]}}}
+    custom = nodes | {
+        "mux": mux | {"out_paths": {"route_c": "dut.route_c"}},
+        "divider": divider | {"out_paths": {"valid": "dut.valid"}},
+        "sink": nodes["sink"] | {"source": "other[route_c]"},
+        "enable": nodes["enable"] | {"source": "divider[valid]"},
+    }
+    run = render(executable, work, "project-output-ports", {"settings": settings, "nodes": custom})
+    if run.returncode:
+        raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+    products = read_output(work / "project-output-ports")
+    tree = products["node/base/tree.sv"]
+    for line in ('mux["route_c"].output_name = "2";',
+                 'other["route_c"].set_output_peer("0", other["route_a"]);',
+                 'sink.set_source("", other["route_c"]);',
+                 'enable.set_source("", divider["valid"]);',
+                 'divider["valid"].output_name = "hclken";',
+                 'divider["valid"].set_output_peer("hclk", divider["bus"]);'):
+        if line not in tree:
+            raise ValueError(f"Project output override changed or lost {line}")
+    if "mux_route_c_out_default" not in products["connect.sv"] or "divider_valid_out_default" not in products["connect.sv"]:
+        raise ValueError("Project output names lost their observation paths")
+
+    rejected = (
+        ({"nodes": nodes | {"xtal": xtal | {"outputs": []}}}, "settings.plugin"),
+        ({"nodes": nodes | {"mux": mux | {"output": "2"}}}, "settings.plugin"),
+        ({"settings": {"plugin": {"clk_mux_3to3": {"outputs": ["a", "b"]}}}, "nodes": nodes}, "distinct"),
+    )
+    if basic_uvm is not None:
+        ral = work / "fixture_ral.sv"
+        ral.write_text("import uvm_pkg::*;\ntypedef uvm_reg_block regmodel_t;\n", encoding="ascii")
+        probe = work / "output_smoke.sv"
+        probe.write_text("""module dut;
+    logic route_c, valid;
+    clk_tree_tree_interface clock_if();
+    clk_tree_tree tree;
+    initial begin
+        tree = new();
+        tree.build(null);
+        clk_tree_connect(clock_if, tree);
+    end
+endmodule
+""", encoding="ascii")
+        for profile in ("default-output-ports", "project-output-ports"):
+            elaborate(work / profile, basic_uvm, probe, ("dut",), ral, filelist_name="all.f")
+    else:
+        rejected += (
+            ({"nodes": nodes | {"enable": nodes["enable"] | {"source": "divider[2]"}}}, "hclken"),
+            ({"nodes": nodes | {"sink": nodes["sink"] | {"source": "mux[3]"}}}, "mux[3]"),
+            ({"settings": settings, "nodes": nodes}, "route_"),
+            ({"settings": {"plugin": {"pll_dw": {"outputs": ["p", "p"]}}}, "nodes": nodes}, "distinct"),
+            ({"settings": {"plugin": {"source": {"outputs": ["x"]}}}, "nodes": nodes}, "override"),
+        )
+    for index, (data, diagnostic) in enumerate(rejected):
+        name = f"bad-output-contract-{index}"
+        run = render(executable, work, name, data)
+        message = (run.stdout + run.stderr).decode(errors="replace")
+        if not run.returncode or diagnostic not in message or (work / name / "node/base/tree.sv").exists():
+            raise ValueError(f"output contract did not reject {diagnostic!r}: {message}")
+    return len(rejected)
+
+
+def staged_clock_tree() -> bool:
+    def paths(*args: str) -> set[str]:
+        raw = subprocess.check_output(["git", *args, "-z"], cwd=ROOT)
+        return {path for path in raw.decode("utf-8").split("\0")
+                if (path.startswith(FAMILY + "/") and not path.endswith(".md"))
+                or path == "tools/check_clock_tree_generation.py"}
+
+    staged = paths("diff", "--cached", "--name-only")
+    if staged and (unstaged := paths("diff", "--name-only") | paths("ls-files", "--others", "--exclude-standard")):
+        raise ValueError(f"Clock-tree checks must use staged sources: {', '.join(sorted(unstaged))}")
+    return bool(staged)
+
+
+def basic_toolchain() -> Path:
+    local = ROOT / ".codex/toolchain.local.json"
+    config = json.loads(local.read_text(encoding="utf-8")) if local.is_file() else {}
+    slang_path = os.environ.get("CLOCK_TREE_PYSLANG_PATH") or config.get("clock_tree_pyslang_path")
+    if slang_path:
+        sys.path.insert(0, str(Path(slang_path).resolve()))
+    uvm = os.environ.get("CLOCK_TREE_UVM_SRC") or config.get("clock_tree_uvm_src")
+    if not uvm or not (Path(uvm) / "uvm_pkg.sv").is_file():
+        raise ValueError("Set CLOCK_TREE_UVM_SRC or clock_tree_uvm_src in .codex/toolchain.local.json")
+    return Path(uvm).resolve()
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--basic", action="store_true", help="generate and elaborate two small fixtures; no simulation")
+    parser.add_argument("--staged", action="store_true", help="only run when clock-tree changes are staged")
+    args = parser.parse_args()
+    if args.staged and not staged_clock_tree():
+        return
     executable = renderer()
     workspace = ROOT / ".agent-tmp"
     workspace.mkdir(exist_ok=True)
+    if args.basic:
+        with tempfile.TemporaryDirectory(prefix="clock-tree-basic-", dir=workspace) as directory:
+            rejected = check_output_contract(executable, Path(directory), basic_uvm=basic_toolchain())
+        print(json.dumps({"passed": True, "profile": "basic", "sv_elaborated": True,
+                          "fixtures": 2, "rejected_controls": rejected}))
+        return
     results = {}
     with tempfile.TemporaryDirectory(prefix="clock-tree-generation-", dir=workspace) as directory:
         work = Path(directory)
@@ -555,16 +683,16 @@ def main() -> None:
                 "settings": {"class_regmodel": "regmodel_t", "direct_config": enabled},
                 "nodes": {"root": {"kind": "source", "freq": 24000000},
                           "sink": {"kind": "clk", "source": "root", "path": "dut.clk",
-                                   "freq": 12_000_000, "outputs": ["leaf"],
-                                   "output_config": {"leaf": {"freq": 6_000_000}}}},
+                                   "freq": 12_000_000},
+                          "outputs_probe": {"kind": "pll2", "pll_kind": "INNO",
+                                            "freq": 12_000_000, "output_config": {"1": {"freq": 6_000_000}}}},
             }
             run = render(executable, work, name, data)
             if run.returncode:
                 raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
             results[name] = read_output(work / name)
             tree = results[name]["node/base/tree.sv"]
-            for assignment in ("root.freq = 24000000;", 'sink["leaf"].freq = 6000000;',
-                               'sink["leaf"].enabled = 1;'):
+            for assignment in ("root.freq = 24000000;", 'outputs_probe["1"].freq = 6000000;', 'sink.enabled = 1;'):
                 if assignment not in tree:
                     raise ValueError(f"{name} did not generate {assignment}")
             if any("frequence" in content for file, content in results[name].items()
@@ -577,6 +705,7 @@ def main() -> None:
         rejected_graph = check_graph(executable, work)
         rejected_routing = check_pll_and_routing(executable, work)
         rejected_controls = check_external_controls(executable, work)
+        rejected_outputs = check_output_contract(executable, work)
         probe_output = os.environ.get("CLOCK_TREE_PROBE_OUTPUT")
         if probe_output:
             destination = Path(probe_output)
@@ -588,7 +717,7 @@ def main() -> None:
                       "sv_elaborated": bool(os.environ.get("CLOCK_TREE_UVM_SRC")),
                       "profiles": {name: len(products) for name, products in results.items()},
                       "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields
-                      + rejected_external + rejected_graph + rejected_routing + rejected_controls}))
+                      + rejected_external + rejected_graph + rejected_routing + rejected_controls + rejected_outputs}))
 
 
 if __name__ == "__main__":

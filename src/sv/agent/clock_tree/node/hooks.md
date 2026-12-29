@@ -8,10 +8,10 @@
 | --- | --- |
 | `binding_assignments(registers)` | 校验当前输出组的寄存器，返回额外SV成员赋值 |
 | `sv_assignments()` | 返回显式属性对应的SV成员赋值 |
-| `normalize_outputs(outputs)` | 校验或补充输出组 |
+| `output_ports` | 插件声明内部通道及顺序；无明确名字的多路端口使用数字字符串。节点不得定义输出组 |
 | `validate_node(node, input_keys)` | 只校验当前节点和实际保留的输入键，不修改拓扑 |
 | `port_paths_for_output(output, ports)` | 为当前输出组分配输入、输出和测量端口 |
-| `owns_register_bindings(output)` | 默认每组各自绑定；单一物理控制者可只为自己的输出生成绑定 |
+| `owns_register_bindings(output)` | 默认每组各自绑定；接收插件内部通道键，单一物理控制者只为自己的通道生成绑定 |
 | `register_encoding(role, access)` | 返回稳态控制编码表达式；reset、load等触发字段返回None |
 
 新增全局设置时继承 NodePluginSettings，向 `PLUGIN_SETTINGS` 登记作用域。模板通过 `plugin_value` 读取回退值；十进制容差用 `plugin_fraction` 转成整数分子、分母。

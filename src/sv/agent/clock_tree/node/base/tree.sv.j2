@@ -41,7 +41,7 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
         {{ access }}.expected_activity = {{ settings.class_prefix }}node_base::ACTIVITY_{{ node.expected_activity | upper }};
 {%- endif %}
 {%- if output %}
-        {{ access }}.output_name = "{{ output }}";
+        {{ access }}.output_name = "{{ node.output_roles[output] }}";
 {%- endif %}
 {%- for field, value in node.sv_assignments_by_output[output] %}
         {{ access }}.{{ field }} = {{ value }};
@@ -51,7 +51,7 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 {%- for node in tree.nodes_ordered if node.output_groups %}
 {%- for output in node.output_groups %}
 {%- for peer in node.output_groups %}
-        {{ node.sv_access_by_output[output] }}.set_output_peer("{{ peer }}", {{ node.sv_access_by_output[peer] }});
+        {{ node.sv_access_by_output[output] }}.set_output_peer("{{ node.output_roles[peer] }}", {{ node.sv_access_by_output[peer] }});
 {%- endfor %}
 {%- endfor %}
 {%- endfor %}

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import TypeAlias
 
-from .config import NodePluginConfig, NodePluginSettings, OpaqueNodePluginSettings
+from .config import NodePluginConfig, NodePluginSettings, OpaqueNodePluginSettings, OutputSettings
 from .plugins.cell import CellConfig
 from .plugins.clk import ClkConfig
-from .plugins.clk_mux_3to3 import ClkMux3To3Config
+from .plugins.clk_mux_3to3 import ClkMux3To3Config, ClkMux3To3Settings
 from .plugins.eth_div import EthDivConfig
 from .plugins.clk_div_with_clken import ClkDivWithClkenConfig, ClkDivWithClkenSettings
 from .plugins.div_div import DivDivConfig, DivDivSettings
@@ -44,6 +44,7 @@ PLUGIN_CONFIGS: dict[str, PluginConfigType] = {
 
 PLUGIN_SETTINGS: dict[str, PluginSettingsType] = {
     "mux": MuxSettings,
+    "clk_mux_3to3": ClkMux3To3Settings,
     "clk_div_with_clken": ClkDivWithClkenSettings,
     "divider": DividerSettings,
     "div_div": DivDivSettings,
@@ -88,4 +89,6 @@ def parse_plugin_config(
 def parse_plugin_settings(scope: str, values: dict[str, object]) -> NodePluginSettings:
     """按显式注册表校验一个插件全局设置作用域。"""
     settings_type = PLUGIN_SETTINGS.get(scope, OpaqueNodePluginSettings)
+    if "outputs" in values and not issubclass(settings_type, OutputSettings):
+        raise ValueError(f"plugin {scope!r} does not support an outputs override")
     return settings_type.model_validate(values)

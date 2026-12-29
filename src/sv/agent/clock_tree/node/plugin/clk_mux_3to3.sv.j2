@@ -73,7 +73,7 @@ class {{ settings.class_prefix }}clk_mux_3to3 extends {{ settings.class_prefix }
 
     virtual function void set_output_peer(string key, {{ settings.class_prefix }}node_base peer);
         super.set_output_peer(key, peer);
-        if (key == "out0") begin
+        if (key == "0") begin
             if (!$cast(controller, peer))
                 `uvm_fatal("CLK_TREE", "invalid clk_mux_3to3 controller")
             f_reg = controller.f_reg;
@@ -82,9 +82,9 @@ class {{ settings.class_prefix }}clk_mux_3to3 extends {{ settings.class_prefix }
 
     virtual function void post_register_bind();
         case (output_name)
-            "out0": shift = 0;
-            "out1": shift = 2;
-            "out2": shift = 4;
+            "0": shift = 0;
+            "1": shift = 2;
+            "2": shift = 4;
             default: `uvm_fatal("CLK_TREE", "invalid clk_mux_3to3 output")
         endcase
         if (controller == null)

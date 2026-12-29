@@ -4,26 +4,26 @@ from typing import TYPE_CHECKING
 
 from pydantic import Field
 
-from ..config import ExternalKey, NodePluginConfig, require_registers
+from ..config import ExternalKey, NodePluginConfig, OutputSettings, require_registers
 
 if TYPE_CHECKING:
     from ..base import Node
 
-OUTPUTS = ("out0", "out1", "out2")
+OUTPUTS = ("0", "1", "2")
 INPUTS = {"0", "1", "2"}
 
 
+class ClkMux3To3Settings(OutputSettings):
+    output_ports = OUTPUTS
+
+
 class ClkMux3To3Config(NodePluginConfig):
+    output_ports = OUTPUTS
     sel: int | None = Field(default=None, ge=0, le=63)
     unfix_sel: bool | None = None
     scan_sel: int | None = Field(default=None, ge=0, le=63)
     external_sel: ExternalKey | None = None
     external_scan: ExternalKey | None = None
-
-    def normalize_outputs(self, outputs: list[str]) -> list[str]:
-        if outputs and set(outputs) != set(OUTPUTS):
-            raise ValueError(f"'clk_mux_3to3' outputs must be {OUTPUTS!r}")
-        return list(OUTPUTS)
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         if input_keys != INPUTS:
@@ -60,7 +60,7 @@ class ClkMux3To3Config(NodePluginConfig):
         for role, key, path in ports:
             if role == "in" and key in INPUTS:
                 result.append((role, key, path))
-            elif role == "out" and key in OUTPUTS:
+            elif role == "out" and key != "default":
                 if key == output:
                     result.append((role, "default", path))
             else:

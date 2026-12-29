@@ -109,9 +109,9 @@ module clock_tree_plugins_probe;
         regmodel = new();
         tree.prog_div.ratio = 20;
         tree.prog_div.unfix_ratio = 0;
-        tree.prog_pick["out0"].unfix_sel = 0;
-        tree.prog_pick["out1"].unfix_sel = 0;
-        tree.prog_pick["out2"].unfix_sel = 0;
+        tree.prog_pick["0"].unfix_sel = 0;
+        tree.prog_pick["1"].unfix_sel = 0;
+        tree.prog_pick["2"].unfix_sel = 0;
         tree.build(regmodel);
         if (tree.dual["left"]._resolved_freq != 480_000_000
                 || tree.dual["right"]._resolved_freq != 240_000_000
@@ -120,16 +120,16 @@ module clock_tree_plugins_probe;
         for (int code = 0; code < 64; code++) begin
             foreach (tree.pick[lane]) tree.pick[lane].sel = code;
             if (!tree.randomize()) $fatal(1, "selector randomize failed for %0d", code);
-            if (tree.pick["out0"]._resolved_freq != expected[code % 4]
-                    || tree.pick["out1"]._resolved_freq != expected[(code / 4) % 4]
-                    || tree.pick["out2"]._resolved_freq != expected[code / 16])
+            if (tree.pick["0"]._resolved_freq != expected[code % 4]
+                    || tree.pick["1"]._resolved_freq != expected[(code / 4) % 4]
+                    || tree.pick["2"]._resolved_freq != expected[code / 16])
                 $fatal(1, "wrong output route for packed selector %0d", code);
             if (tree.scan_div.clock_rate_hz() != real'(expected[code / 16])
                     || tree.fixed_div.clock_rate_hz() != real'(expected[(code / 4) % 4]) / 20.0)
                 $fatal(1, "wrong divider rate for packed selector %0d", code);
         end
         tools_h = new();
-        probe_io = new(tools_h, tree.prog_div.f_div, tree.prog_pick["out0"].f_reg);
+        probe_io = new(tools_h, tree.prog_div.f_div, tree.prog_pick["0"].f_reg);
         probe_io.configure_tree(tree);
         if (probe_io.div_code != 19 || probe_io.sel_code != 36
                 || probe_io.divider_writes != 1 || probe_io.selector_writes != 1)
@@ -157,15 +157,15 @@ module clock_tree_register_probe;
     endtask
 
     task automatic expect_program(int packed_sel, int ratio, int selector_writes, int divider_writes);
-        tree.prog_pick["out0"]._resolved_sel = packed_sel;
+        tree.prog_pick["0"]._resolved_sel = packed_sel;
         tree.prog_div._resolved_ratio = ratio;
         probe_io.configure_tree(tree);
         if (probe_io.sel_code != packed_sel || probe_io.div_code != ratio - 1
                 || probe_io.selector_writes != selector_writes || probe_io.divider_writes != divider_writes)
             $fatal(1, "wrong packed write or divide/bypass encoding");
-        expect_route(tree.prog_pick["out0"], expected[packed_sel % 4]);
-        expect_route(tree.prog_pick["out1"], expected[(packed_sel / 4) % 4]);
-        expect_route(tree.prog_pick["out2"], expected[packed_sel / 16]);
+        expect_route(tree.prog_pick["0"], expected[packed_sel % 4]);
+        expect_route(tree.prog_pick["1"], expected[(packed_sel / 4) % 4]);
+        expect_route(tree.prog_pick["2"], expected[packed_sel / 16]);
     endtask
 
     task automatic check_inno_pair();
@@ -353,7 +353,7 @@ module clock_tree_register_probe;
         end
         tree.single.freq = 1_296_000_000;
         tree.single._resolved_freq = tree.single.freq;
-        tree.single.set_source("", tree.prog_pick["out0"]);
+        tree.single.set_source("", tree.prog_pick["0"]);
         tree.prog_div.set_source("", tree.single);
         tree.prog_div._resolved_ratio = 6;
         probe_io.reference_checked_on_write = tree.single.f_fbdiv;
@@ -398,19 +398,19 @@ module clock_tree_register_probe;
         // Exercise the configuration layer with explicit resolved values, without testing the solver.
         tree.prog_div.f_div.field = regmodel.ctrl.div;
         tree.prog_div.f_div.width = 6;
-        tree.prog_pick["out0"].f_reg.field = regmodel.ctrl.select;
-        tree.prog_pick["out0"].f_reg.width = 6;
+        tree.prog_pick["0"].f_reg.field = regmodel.ctrl.select;
+        tree.prog_pick["0"].f_reg.width = 6;
         foreach (tree.nodes[i]) tree.nodes[i].post_register_bind();
         if (tree.dual["left"] == tree.dual["right"] || tree.watch.source != tree.dual["right"])
             $fatal(1, "two PLL outputs were not independently connected");
         for (int code = 0; code < 64; code++) begin
             foreach (tree.pick[lane]) tree.pick[lane].sel = code;
-            expect_route(tree.pick["out0"], expected[code % 4]);
-            expect_route(tree.pick["out1"], expected[(code / 4) % 4]);
-            expect_route(tree.pick["out2"], expected[code / 16]);
+            expect_route(tree.pick["0"], expected[code % 4]);
+            expect_route(tree.pick["1"], expected[(code / 4) % 4]);
+            expect_route(tree.pick["2"], expected[code / 16]);
         end
         tools_h = new();
-        probe_io = new(tools_h, tree.prog_div.f_div, tree.prog_pick["out0"].f_reg);
+        probe_io = new(tools_h, tree.prog_div.f_div, tree.prog_pick["0"].f_reg);
         expect_program(36, 20, 1, 1);
         expect_program(36, 20, 1, 1);
         expect_program(57, 1, 2, 2);

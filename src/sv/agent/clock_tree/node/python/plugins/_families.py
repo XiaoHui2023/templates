@@ -4,7 +4,7 @@ from typing import ClassVar
 
 from pydantic import Field
 
-from ..config import NodePluginConfig, NodePluginSettings, require_registers
+from ..config import NodePluginConfig, NodePluginSettings, OutputSettings, require_registers
 
 
 class SourceConfig(NodePluginConfig):
@@ -28,6 +28,10 @@ class PllConfig(NodePluginConfig):
         if self.enabled != 0 and (self.freq is None or self.freq <= 0):
             raise ValueError("缺少 PLL 寄存器；外部固定时钟需要正频率或明确关闭")
         return [("_hardwired", "1'b1")]
+
+
+class DualPllOutputSettings(OutputSettings):
+    output_ports = ("0", "1")
 
 
 class PllSettings(NodePluginSettings):

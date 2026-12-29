@@ -115,7 +115,6 @@ class Node(BaseModel):
         default="auto", description="连线检查时预期的原生输出活动"
     )
     source: SourceValue = Field(default=None, description="默认或具名上游节点引用")
-    outputs: List[str] = Field(default_factory=list, description="展开为数组实例的输出组")
     output_aliases: Dict[str, str] = Field(default_factory=dict, description="上游输出引用别名到正式输出组")
     path: Optional[str] = Field(default=None, description="无功能端点的观测路径")
     in_path: Optional[str] = Field(default=None, description="默认输入端口路径")
@@ -130,6 +129,7 @@ class Node(BaseModel):
     _name: str = PrivateAttr(default="")
     _sv_plugin: str = PrivateAttr()
     _plugin_config: NodePluginConfig = PrivateAttr()
+    _output_names: tuple[str, ...] = PrivateAttr(default=())
     _output_plugin_configs: Dict[str, NodePluginConfig] = PrivateAttr(default_factory=dict)
     _binding_assignments: Dict[str, List[tuple[str, str]]] = PrivateAttr(default_factory=dict)
 
@@ -137,17 +137,6 @@ class Node(BaseModel):
     @classmethod
     def _kind_is_sv_type(cls, value: str) -> str:
         return require_sv_id(value, field="kind")
-
-    @field_validator("outputs")
-    @classmethod
-    def _outputs_are_unique_ids(cls, value: List[str]) -> List[str]:
-        seen: set[str] = set()
-        for item in value:
-            require_sv_id(item, field="outputs")
-            if item in seen:
-                raise ValueError(f"{ERR.field('outputs')} 含重复输出 {item!r}")
-            seen.add(item)
-        return value
 
     @field_validator("path", "in_path", "out_path")
     @classmethod
@@ -178,24 +167,42 @@ class Node(BaseModel):
     @model_validator(mode="wrap")
     @classmethod
     def _parse_plugin_configs(cls, values: Any, handler: ModelWrapValidatorHandler[Node]) -> Node:
+        if isinstance(values, dict) and {"outputs", "output"} & values.keys():
+            raise ValueError("node 'outputs'/'output' are not allowed; use 'settings.plugin.<plugin>.outputs'")
         node = handler(values)
         if isinstance(values, cls):
             return node
         node._sv_plugin, config_type = resolve_plugin(node.kind, values)
         node._plugin_config = parse_plugin_config(config_type, values)
-        node.outputs = node._plugin_config.normalize_outputs(node.outputs)
-        for alias, target in node.output_aliases.items():
-            require_port_key(alias, field="output_aliases")
-            if alias in node.outputs or target not in node.outputs:
-                raise ValueError(f"'output_aliases' {alias!r} -> {target!r} 必须指向已有输出组，且不可遮蔽正式名称")
-        unknown_outputs = (node.output_config.keys() | node.output_regs.keys()) - set(node.outputs)
-        if unknown_outputs:
-            raise ValueError(f"输出组不存在: {sorted(unknown_outputs)!r}")
+        node._output_names = node._plugin_config.output_ports
         node._output_plugin_configs = {
             output: parse_plugin_config(config_type, values, overrides)
             for output, overrides in node.output_config.items()
         }
         return node
+
+    def _bind_output_names(self, settings: dict[str, Any]) -> None:
+        roles = self._plugin_config.output_ports
+        self._output_names = tuple(settings.get("outputs", roles)) if roles else ()
+        names = set(self._output_names)
+        for alias, target in self.output_aliases.items():
+            require_port_key(alias, field="output_aliases")
+            if alias in names or target not in names:
+                raise ValueError(f"'output_aliases' {alias!r} -> {target!r} must reference a declared output without shadowing it")
+        keys = self.output_config.keys() | self.output_regs.keys()
+        if names:
+            keys |= self.out_paths.keys()
+        if unknown := keys - names:
+            raise ValueError(f"unknown output names: {sorted(unknown)!r}")
+
+    @property
+    def outputs(self) -> tuple[str, ...]:
+        return self._output_names
+
+    @computed_field
+    @property
+    def output_roles(self) -> dict[str, str]:
+        return dict(zip(self.outputs, self._plugin_config.output_ports, strict=True))
 
     @computed_field
     @property
@@ -297,7 +304,7 @@ class Node(BaseModel):
         return values
 
     def emitted_regs_for_output(self, output: str) -> Dict[str, str]:
-        if not self._plugin_config.owns_register_bindings(output):
+        if not self._plugin_config.owns_register_bindings(self.output_roles.get(output, output)):
             return {}
         return self.regs_for_output(output)
 
@@ -343,12 +350,17 @@ class Tree(BaseModel):
     nodes: Dict[str, Node] = Field(description="按输入顺序保存的通用节点声明")
 
     @model_validator(mode="after")
-    def _validate_topology(self) -> "Tree":
+    def _validate_topology(self, info: ValidationInfo) -> "Tree":
+        settings = (info.context or {}).get("plugin", {})
         sv_names = {}
         for name, node in self.nodes.items():
             if not _NODE_NAME.fullmatch(name):
                 raise ValueError(f"'nodes' {name!r} 须为 SystemVerilog 名字或由 '/' 分隔的多个名字")
             node._name = name
+            try:
+                node._bind_output_names(settings.get(node.sv_plugin, {}))
+            except ValueError as exc:
+                raise ValueError(f"node {name!r}: {exc}") from exc
             if not node.exclude:
                 previous = sv_names.setdefault(node.sv_name, name)
                 if previous != name:
@@ -369,7 +381,7 @@ class Tree(BaseModel):
                     choices = ", ".join(repr(output) for output in outputs)
                     raise ValueError(f"节点 {name!r} 的 'source' {source.name!r} 必须指定输出组: {choices}")
                 if source.output and source.output not in outputs:
-                    raise ValueError(f"节点 {name!r} 的 source 输出不存在: {source.endpoint}；可选输出: {outputs + list(peer.output_aliases)}")
+                    raise ValueError(f"节点 {name!r} 的 source 输出不存在: {source.endpoint}；可选输出: {list(outputs) + list(peer.output_aliases)}")
             dependencies.add(name, *(source.name for source in sources))
         try:
             dependencies.prepare()

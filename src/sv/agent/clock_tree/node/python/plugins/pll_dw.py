@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from pydantic import Field, model_validator
 
-from ..config import NodePluginSettings
-from ._families import PllConfig
+from ._families import DualPllOutputSettings, PllConfig
 
 
 class PllDwConfig(PllConfig):
@@ -13,7 +12,7 @@ class PllDwConfig(PllConfig):
     exclusive_control_roles = ("fbdiv", "lock", "pwron", "reset")
 
 
-class PllDwSettings(NodePluginSettings):
+class PllDwSettings(DualPllOutputSettings):
     """项目选用的 DW PLL 能力与求解要求。"""
 
     vco_min_hz: int | None = Field(default=None, gt=0, le=2**63 - 1)
