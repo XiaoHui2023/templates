@@ -7,7 +7,8 @@
   "artifact_paths": [
     ".codex/quality-gate.json",
     "tools/check_source_submission.py",
-    "tools/check_template_independence.py"
+    "tools/check_template_independence.py",
+    "tools/check_template_residue.py"
   ],
   "source_submission": {
     "command": ["python3", "tools/check_source_submission.py"],

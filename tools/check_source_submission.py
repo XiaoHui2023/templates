@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from check_template_residue import check_index, git_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = ROOT / ".codex" / "quality-gate.json"
@@ -22,7 +23,8 @@ def canonical_sha256(value: Any) -> str:
 
 
 def run(*args: str, capture: bool = False) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(args, cwd=ROOT, check=True, capture_output=capture)
+    return subprocess.run(args, cwd=ROOT, check=True, capture_output=capture,
+                          env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
 
 
 def artifact_tree() -> str:
@@ -89,9 +91,10 @@ def verify_publication(policy: dict[str, Any]) -> str:
 
 
 def validate_source(*, staged: bool = False) -> None:
+    check_index(ROOT)
     run("git", "diff", *(["--cached"] if staged else []), "--check")
     if staged:
-        run("git", "diff", "--exit-code", "--", "tools/check_template_independence.py")
+        run("git", "diff", "--exit-code", "--", "tools/check_template_independence.py", "tools/check_template_residue.py")
     run(sys.executable, "tools/check_template_independence.py", *(["--staged"] if staged else []))
     run(sys.executable, "tools/check_sv_comments.py", *(["--staged"] if staged else []))
     run(sys.executable, "tools/check_sv_filelist_source.py", *(["--staged"] if staged else []))
@@ -99,8 +102,12 @@ def validate_source(*, staged: bool = False) -> None:
     if staged:
         review_command.append("--staged")
     run(*review_command)
-    for path in (ROOT / "src").rglob("*.py"):
-        compile(path.read_text(encoding="utf-8-sig"), str(path), "exec", dont_inherit=True)
+    for relative in git_paths(ROOT, "--cached", "--", "src"):
+        if not relative.endswith(".py"):
+            continue
+        source = (run("git", "show", f":{relative}", capture=True).stdout if staged
+                  else (ROOT / relative).read_bytes())
+        compile(source, relative, "exec", dont_inherit=True)
     changed = run("git", "diff", "--name-only", capture=True).stdout
     staged_paths = run("git", "diff", "--cached", "--name-only", capture=True).stdout
     changed += staged_paths
@@ -137,6 +144,7 @@ def validate_source(*, staged: bool = False) -> None:
 def main() -> int:
     policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
     if sys.argv[1:] == ["--verify-publication"]:
+        check_index(ROOT)
         print(verify_publication(policy))
         return 0
     if sys.argv[1:]:
