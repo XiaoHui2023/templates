@@ -1,8 +1,8 @@
-`ifndef BP_AXI_CONFIG
-`define BP_AXI_CONFIG
+`ifndef {{ (class_prefix ~ "config") | upper }}
+`define {{ (class_prefix ~ "config") | upper }}
 
-class BP_axi_config extends uvm_sequence_item;
-    `uvm_object_utils_begin(BP_axi_config)
+class {{ class_prefix }}config extends uvm_sequence_item;
+    `uvm_object_utils_begin({{ class_prefix }}config)
         `uvm_field_int(num_masters, UVM_ALL_ON)
         `uvm_field_int(num_slaves, UVM_ALL_ON)
         `uvm_field_int(data_width, UVM_ALL_ON)
@@ -20,6 +20,10 @@ class BP_axi_config extends uvm_sequence_item;
         `uvm_field_int(is_no_latency, UVM_ALL_ON)
         `uvm_field_int(is_mask_write_error, UVM_ALL_ON)
         `uvm_field_int(is_snapshot, UVM_ALL_ON)
+        `uvm_field_int(arready_min_cycles, UVM_ALL_ON)
+        `uvm_field_int(arready_max_cycles, UVM_ALL_ON)
+        `uvm_field_int(rvalid_min_cycles, UVM_ALL_ON)
+        `uvm_field_int(rvalid_max_cycles, UVM_ALL_ON)
     `uvm_object_utils_end
 
     rand int num_masters;
@@ -41,6 +45,11 @@ class BP_axi_config extends uvm_sequence_item;
     rand bit is_no_latency;
     rand bit is_mask_write_error;
     rand bit is_snapshot;
+
+    int arready_min_cycles = {{ timing.arready.bounds[0] }};
+    int arready_max_cycles = {{ timing.arready.bounds[1] }};
+    int rvalid_min_cycles = {{ timing.rvalid.bounds[0] }};
+    int rvalid_max_cycles = {{ timing.rvalid.bounds[1] }};
 
     constraint c_bp_range {
         data_width inside {64, 128};
@@ -94,7 +103,29 @@ class BP_axi_config extends uvm_sequence_item;
         }
     }
 
-    function new(string name="BP_axi_config");
+    function bit has_read_timing();
+        return arready_min_cycles >= 0 || rvalid_min_cycles >= 0;
+    endfunction
+
+    function void validate_read_timing();
+        validate_timing_bounds("ARREADY", arready_min_cycles, arready_max_cycles);
+        validate_timing_bounds("RVALID", rvalid_min_cycles, rvalid_max_cycles);
+        if (rvalid_min_cycles >= 0 && (is_high_latency || is_extreme_latency || is_no_latency || first_rdata_delay > 0))
+            `uvm_fatal("AXI_TIMING", "RVALID timing conflicts with a legacy latency setting")
+`ifdef SVT_AXI_MAX_ARREADY_DELAY
+        if (arready_max_cycles > `SVT_AXI_MAX_ARREADY_DELAY)
+            `uvm_fatal("AXI_TIMING", "ARREADY exceeds the compiled SVT_AXI_MAX_ARREADY_DELAY")
+`endif
+        if (rvalid_max_cycles > `SVT_AXI_MAX_RVALID_DELAY)
+            `uvm_fatal("AXI_TIMING", "RVALID exceeds the compiled SVT_AXI_MAX_RVALID_DELAY")
+    endfunction
+
+    protected function void validate_timing_bounds(string channel, int minimum, int maximum);
+        if (!(minimum == -1 && maximum == -1) && (minimum < 0 || maximum < minimum))
+            `uvm_fatal("AXI_TIMING", $sformatf("invalid %s cycle bounds [%0d, %0d]", channel, minimum, maximum))
+    endfunction
+
+    function new(string name="{{ class_prefix }}config");
         super.new(name);
     endfunction
 endclass

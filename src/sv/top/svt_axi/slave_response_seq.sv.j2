@@ -1,20 +1,21 @@
-`ifndef BP_AXI_SLAVE_RESPONSE_SEQ
-`define BP_AXI_SLAVE_RESPONSE_SEQ
+`ifndef {{ (class_prefix ~ "slave_response_seq") | upper }}
+`define {{ (class_prefix ~ "slave_response_seq") | upper }}
 
-class BP_axi_slave_response_seq extends svt_axi_slave_base_sequence;
-    `uvm_object_utils(BP_axi_slave_response_seq)
+class {{ class_prefix }}slave_response_seq extends svt_axi_slave_base_sequence;
+    `uvm_object_utils({{ class_prefix }}slave_response_seq)
 
     svt_axi_slave_transaction resp_req;
-    BP_axi_config cfg;
+    {{ class_prefix }}config cfg;
 
-    function new(string name="BP_axi_slave_response_seq");
+    function new(string name="{{ class_prefix }}slave_response_seq");
         super.new(name);
     endfunction
 
     virtual task body();
-        `uvm_info("body", "Entered BP_axi_slave_response_seq", UVM_LOW)
+        `uvm_info("body", "Entered {{ class_prefix }}slave_response_seq", UVM_LOW)
         if (cfg == null)
-            `uvm_fatal("body", "BP_axi_config not set on sequence")
+            `uvm_fatal("body", "{{ class_prefix }}config not set on sequence")
+        cfg.validate_read_timing();
         sink_responses();
         forever begin
             p_sequencer.response_request_port.peek(resp_req);
@@ -26,10 +27,28 @@ class BP_axi_slave_response_seq extends svt_axi_slave_base_sequence;
                 put_write_transaction_data_to_mem(resp_req);
             else
                 get_read_data_from_mem_to_transaction(resp_req);
+            if (resp_req.xact_type == svt_axi_slave_transaction::READ)
+                apply_read_timing();
             $cast(req, resp_req);
             `uvm_send(req)
         end
     endtask
+
+    protected function void apply_read_timing();
+        if (cfg.arready_min_cycles >= 0) begin
+            resp_req.reference_event_for_addr_ready_delay = svt_axi_transaction::ADDR_VALID;
+            resp_req.addr_ready_delay = sample_cycles(cfg.arready_min_cycles, cfg.arready_max_cycles);
+        end
+        if (cfg.rvalid_min_cycles >= 0)
+            foreach (resp_req.rvalid_delay[i])
+                resp_req.rvalid_delay[i] = sample_cycles(cfg.rvalid_min_cycles, cfg.rvalid_max_cycles);
+    endfunction
+
+    protected function int sample_cycles(int minimum, int maximum);
+        if (minimum == maximum)
+            return minimum;
+        return int'($urandom_range(maximum, minimum));
+    endfunction
 endclass
 
 `endif

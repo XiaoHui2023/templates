@@ -1,18 +1,18 @@
-`ifndef BP_AXI_SNAPSHOT
-`define BP_AXI_SNAPSHOT
+`ifndef {{ (class_prefix ~ "snapshot") | upper }}
+`define {{ (class_prefix ~ "snapshot") | upper }}
 
-class BP_axi_snapshot extends uvm_component;
-    `uvm_component_utils(BP_axi_snapshot)
+class {{ class_prefix }}snapshot extends uvm_component;
+    `uvm_component_utils({{ class_prefix }}snapshot)
 
     `uvm_analysis_imp_decl(_snap)
-    uvm_analysis_imp_snap #(Data_packet, BP_axi_snapshot) imp;
+    uvm_analysis_imp_snap #(Data_packet, {{ class_prefix }}snapshot) imp;
     uvm_analysis_port #(Data_packet) o_ap;
 
     protected bit [7:0] pre_mem[bit [31:0]];
     protected bit [7:0] cur_mem[bit [31:0]];
     protected bit has_snapshot;
 
-    function new(string name="BP_axi_snapshot", uvm_component parent=null);
+    function new(string name="{{ class_prefix }}snapshot", uvm_component parent=null);
         super.new(name, parent);
     endfunction
 
@@ -24,18 +24,18 @@ class BP_axi_snapshot extends uvm_component;
     extern function void compare();
 endclass
 
-function void BP_axi_snapshot::build_phase(uvm_phase phase);
+function void {{ class_prefix }}snapshot::build_phase(uvm_phase phase);
     super.build_phase(phase);
     imp = new("imp", this);
     o_ap = new("o_ap", this);
 endfunction
 
-task BP_axi_snapshot::reset_phase(uvm_phase phase);
+task {{ class_prefix }}snapshot::reset_phase(uvm_phase phase);
     super.reset_phase(phase);
     cur_mem.delete();
 endtask
 
-task BP_axi_snapshot::shutdown_phase(uvm_phase phase);
+task {{ class_prefix }}snapshot::shutdown_phase(uvm_phase phase);
     bit is_empty;
     super.shutdown_phase(phase);
     `uvm_info("", "Enter snapshot", UVM_LOW)
@@ -52,7 +52,7 @@ task BP_axi_snapshot::shutdown_phase(uvm_phase phase);
     `uvm_info("", "Exit snapshot", UVM_LOW)
 endtask
 
-function void BP_axi_snapshot::write_snap(Data_packet data_in);
+function void {{ class_prefix }}snapshot::write_snap(Data_packet data_in);
     if (data_in.xact_type != Data_packet::WRITE)
         return;
     `uvm_info("", $sformatf("snapshot in:\n%s", data_in.sprint()), UVM_DEBUG)
@@ -60,10 +60,10 @@ function void BP_axi_snapshot::write_snap(Data_packet data_in);
         cur_mem[data_in.addr + j] = data_in.data[j];
 endfunction
 
-function void BP_axi_snapshot::cover_by_random();
+function void {{ class_prefix }}snapshot::cover_by_random();
 endfunction
 
-function void BP_axi_snapshot::compare();
+function void {{ class_prefix }}snapshot::compare();
     if (pre_mem == cur_mem) begin
         `uvm_info("", "snapshot compare success", UVM_LOW)
         return;

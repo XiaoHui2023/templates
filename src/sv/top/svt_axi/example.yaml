@@ -1,0 +1,6 @@
+class_prefix: axi_vip_
+timing:
+  arready:
+    mode: inherit
+  rvalid:
+    mode: inherit

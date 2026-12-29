@@ -1,11 +1,11 @@
-`ifndef BP_AXI_ADAPTER
-`define BP_AXI_ADAPTER
+`ifndef {{ (class_prefix ~ "adapter") | upper }}
+`define {{ (class_prefix ~ "adapter") | upper }}
 
-class BP_axi_adapter extends uvm_component;
+class {{ class_prefix }}adapter extends uvm_component;
     `uvm_analysis_imp_decl(_cmd)
-    `uvm_component_utils(BP_axi_adapter)
+    `uvm_component_utils({{ class_prefix }}adapter)
 
-    uvm_analysis_imp_cmd #(svt_axi_transaction, BP_axi_adapter) in_port;
+    uvm_analysis_imp_cmd #(svt_axi_transaction, {{ class_prefix }}adapter) in_port;
     uvm_analysis_port #(Data_packet) out_data_ap;
 
     svt_axi_transaction mon_data;

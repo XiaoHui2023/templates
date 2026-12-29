@@ -1,7 +1,7 @@
-`ifndef BP_AXI_IF
-`define BP_AXI_IF
+`ifndef {{ (class_prefix ~ "if") | upper }}
+`define {{ (class_prefix ~ "if") | upper }}
 
-interface BP_axi_if (
+interface {{ class_prefix }}if (
     input wire clk,
     input wire rst_n,
     input wire [7:0] awid,

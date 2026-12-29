@@ -1,0 +1,5 @@
+class_prefix: axi_vip_
+timing:
+  arready:
+    mode: fixed
+    cycles: 400
