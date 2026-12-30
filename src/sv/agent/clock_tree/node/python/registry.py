@@ -9,7 +9,7 @@ from .plugins.clk_mux_3to3 import ClkMux3To3Config, ClkMux3To3Settings
 from .plugins.eth_div import EthDivConfig
 from .plugins.clk_div_with_clken import ClkDivWithClkenConfig, ClkDivWithClkenSettings
 from .plugins.div_div import DivDivConfig, DivDivSettings
-from .plugins.div_div_r import DivDivRConfig
+from .plugins.div_div_r import DivDivRConfig, resolve_div32
 from .plugins.div_dto import DivDtoConfig, DivDtoSettings
 from .plugins.gate import GateConfig, GateSettings
 from .plugins.inv import InvConfig
@@ -56,7 +56,7 @@ PLUGIN_SETTINGS: dict[str, PluginSettingsType] = {
 
 _RETIRED_FIELDS = {"frequence": "freq", "unfix_frequence": "unfix_freq"}
 
-KIND_RESOLVERS = {**_pll_family.KIND_RESOLVERS}
+KIND_RESOLVERS = {**_pll_family.KIND_RESOLVERS, "div32": resolve_div32}
 REGISTERED_KINDS = PLUGIN_CONFIGS.keys() | KIND_RESOLVERS.keys()
 INTERNAL_KINDS = {*_pll_family.INTERNAL_KINDS}
 

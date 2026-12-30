@@ -544,9 +544,11 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
     divider = {"kind": "clk_div_with_clken", "source": "xtal", "ratio": 2}
     nodes = {"xtal": xtal, "inno": pll, "dw": pll | {"pll_kind": "DW"},
              "mux": mux, "other": mux, "divider": divider,
+             "fixed32": {"kind": "div32", "source": "xtal"},
              "sink": {"kind": "clk", "source": "mux[2]"},
-             "enable": {"kind": "clk", "source": "divider[hclken]"}}
-    defaults = {"class_regmodel": "regmodel_t"}
+             "enable": {"kind": "clk", "source": "divider[hclken]"},
+             "fixed_sink": {"kind": "clk", "source": "fixed32"}}
+    defaults = {"strict_kinds": True}
     run = render(executable, work, "default-output-ports", {"settings": defaults, "nodes": nodes})
     if run.returncode:
         raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
@@ -554,15 +556,22 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
     for line in ('mux["2"].set_source("1", inno["0"]);',
                  'other["2"].set_source("2", dw["1"]);',
                  'sink.set_source("", mux["2"]);',
-                 'enable.set_source("", divider["hclken"]);'):
+                 'enable.set_source("", divider["hclken"]);',
+                 'fixed32 = clk_tree_div_div_r::type_id::create("fixed32");',
+                 'fixed32.kind = "div32";', 'fixed32.ratio = 32;',
+                 "fixed32._hardwired = 1'b1;", "fixed32.unfix_ratio = 1'b0;",
+                 'fixed32.set_source("", xtal);', 'fixed_sink.set_source("", fixed32);'):
         if line not in tree:
             raise ValueError(f"Default output contract lost {line}")
+    if "fixed32.f_" in tree:
+        raise ValueError("Hardwired div32 emitted a register binding")
 
     settings = defaults | {"plugin": {"clk_mux_3to3": {"outputs": ["route_a", "route_b", "route_c"]},
                            "clk_div_with_clken": {"outputs": ["core", "bus", "valid"]}}}
     custom = nodes | {
         "mux": mux | {"out_paths": {"route_c": "dut.route_c"}},
         "divider": divider | {"out_paths": {"valid": "dut.valid"}},
+        "fixed32": nodes["fixed32"] | {"ratio": 32, "unfix_ratio": False},
         "sink": nodes["sink"] | {"source": "other[route_c]"},
         "enable": nodes["enable"] | {"source": "divider[valid]"},
     }
@@ -576,20 +585,30 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
                  'sink.set_source("", other["route_c"]);',
                  'enable.set_source("", divider["valid"]);',
                  'divider["valid"].output_name = "hclken";',
-                 'divider["valid"].set_output_peer("hclk", divider["bus"]);'):
+                 'divider["valid"].set_output_peer("hclk", divider["bus"]);',
+                 'fixed32.ratio = 32;', "fixed32.unfix_ratio = 1'b0;"):
         if line not in tree:
             raise ValueError(f"Project output override changed or lost {line}")
     if "mux_route_c_out_default" not in products["connect.sv"] or "divider_valid_out_default" not in products["connect.sv"]:
         raise ValueError("Project output names lost their observation paths")
 
+    fixed_rejected = (
+        ({"ratio": 16}, "Input should be 32"),
+        ({"unfix_ratio": True}, "unfix_ratio"),
+        ({"regs": {"div": "ctrl.div"}}, "不支持寄存器字段"),
+    )
     rejected = (
         ({"nodes": nodes | {"xtal": xtal | {"outputs": []}}}, "settings.plugin"),
         ({"nodes": nodes | {"mux": mux | {"output": "2"}}}, "settings.plugin"),
         ({"settings": {"plugin": {"clk_mux_3to3": {"outputs": ["a", "b"]}}}, "nodes": nodes}, "distinct"),
+    ) + tuple(
+        ({"settings": defaults | {"class_regmodel": "regmodel_t"},
+          "nodes": nodes | {"fixed32": nodes["fixed32"] | patch}}, diagnostic)
+        for patch, diagnostic in fixed_rejected
     )
     if basic_uvm is not None:
         ral = work / "fixture_ral.sv"
-        ral.write_text("import uvm_pkg::*;\ntypedef uvm_reg_block regmodel_t;\n", encoding="ascii")
+        ral.write_text("import uvm_pkg::*;\n", encoding="ascii")
         probe = work / "output_smoke.sv"
         probe.write_text("""module dut;
     logic route_c, valid;

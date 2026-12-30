@@ -195,6 +195,10 @@ fixed_div:
   source: fixed_gate
   ratio: 2
 
+fixed_div32:
+  kind: div32
+  source: fixed_gate
+
 clk_fixed:
   kind: clk
   source: fixed_div
