@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import subprocess
@@ -117,6 +118,9 @@ def check_divider_width(executable: str, family: Path, work: Path) -> int:
         ("wide_fixed", 14, "", 128, "fixed", True),
         ("maximum_width", 30, "", 1 << 30, "init", True),
         ("unsupported_width", 31, "", 2, "init", False),
+        ("div_n16_8bit", 8, "", 256, "configured", True),
+        ("div_n16_17bit", 20, "[18:2]", 131072, "configured", True),
+        ("div_n16_17bit_overflow", 20, "[18:2]", 131073, "configured", False),
     )
     for label, width, suffix, ratio, mode, expected in cases:
         ralf = work / f"{label}.ralf"
@@ -126,13 +130,15 @@ def check_divider_width(executable: str, family: Path, work: Path) -> int:
             "field rst @31 { bits 1; access rw; } } }\n",
             encoding="ascii",
         )
-        divider = {"kind": "div_div", "source": "xtal"}
+        divider = {"kind": "div_n16" if mode == "configured" else "div_div", "source": "xtal"}
         if mode == "fixed":
             divider["ratio"] = ratio
         else:
             divider["regs"] = {"rst": "blk_div.ctrl.rst", "div": f"blk_div.ctrl.div{suffix}"}
         if mode in {"init", "idle_init"}:
             divider["init_ratio"] = ratio
+        if mode == "configured":
+            divider["ratio"] = ratio
         upstream_hz = ratio * 1_000_000
         target = ({"kind": "clk", "source": "xtal", "freq": upstream_hz}
                   if mode == "idle_init" else {"kind": "clk", "source": "divider", "freq": 1_000_000})
@@ -174,7 +180,10 @@ def check_node_input(executable: str, family: Path, work: Path, data: dict) -> i
         "xtal": nodes["xtal"] | {"source": "annotation_only"},
         "out": sink | {"description": "output", "description_anchor": ["out"]},
     }
-    config.write_text(json.dumps(data | {"nodes": annotated}), encoding="utf-8")
+    config.write_text(json.dumps(data | {"nodes": annotated, "description": "layout notes",
+        "settings": {"class_regmodel": "sv_only", "strict_kinds": False,
+                     "kind_aliases": {"unregistered": "clk"},
+                     "plugin": {"unowned": ["notes"], "pll_dw": {"description": "PLL"}}}}), encoding="utf-8")
     output = work / "node-metadata"
     status, log = render(executable, family, config, output)
     if status:
@@ -231,12 +240,12 @@ def check_clock_plugins(executable: str, family: Path, work: Path, data: dict) -
     if status or "REG_BLK_" in source.read_text(encoding="utf-8"):
         raise ValueError(f"static clock plugins emitted writes or failed: {log}")
     failures = (
-        ("divider", {"kind": "clock", "exclude": True}, "unknown_kind"),
-        ("divider", {"kind": "div"}, "unknown_kind"),
+        ("divider", {"kind": "unregistered", "exclude": True}, "unknown_kind"),
+        ("divider", {"kind": "unregistered"}, "unknown_kind"),
         ("divider", {"outputs": None}, "plugin_owned_outputs"),
-        ("divider", {"ratio": 32}, "DIV32_FIXED_RATIO"),
-        ("divider", {"ratio": None}, "DIV32_FIXED_RATIO"),
-        ("divider", {"regs": {"div": "blk_div0.ctrl.div"}}, "DIV32_BINDING"),
+        ("divider", {"ratio": 32}, "FIXED_DIVIDER_RATIO"),
+        ("divider", {"ratio": None}, "FIXED_DIVIDER_RATIO"),
+        ("divider", {"regs": {"div": "blk_div0.ctrl.div"}}, "FIXED_DIVIDER_BINDING"),
         ("route", {"reg": "blk_div0.ctrl.div"}, "unsupported_startup"),
         ("eth", {"external_ratio": "mode"}, "unsupported_startup"),
         ("pair", {"regs": {"p": "blk_div0.ctrl.div"}}, "unsupported_startup"),
@@ -271,7 +280,69 @@ def check_clock_plugins(executable: str, family: Path, work: Path, data: dict) -
     if status or not all(f"REG_BLK_PLL_INNO_POSTDIV1_{i}_ADDR" in source.read_text(encoding="utf-8")
                          for i in range(2)):
         raise ValueError(f"INNO output configuration did not program both field groups: {log}")
-    return len(failures) + 3
+    annotated = inno_nodes | {"pair": inno | {"output_config": {
+        key: cfg | {"description": "port notes"} for key, cfg in inno["output_config"].items()
+    }}}
+    status, log, candidate = produce("pll2_metadata", annotated, {})
+    if status or any((candidate.parent / f"pll_mini.{suffix}").read_bytes() !=
+                     (source.parent / f"pll_mini.{suffix}").read_bytes() for suffix in ("c", "h")):
+        raise ValueError(f"per-output metadata changed generated artifacts: {log}")
+    return len(failures) + 4
+
+
+def check_extended_kinds(executable: str, family: Path, work: Path, data: dict) -> int:
+    root_hz = 824_000_000
+    nodes = {"pad": {"kind": "pad_source", "freq": root_hz}}
+    controlled = {
+        "divider": {"kind": "div", "source": "pad", "ratio": 4},
+        "divider_n": {"kind": "div_n", "source": "pad", "ratio": 8},
+        "divider_n16": {"kind": "div_n16", "source": "pad", "ratio": 16},
+        "dto": {"kind": "dto_n", "source": "pad", "ratio": 1, "regs": {
+            role: f"blk_dto_n0.ctrl.{role}" for role in ("rst", "bypass", "step")}},
+        "clk_mux": {"kind": "clockmux", "source": {"0": "pad", "1": "divider"}, "sel": 1,
+                    "regs": {"reg": "blk_mux_ref_src.sel.sel"}},
+        "single": {"kind": "mux2", "source": "pad", "sel": 0},
+        "sparse": {"kind": "mux4", "source": {"0": "pad", "2": "divider_n", "3": "divider_n16"}, "sel": 3},
+        "cell": {"kind": "occ_clk_cell", "source": "sparse"},
+    }
+    nodes.update(controlled)
+    for divisor in (2, 3, 32, 824):
+        kind = f"div{divisor}"
+        nodes[kind] = {"kind": kind, "source": "pad"}
+        nodes[f"out_{kind}"] = {"kind": "clock", "source": kind, "freq": root_hz // divisor}
+    for name, freq in {"clk_mux": root_hz // 4, "single": root_hz,
+                       "cell": root_hz // 16, "dto": root_hz}.items():
+        nodes[f"out_{name}"] = {"kind": "clock", "source": name, "freq": freq}
+
+    def produce(label, candidate):
+        config = work / f"{label}.json"
+        output = work / label
+        config.write_text(json.dumps({"ralf": data["ralf"], "nodes": candidate,
+                                      "settings": {"period_tolerance": 0}}), encoding="utf-8")
+        status, log = render(executable, family, config, output)
+        return status, log, output / "pll_mini.c"
+
+    status, log, source = produce("extended_kinds", nodes)
+    if status:
+        raise ValueError(log)
+    c = source.read_text(encoding="utf-8")
+    if not all(mark in c for mark in ("REG_BLK_MUX_REF_SRC_SEL_ADDR", "clk_mux mux sel=1",
+                                      "REG_BLK_DTO_N0_CTRL_ADDR", "bypass=1 step=0")):
+        raise ValueError("missing selector or DTO bypass startup programming")
+    for index, (node, patch, reason) in enumerate((
+        ("pad", {"source": "single"}, "PAD_SOURCE_BINDING"),
+        ("div824", {"unfix_ratio": False}, "FIXED_DIVIDER_RATIO"),
+        ("div2", {"reg": "blk_mux_ref_src.sel.sel"}, "FIXED_DIVIDER_BINDING"),
+        ("single", {"sel": 1}, "sel"),
+        ("single", {"source": {"1": "pad"}, "sel": 1}, "MUX_SOURCE_KEYS"),
+        ("sparse", {"max_sel": 2}, "MUX_SEL_MISSING"),
+        ("clk_mux", {"unfix_sel": True}, "unsupported_startup"),
+        ("clk_mux", {"external_sel": "mode"}, "unsupported_startup"),
+    )):
+        status, log, source = produce(f"invalid_extended_kind_{index}", nodes | {node: nodes[node] | patch})
+        if not status or node not in log or reason not in log or source.exists():
+            raise ValueError(f"{node}: expected {reason}: {log}")
+    return 9
 
 
 def check_unsat(executable: str, family: Path, work: Path, data: dict) -> None:
@@ -404,16 +475,27 @@ def main() -> None:
                     or 'extern int pll_mini_config(void);' not in header):
                 raise ValueError("missing lock budget or public failure path")
             profiles[label] = {"attempts": limit or 10000}
-        rejected += check_import(executable, family, work, data)
-        rejected += check_node_input(executable, family, work, data)
-        check_divider_load(executable, family, work, data)
-        divider_width_cases = check_divider_width(executable, family, work)
-        clock_plugin_cases = check_clock_plugins(executable, family, work, data)
-        check_unsat(executable, family, work, data)
+        # The suites use distinct inputs and output directories. Node metadata
+        # compares against the default profile above, which is already complete.
+        args = executable, family, work, data
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            widths = executor.submit(check_divider_width, *args[:3])
+            clocks = executor.submit(check_clock_plugins, *args)
+            extended = executor.submit(check_extended_kinds, *args)
+            imports = executor.submit(check_import, *args)
+            metadata = executor.submit(check_node_input, *args)
+            load = executor.submit(check_divider_load, *args)
+            unsat = executor.submit(check_unsat, *args)
+            divider_width_cases = widths.result()
+            clock_plugin_cases = clocks.result()
+            extended_kind_cases = extended.result()
+            rejected += imports.result() + metadata.result()
+            load.result()
+            unsat.result()
         rejected += 1
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles,
                       "rejected_controls": rejected, "divider_width_cases": divider_width_cases,
-                      "clock_plugin_cases": clock_plugin_cases}))
+                      "clock_plugin_cases": clock_plugin_cases, "extended_kind_cases": extended_kind_cases}))
 
 
 if __name__ == "__main__":

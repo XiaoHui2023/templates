@@ -17,14 +17,12 @@ def specialize_schema(kind, backend, outputs):
 
 
 PLUGIN_TYPES, PLUGIN_SETTINGS = discover(__package__ + ".plugins")
+OUTPUT_SETTING_SCOPES = frozenset(scope for plugin in PLUGIN_TYPES.values()
+                                  for scope in plugin.output_setting_scopes())
 
 
 def parse_plugin_settings(values: dict[str, object]) -> dict[str, object]:
     """将插件设置分别交给各自的配置模型。"""
-    allowed = {key for schema in PLUGIN_SETTINGS for key in schema.model_fields}
-    unknown = set(values) - allowed
-    if unknown:
-        raise ValueError(f"settings 未注册配置字段: {sorted(unknown)}")
     result = {}
     for schema in PLUGIN_SETTINGS:
         result.update(
@@ -59,6 +57,18 @@ def node_plugin(name: str, item: dict) -> type[NodeBase]:
     return plugin
 
 
+def _read_output_config(item: dict) -> dict:
+    config = item.get("output_config")
+    if not isinstance(config, dict):
+        return item
+    fields = {"freq", "enabled", "group_id"}
+    return item | {"output_config": {
+        port: {key: val for key, val in options.items() if key in fields}
+        if isinstance(options, dict) else options
+        for port, options in config.items()
+    }}
+
+
 def parse_node(name: str, item: object) -> NodeBase:
     """通过插件模型校验节点，并保留字段位置。
 
@@ -75,7 +85,11 @@ def parse_node(name: str, item: object) -> NodeBase:
     if not isinstance(item, dict):
         raise ValueError(f"nodes[{name!r}] 应为对象")
     node_type = node_plugin(name, item)
+    item = _read_output_config(item)
     if not node_type.accepts_output_overrides:
+        config = item.get("output_config", {})
+        if isinstance(config, dict) and all(isinstance(v, dict) and not v for v in config.values()):
+            item = {key: value for key, value in item.items() if key != "output_config"}
         for field in ("output_config", "output_regs"):
             if item.get(field):
                 raise ValueError(f"unsupported_output_override: nodes[{name!r}].{field}")

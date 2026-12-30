@@ -19,11 +19,10 @@ def ownership_errors(source: str, path: str, private_fields=()) -> list[str]:
             targets = [module, *(module + "." + alias.name for alias in item.names)]
         elif isinstance(item, ast.Import):
             targets = [alias.name for alias in item.names]
-        if any(
-            target.startswith("node.plugins.")
-            and target != ".".join((*package, relative.stem))
-            for target in targets
-        ):
+        if any(target.startswith("node.plugins.")
+               and target != ".".join((*package, relative.stem))
+               and not (leaf and target.split(".")[2].startswith("_"))
+               for target in targets):
             errors.append(f"{path}:{item.lineno}: concrete plugin import")
         if not leaf and isinstance(item, ast.Attribute) and item.attr in private_fields:
             errors.append(f"{path}:{item.lineno}: plugin-private attribute {item.attr}")
@@ -65,7 +64,7 @@ def check(root: Path) -> list[str]:
         if isinstance(item, ast.Attribute)
     )
     for path, source in sources.items():
-        if path.parent != root / "node/plugins" or path.name == "__init__.py":
+        if path.parent != root / "node/plugins":
             continue
         kinds = []
         for cls in (n for n in ast.parse(source).body if isinstance(n, ast.ClassDef)):
@@ -78,7 +77,7 @@ def check(root: Path) -> list[str]:
                     private.add(field.target.id)
                 if field.target.id == "kind" and isinstance(field.value, ast.Constant):
                     kinds.append(field.value.value)
-        if kinds != [path.stem]:
+        if kinds != ([] if path.stem.startswith("_") else [path.stem]):
             errors.append(
                 f"{path.relative_to(root)}: exactly one owned kind must match filename"
             )
@@ -109,6 +108,8 @@ def self_test() -> None:
     assert not ownership_errors("node.add_constraints(builder)", "model/solver.py")
     assert ownership_errors("from node.plugins.probe import Probe", "node/registry.py")
     assert ownership_errors("from .probe import Probe", "node/plugins/other.py")
+    assert not ownership_errors("from ._shared import Behavior", "node/plugins/other.py")
+    assert ownership_errors("from node.plugins._shared import Behavior", "model/graph.py")
     assert not ownership_errors(
         "from node.behaviors import TransparentNode", "node/plugins/probe.py"
     )

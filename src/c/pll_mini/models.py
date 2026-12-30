@@ -13,6 +13,7 @@ from pydantic import (
     ValidationInfo,
     computed_field,
     field_serializer,
+    field_validator,
     model_validator,
 )
 
@@ -41,7 +42,7 @@ _HEADER_ADDRESS_PLAN_CACHE: dict[_ModelCacheKey, HeaderAddressPlan] = {}
 
 
 class PluginOutputSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
     outputs: list[str]
 
 
@@ -98,6 +99,17 @@ class Settings(BaseModel):
         description="寄存器整体偏移地址。",
     )
     plugin: dict[str, PluginOutputSettings] = Field(default_factory=dict)
+
+    @field_validator("plugin", mode="before")
+    @classmethod
+    def _collect_output_settings(cls, value):
+        from node.registry import OUTPUT_SETTING_SCOPES
+
+        if not isinstance(value, dict):
+            return value
+        return {scope: options for scope, options in value.items()
+                if scope in OUTPUT_SETTING_SCOPES
+                and (not isinstance(options, dict) or "outputs" in options)}
 
     @model_validator(mode="after")
     def _validate_identifiers(self) -> Settings:

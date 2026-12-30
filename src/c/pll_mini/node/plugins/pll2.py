@@ -8,18 +8,23 @@ class Pll2Node(NodeBase):
     kind: Literal["pll2"] = "pll2"
     source: str = ""
     ports: ClassVar[tuple[str, ...]] = ("0", "1")
+    backends: ClassVar[dict[str, str]] = {"DW": "pll_dw", "INNO": "pll_inno"}
     accepts_output_overrides = True
 
     @classmethod
     def output_contract(cls, values):
-        variant = str(values.get("pll_kind", "")).lower()
-        return (f"pll_{variant}", cls.ports) if variant in {"dw", "inno"} else ("", ())
+        backend = cls.backends.get(str(values.get("pll_kind", "")).upper())
+        return (backend, cls.ports) if backend else ("", ())
+
+    @classmethod
+    def output_setting_scopes(cls):
+        return tuple(cls.backends.values())
 
     @classmethod
     def prepare_input(cls, values, plugins):
         raw_variant = values.get("pll_kind")
         variant = raw_variant.upper() if isinstance(raw_variant, str) else ""
-        backend = {"DW": "pll_dw", "INNO": "pll_inno"}.get(variant)
+        backend = cls.backends.get(variant)
         if backend is None:
             raise ValueError("pll_kind must be DW or INNO")
         if values.get("reg"):
@@ -36,8 +41,6 @@ class Pll2Node(NodeBase):
         frequencies = {}
         for port in cls.ports:
             config = configs.get(port, {})
-            if config.keys() - {"freq", "enabled", "group_id"}:
-                raise ValueError(f"unsupported output_config fields for output {port!r}")
             if config.get("enabled", values.get("enabled")) not in (None, 1):
                 raise ValueError("pll_mini only models enabled PLL outputs")
             frequencies[port] = config.get("freq", targets.get(port) if isinstance(targets, dict) else targets)

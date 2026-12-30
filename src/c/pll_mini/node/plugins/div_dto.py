@@ -1,75 +1,14 @@
-from __future__ import annotations
-
-from node.validation import normalized_choice
-from pydantic import field_validator
-
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from node.ratio import QuotientNode
+from node.validation import normalized_choice
+from ._div_dto import DtoDivider
 
 
-class DivDtoNode(QuotientNode):
-    configured_maximum = 64
-    reg_keys = frozenset(("rst", "bypass", "step"))
-    optional_reg_keys = frozenset(("load",))
-    minimum_ratio = 2
-    maximum_ratio = 1 << 25
-    """Concrete div_dto node plugin."""
-
+class DivDtoNode(DtoDivider):
     kind: Literal["div_dto"] = "div_dto"
-    div_kind: Literal["dto", "dto_n"] = Field(
-        default="dto", description="Device variant"
-    )
-
-    def control_encodings(self, builder):
-        if self.ratio is not None or not self.regs:
-            return {}
-        ratio = builder.variable(self.name, "ratio")
-        return {"step": (self.regs["step"], f"(div {self.maximum_ratio} {ratio})")}
-
-    def control_domain(self, builder, role, encoding, maximum):
-        if role == "step":
-            minimum = self.maximum_ratio // (maximum + 1) + 1
-            return (
-                "true"
-                if minimum <= 2
-                else f"(>= {builder.variable(self.name, 'ratio')} {minimum})"
-            )
-        return super().control_domain(builder, role, encoding, maximum)
-
-    def plan_patches(self, index, settings, resolved):
-        from registers.plan import _patch
-
-        if not self.regs:
-            return []
-        patches = [
-            _patch(
-                index,
-                node_name=self.name,
-                raw_path=self.regs["rst"],
-                value=0 if settings.dto_reg_high_means_reset else 1,
-                note=f"{self.name} rst release",
-            )
-        ]
-        step = self.maximum_ratio // resolved.ratio
-        has_load = "load" in self.regs
-        load_note = " load=1" if has_load else ""
-        note = f"{self.name} ratio={resolved.ratio}{load_note} bypass=0 step={step}"
-        for key, value in (("load", 1), ("bypass", 0), ("step", step)):
-            if key == "load" and not has_load:
-                continue
-            patches.append(
-                _patch(
-                    index,
-                    node_name=self.name,
-                    raw_path=self.regs[key],
-                    value=value,
-                    note=note if key == ("load" if has_load else "step") else "",
-                )
-            )
-        return patches
+    div_kind: Literal["dto", "dto_n"] = "dto"
 
     @field_validator("div_kind", mode="before")
     @classmethod
@@ -78,13 +17,9 @@ class DivDtoNode(QuotientNode):
 
 
 class DtoSettings(BaseModel):
-    """Plugin-owned configuration defaults."""
-
     model_config = ConfigDict(extra="forbid")
-
     dto_reg_high_means_reset: bool = Field(
-        False,
-        description="为真时 dto 的 rst 写 1 表示复位；为假时写 0 表示复位。",
+        False, description="为真时 dto 的 rst 写 1 表示复位；为假时写 0 表示复位。"
     )
 
 

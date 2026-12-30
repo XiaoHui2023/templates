@@ -57,6 +57,10 @@ class NodeBase(BaseModel):
     def output_contract(cls, values) -> tuple[str, tuple[str, ...]]:
         return cls.model_fields["kind"].default, cls.published_ports
 
+    @classmethod
+    def output_setting_scopes(cls) -> tuple[str, ...]:
+        return (cls.model_fields["kind"].default,) if cls.published_ports else ()
+
     def constraint_paths(self, rule: str) -> tuple[str, ...]:
         """将插件声明的约束来源转换为输入字段路径。"""
         local_rule = rule.removeprefix(self.name + "__")
