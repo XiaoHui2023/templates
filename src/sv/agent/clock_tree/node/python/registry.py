@@ -5,7 +5,7 @@ from typing import TypeAlias
 
 from pydantic_core import PydanticCustomError
 
-from .config import NodePluginConfig, NodePluginSettings, OpaqueNodePluginSettings, OutputSettings
+from .config import NodePluginConfig, NodePluginSettings
 from .plugins.cell import CellConfig
 from .plugins.clk import ClkConfig
 from .plugins.clk_mux_3to3 import ClkMux3To3Config, ClkMux3To3Settings
@@ -84,16 +84,12 @@ def parse_plugin_config(
         if previous in fields:
             location = "'output_config' 中的 " if overrides is not None else ""
             raise ValueError(f"{location}{previous!r} 已停用，请使用 {current!r}")
-    if overrides:
-        unknown = overrides.keys() - config_type.model_fields.keys()
-        if unknown:
-            raise ValueError(f"'output_config' 含未声明的插件字段 {sorted(unknown)!r}")
     return config_type.model_validate(values | overrides if overrides else values)
 
 
-def parse_plugin_settings(scope: str, values: dict[str, object]) -> NodePluginSettings:
-    """按显式注册表校验一个插件全局设置作用域。"""
-    settings_type = PLUGIN_SETTINGS.get(scope, OpaqueNodePluginSettings)
-    if "outputs" in values and not issubclass(settings_type, OutputSettings):
-        raise ValueError(f"plugin {scope!r} does not support an outputs override")
+def parse_plugin_settings(scope: object, values: object) -> NodePluginSettings | None:
+    """Validate only registered plugin settings scopes."""
+    settings_type = PLUGIN_SETTINGS.get(scope) if isinstance(scope, str) else None
+    if settings_type is None:
+        return None
     return settings_type.model_validate(values)

@@ -72,9 +72,9 @@ nodes:
 
 ### Node
 
-节点顶层可附带任意未声明字段，值可为标量、对象、列表或 `null`。例如 `notes: [{owner: rtl}]` 或 `name: {label: CPU}` 都不会影响生成。公共字段和插件声明的字段仍校验；`output_config` 只接受对应插件的字段。
+模板只读取已声明的输入。顶层、`settings`、节点和 `output_config` 的未声明字段可携带项目备注，例如 `notes: [{owner: rtl}]`，不会进入生成结果。已声明的字段仍校验，`output_config` 的输出名也必须有效。
 
-直接引入外部节点文件时，每个 `kind` 必须精确匹配已注册的同名插件。迁移时移除 `strict_kinds` 和 `kind_aliases`，在节点中填写真实的注册名；确实没有插件时先实现并登记。寄存器绑定按节点或输出填写 `reg`、`regs` 或 `output_regs`，不从 `control_connections` 推断。
+直接引入外部节点文件时，每个 `kind` 必须精确匹配已注册的同名插件。旧的 `strict_kinds`、`kind_aliases` 已不是输入字段，和其他未知字段一样被忽略，不能关闭校验或改写 `kind`。确实没有插件时先实现并登记。寄存器绑定按节点或输出填写 `reg`、`regs` 或 `output_regs`，不从 `control_connections` 推断。
 
 参见[外部节点接入](node/imports.md)：如何登记同名插件、连接多输出，以及如何声明固定选择与分频。
 
@@ -157,7 +157,7 @@ nodes:
 | `pll` / `TCI` | `lock`、`bypass`、`pwrdn`、`reset`、`clkod`、`clkf`、`clkr`、`bwadj` | |
 | `pll` / `DW` | `lock`、`fbdiv`、`prediv`、`reset`、`pwron`、`shift`、`bypass`、`divvcor`、`r`、`p`、`divvcop`、`enr`、`enp` | |
 
-`div_div_r` 和 `div32` 不支持寄存器。通用的 `div_div_r` 用 `ratio` 描述硬件的固定分频比。`div32` 的分频比由 `kind` 决定，只写 `kind: div32` 和 `source: upstream` 即可；即使是 `ratio: 32` 或 `unfix_ratio: false` 也不允许填写。以前在 `kind_aliases` 中自行映射 `div32` 的项目需要删除该别名，并删除节点上的 `ratio` 和 `unfix_ratio`。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
+`div_div_r` 和 `div32` 不支持寄存器。通用的 `div_div_r` 用 `ratio` 描述硬件的固定分频比。`div32` 只写 `kind: div32` 和 `source: upstream` 即可；不允许填写 `ratio` 或 `unfix_ratio`。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
 
 ## 插件设置
 
@@ -187,7 +187,7 @@ nodes:
 
 ### 其他插件设置
 
-均写在 `settings.plugin.<作用域>` 下。
+均写在 `settings.plugin.<作用域>` 下。模板只读取已注册作用域中声明的字段，其他作用域或字段不会传给插件。
 
 | 作用域 | 字段 | 默认值 | 含义 |
 | --- | --- | --- | --- |

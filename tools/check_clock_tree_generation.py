@@ -156,7 +156,6 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
         (("'output_config'", "'frequence'", "已停用", "'freq'"),
          {"output_config": {"1": {"frequence": 12_000_000}}}),
         ((".path",), {"path": ["dut", "clk"]}),
-        (("'notes'",), {"output_config": {"leaf": {"notes": ["bringup"]}}}),
     )
     for i, (tokens, overrides) in enumerate(invalid):
         candidate = data | {"nodes": nodes | {"sink": sink | metadata | overrides}}
@@ -566,6 +565,7 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
     custom = nodes | {
         "mux": mux | {"out_paths": {"route_c": "dut.route_c"}},
         "divider": divider | {"out_paths": {"valid": "dut.valid"}},
+        "inno": nodes["inno"] | {"output_config": {"0": {"freq": 480_000_000}}},
         "declared_divider": {"kind": "div_div_r", "source": "xtal", "ratio": 4},
         "sink": nodes["sink"] | {"source": "other[route_c]"},
         "enable": nodes["enable"] | {"source": "divider[valid]"},
@@ -588,6 +588,25 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
     if "mux_route_c_out_default" not in products["connect.sv"] or "divider_valid_out_default" not in products["connect.sv"]:
         raise ValueError("Project output names lost their observation paths")
 
+    annotated = {
+        "root_metadata": {"owner": "rtl"},
+        "settings": settings | {
+            "strict_kinds": [False], "kind_aliases": {"div32": "clk"}, "notes": "unused",
+            "plugin": settings["plugin"] | {
+                "clk_mux_3to3": settings["plugin"]["clk_mux_3to3"] | {"notes": ["unused"]},
+                "mux": {"outputs": ["unused"]}, "vendor_metadata": "not a mapping",
+            },
+        },
+        "nodes": custom | {
+            "inno": custom["inno"] | {"output_config": {"0": {"freq": 480_000_000, "notes": "unused"}}},
+            "mux": custom["mux"] | {"output_config": {"route_c": {"notes": "unused"}}},
+            "fixed32": custom["fixed32"] | {"foreign_metadata": {"kind": "clk"}},
+        },
+    }
+    run = render(executable, work, "metadata-output-ports", annotated)
+    if run.returncode or read_output(work / "metadata-output-ports") != products:
+        raise ValueError("Metadata affected generation: " + (run.stdout + run.stderr).decode(errors="replace"))
+
     fixed_rejected = (
         *(({"ratio": value}, "DIV32_FIXED_RATIO") for value in (32, 16, None)),
         *(({"unfix_ratio": value}, "DIV32_FIXED_RATIO") for value in (False, True)),
@@ -607,8 +626,10 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
         ({"nodes": {"typo": {"kind": "div_32", "exclude": True}}}, "unknown_node_kind"),
         ({"nodes": {"missing": {"source": "xtal"}}}, "nodes.missing.kind"),
         ({"nodes": {"internal": {"kind": "pll_dw"}}}, "unknown_node_kind"),
-        ({"nodes": nodes, "settings": {"kind_aliases": {"foo": "div32"}}}, "kind_aliases"),
-        ({"nodes": nodes, "settings": {"strict_kinds": False}}, "strict_kinds"),
+        ({"nodes": {"typo": {"kind": "div_32"}},
+          "settings": {"strict_kinds": False, "kind_aliases": {"div_32": "div32"}}}, "unknown_node_kind"),
+        ({"nodes": nodes, "settings": {"plugin": {"mux": {"switch_cycles": "invalid"}}}}, "switch_cycles"),
+        ({"nodes": nodes | {"mux": mux | {"output_config": {"2": {"sel": 36}}}}}, "per-output"),
     )
     if basic_uvm is not None:
         ral = work / "fixture_ral.sv"
@@ -633,7 +654,6 @@ endmodule
             ({"nodes": nodes | {"sink": nodes["sink"] | {"source": "mux[3]"}}}, "mux[3]"),
             ({"settings": settings, "nodes": nodes}, "route_"),
             ({"settings": {"plugin": {"pll_dw": {"outputs": ["p", "p"]}}}, "nodes": nodes}, "distinct"),
-            ({"settings": {"plugin": {"source": {"outputs": ["x"]}}}, "nodes": nodes}, "override"),
         )
     for index, (data, diagnostic) in enumerate(rejected):
         name = f"bad-output-contract-{index}"

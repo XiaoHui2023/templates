@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any, Callable, Dict, List
 
@@ -17,7 +18,7 @@ _SV_TYPE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 class Settings(BaseModel):
     """全局设置与插件命名空间。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     class_prefix: str = "clk_tree_"
     class_regmodel: str = ""
@@ -32,16 +33,17 @@ class Settings(BaseModel):
     duty_tolerance_pct: float = Field(0.05, ge=0.0, le=10.0)
     plugin: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
 
-    @field_validator("plugin")
+    @field_validator("plugin", mode="before")
     @classmethod
-    def _plugin_settings_are_valid(cls, value: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-        return {
-            scope: settings.model_dump(exclude_unset=True, exclude_none=True)
-            for scope, settings in (
-                (scope, parse_plugin_settings(scope, fields))
-                for scope, fields in value.items()
-            )
-        }
+    def _plugin_settings_are_valid(cls, value: Any) -> Any:
+        if not isinstance(value, Mapping):
+            return value
+        result = {}
+        for scope, fields in value.items():
+            settings = parse_plugin_settings(scope, fields)
+            if settings is not None and (declared := settings.model_dump(exclude_unset=True, exclude_none=True)):
+                result[scope] = declared
+        return result
 
     @field_validator("class_prefix")
     @classmethod
@@ -99,7 +101,7 @@ class Settings(BaseModel):
         return numerator, denominator
 
 class Models(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     _cache: Dict[str, Any] = PrivateAttr(default_factory=dict)
 
@@ -112,7 +114,7 @@ class Models(BaseModel):
         return self._cache[key]
 
     def plugin_value(self, plugin_name: str, key: str, default: Any) -> Any:
-        """Expose one opaque plugin setting to its own template.
+        """Expose one registered plugin setting to its own template.
 
         Args:
             plugin_name: Plugin-owned settings namespace.

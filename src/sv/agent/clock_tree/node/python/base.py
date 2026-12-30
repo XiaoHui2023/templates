@@ -174,10 +174,12 @@ class Node(BaseModel):
         config_type = plugin_for_kind(node.kind).configuration_type(values)
         node._plugin_config = parse_plugin_config(config_type, values)
         node._output_names = node._plugin_config.output_ports
-        node._output_plugin_configs = {
-            output: parse_plugin_config(config_type, values, overrides)
-            for output, overrides in node.output_config.items()
-        }
+        for output, overrides in node.output_config.items():
+            config = parse_plugin_config(config_type, values, overrides)
+            declared = {field: value for field, value in overrides.items() if field in config_type.model_fields}
+            node.output_config[output] = declared
+            if declared:
+                node._output_plugin_configs[output] = config
         return node
 
     def _bind_output_names(self, settings: dict[str, Any]) -> None:

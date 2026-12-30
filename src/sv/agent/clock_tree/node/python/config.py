@@ -123,7 +123,7 @@ class NodePluginConfig(BaseModel):
 class NodePluginSettings(BaseModel):
     """节点插件声明的全局设置字段。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
 
 class OutputSettings(NodePluginSettings):
@@ -140,9 +140,3 @@ class OutputSettings(NodePluginSettings):
         if "default" in names:
             raise ValueError("'default' is reserved for the unnamed port")
         return names
-
-
-class OpaqueNodePluginSettings(NodePluginSettings):
-    """未注册插件的全局设置原样交给其 SV 模板。"""
-
-    model_config = ConfigDict(extra="allow")

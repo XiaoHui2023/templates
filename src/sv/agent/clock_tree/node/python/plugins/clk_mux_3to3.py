@@ -28,7 +28,7 @@ class ClkMux3To3Config(NodePluginConfig):
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         if input_keys != INPUTS:
             raise ValueError("'clk_mux_3to3' requires 'source' keys '0', '1', '2'")
-        if node.output_config or node.output_regs:
+        if any(node.output_config.values()) or node.output_regs:
             raise ValueError("'clk_mux_3to3' selector and register are shared, not per-output")
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
