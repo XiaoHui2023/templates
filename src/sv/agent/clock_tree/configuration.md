@@ -113,6 +113,8 @@ configurations:
 | `output_regs` | `dict[str, dict[str, str]]` | `{}` | 按输出组覆盖的寄存器路径。 |
 | `output_config` | `dict[str, dict]` | `{}` | 此处只读逐输出的结构属性，如 INNO 的 `group_id`；运行目标写在各套配置的 `output_config`。 |
 
+`reg` 是 `regs.reg` 的简写。同一节点只需填写一种；两者同时填写时必须指向同一字段和位段，例如 `ctrl.sel[2]` 与 `ctrl.sel[2:2]` 等价。合法的 `output_regs` 仍可按输出组覆盖节点级绑定。
+
 #### 运行参数
 
 下表字段直接写在每套配置的节点名下。逐输出值写入该节点的 `output_config`，覆盖本套的节点级值。设备型号 `pll_kind` 和 INNO `group_id` 仍写在 `nodes`。原显示字段 `cell_kind` 仅按普通元数据忽略。

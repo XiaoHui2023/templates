@@ -374,7 +374,8 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
               "right": {"freq": 240_000_000, "group_id": "1"}}
     paired = dual | {"regs": common, "output_config": groups,
                      "output_regs": {"left": left, "right": right}}
-    run = render(executable, work, "inno-pair", data | {"nodes": nodes | {"dual": paired}})
+    run = render(executable, work, "inno-pair",
+                 data | {"nodes": nodes | {"dual": paired | {"regs": common | left}}})
     if run.returncode:
         raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
     inno = read_output(work / "inno-pair")["node/base/tree.sv"]
@@ -864,6 +865,23 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
             raise ValueError(f"{function} did not emit its independent target and reset values")
         if not all(line.strip().startswith("tree.") and line.endswith(";") for line in body.splitlines()[1:]):
             raise ValueError(f"{function} must contain only assignments")
+    binding_cases = (
+        ("named", {"regs": {"reg": "ctrl.div[0]"}}, True),
+        ("equal", {"reg": "ctrl.div[0:0]", "regs": {"reg": "ctrl.div[0]"}}, True),
+        ("conflict", {"reg": "ctrl.div[0:0]", "regs": {"reg": "ctrl.div[1]"}}, False),
+    )
+    for label, binding, valid in binding_cases:
+        name = f"gate-binding-{label}"
+        candidate = data | {"nodes": topology | {"gate0": {"kind": "gate", "source": "osc"} | binding}}
+        path = work / f"{name}.yaml"
+        path.write_text(safe_dump(candidate, sort_keys=False), encoding="utf-8")
+        run = render(executable, work, name, path)
+        if valid:
+            if run.returncode or read_output(work / name) != products:
+                raise ValueError(f"{name} changed the generated binding")
+        elif (not run.returncode or b"REG_BINDING_CONFLICT" not in run.stdout + run.stderr
+              or (work / name / "node/base/tree.sv").exists()):
+            raise ValueError(f"{name} did not reject different default bindings before generation")
     annotated = data | {"nodes": topology | {
         "osc": topology["osc"] | {"freq": "ignored legacy field"},
         "cut": topology["cut"] | {"ratio": [3]},
@@ -984,7 +1002,7 @@ endmodule
         run = render(executable, work, name, candidate)
         if not run.returncode or diagnostic.encode() not in run.stdout + run.stderr:
             raise ValueError(f"Conflicting named profile was not rejected with {diagnostic}")
-    return len(invalid) + len(conflicts) + len(retired)
+    return len(invalid) + len(conflicts) + len(retired) + sum(not valid for _, _, valid in binding_cases)
 
 
 def staged_clock_tree() -> bool:

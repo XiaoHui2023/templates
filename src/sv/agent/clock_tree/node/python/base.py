@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, ValidationInfo, computed_field, field_validator, model_validator
 
+from reg_paths import parse_reg_path
 from schema_error import ERR
 
 from .config import NodePluginConfig
@@ -171,6 +172,11 @@ class Node(BaseModel):
         # Only plugin-owned structural fields may affect the topology.
         node = handler({key: value for key, value in values.items() if key != "output_config"})
         config_type = plugin_for_kind(node.kind).configuration_type(values)
+        if node.reg is not None and "reg" in node.regs:
+            shorthand = parse_reg_path(node.reg, ctx="'reg'")
+            named = parse_reg_path(node.regs["reg"], ctx="'regs.reg'")
+            if shorthand != named:
+                raise ValueError(f"REG_BINDING_CONFLICT: 'reg' {node.reg!r} differs from 'regs.reg' {node.regs['reg']!r}; keep one")
         topology = {key: values[key] for key in config_type.topology_fields if key in values}
         raw_outputs = values.get("output_config")
         if isinstance(raw_outputs, dict):
