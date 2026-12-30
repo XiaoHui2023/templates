@@ -8,7 +8,6 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
         `uvm_field_int(unfix_sel, UVM_DEFAULT|UVM_DEC|(_should_print ? 0 : UVM_NOPRINT))
     `uvm_object_utils_end
 
-    int max_sel;
     rand int _resolved_sel;
     int sel;
     bit unfix_sel;
@@ -28,7 +27,6 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
     constraint cst_mux {
         _resolved_sel >= 0;
         input_keys.size() > 0 -> _resolved_sel inside {input_keys};
-        max_sel >= 0 -> _resolved_sel <= max_sel;
         if (sampled_sel >= 0)
             _resolved_sel == sampled_sel;
         else {
@@ -50,7 +48,6 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
     // 初始化自由选择值。
     function new(string name = "");
         super.new(name);
-        max_sel = -1;
         sel = -1;
         unfix_sel = 1'b1;
         switch_cycles = {{ plugin_value("mux", "switch_cycles", 8) }};
@@ -118,8 +115,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
                 return 1'b0;
             sampled_sel = selected;
         end
-        if (sampled_sel >= 0 && (!to_source.exists(sampled_sel) || to_source[sampled_sel] == null ||
-                (max_sel >= 0 && sampled_sel > max_sel))) begin
+        if (sampled_sel >= 0 && (!to_source.exists(sampled_sel) || to_source[sampled_sel] == null)) begin
             `uvm_error("CLK_TREE", $sformatf("%s: no source for selector %0d", get_name(), sampled_sel))
             return 1'b0;
         end

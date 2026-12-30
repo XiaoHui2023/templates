@@ -21,22 +21,20 @@ class MuxSettings(NodePluginSettings):
 class MuxConfig(NodePluginConfig):
     """多路选择器配置。"""
 
-    max_sel: int | None = Field(default=None, ge=0, description="source 键集合的可选选择上限")
     sel: int | None = Field(default=None, ge=0, description="目标输入选择值")
     external_sel: ExternalKey | None = None
     external_scan: ExternalKey | None = None
     scan_sel: int | None = Field(default=None, ge=0)
-    profile_defaults = {"max_sel": -1, "sel": -1, "unfix_sel": True, "scan_sel": -1,
+    profile_defaults = {"sel": -1, "unfix_sel": True, "scan_sel": -1,
                         "external_sel": "", "external_scan": ""}
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         if any(key and not re.fullmatch(r"[0-9]+", key) for key in input_keys):
             raise ValueError(f"MUX_SOURCE_KEYS: {node.kind!r} requires numeric source keys")
         keys = {int(key or "0") for key in input_keys}
-        available = {key for key in keys if self.max_sel is None or key <= self.max_sel}
-        if not available or (self.sel is not None and self.sel not in available):
+        if not keys or (self.sel is not None and self.sel not in keys):
             raise ValueError(f"MUX_SEL_MISSING: {node.kind!r} has no selectable source for 'sel' {self.sel!r}")
-        if self.scan_sel is not None and self.scan_sel not in available:
+        if self.scan_sel is not None and self.scan_sel not in keys:
             raise ValueError(f"'scan_sel' {self.scan_sel} has no selectable source on node {node.name!r}")
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:

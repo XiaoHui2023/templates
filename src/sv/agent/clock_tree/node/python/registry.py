@@ -90,6 +90,8 @@ PLUGIN_SETTINGS: dict[str, PluginSettingsType] = {
 }
 
 _RETIRED_FIELDS = {
+    "check_duty": "duty support is owned by the output plugin; use the measurement request for a test-wide override",
+    "max_sel": "MUX inputs come from 'source'; use 'sel' to select a specific input",
     "expected_activity": "route checking determines activity from the plugin and observed state",
     "fix_open": "use 'open: 1'",
     "fix_close": "use 'open: 0'",

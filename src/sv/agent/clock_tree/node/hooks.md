@@ -85,6 +85,7 @@ python tools/check_clock_tree_generation.py &&
 | --- | --- |
 | `is_observable()` | vif已连接时为true |
 | `supports_duty_observation()` | 默认false，普通测量不检查占空比 |
+| `duty_waveform_supported()` | 透明输出继承所选输入；器件插件声明自身输出是否适合普通占空比测量 |
 | `output_duty_check_enabled(key)` | 默认true，功能输出检查占空比 |
 | `output_frequency_window(key)` | 自身输出的平均周期数，默认1 |
 | `measurement_frequency_window(key)` | 合并自身与前级的平均窗口 |

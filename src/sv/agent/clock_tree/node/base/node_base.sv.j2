@@ -254,8 +254,12 @@ class {{ settings.class_prefix }}node_base extends {{ settings.class_prefix }}ba
         return 1'b0;
 `endif
     endfunction
-    // Reports whether duty-cycle measurement is meaningful.
+    // Allows ordinary duty measurement at an observation endpoint.
     virtual function bit supports_duty_observation(); return 1'b0; endfunction
+    // Transparent outputs inherit the selected input's waveform.
+    virtual function bit duty_waveform_supported();
+        return source == null || source.duty_waveform_supported();
+    endfunction
     // Reports whether the selected functional output requires duty validation.
     virtual function bit output_duty_check_enabled(string key = ""); return 1'b1; endfunction
     // Returns the number of output periods averaged per frequency sample.

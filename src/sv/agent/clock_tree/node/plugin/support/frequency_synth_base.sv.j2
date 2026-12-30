@@ -182,6 +182,8 @@ class {{ settings.class_prefix }}frequency_synth_base extends {{ settings.class_
         `uvm_fatal("CLK_TREE", "frequency provider has no programming implementation")
     endtask
 
+    virtual function bit duty_waveform_supported(); return 1'b1; endfunction
+
     // A synthesizer owns its rate and cannot inherit its reference rate.
     virtual function real clock_rate_hz();
         return real'(freq);

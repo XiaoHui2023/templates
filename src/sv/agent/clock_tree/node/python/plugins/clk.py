@@ -14,9 +14,7 @@ class ClkConfig(NodePluginConfig):
     enabled: int | None = Field(default=None, description="正数打开，零关闭，负数由约束决定")
     low_power: bool | None = Field(default=None, description="低功耗时优先关闭")
     stable: bool | None = Field(default=None, description="标记为稳定时钟")
-    check_duty: bool | None = Field(default=None, description="是否检查占空比")
-    profile_defaults = {"freq": -1, "enabled": -1, "low_power": False, "stable": False,
-                        "check_duty": True}
+    profile_defaults = {"freq": -1, "enabled": -1, "low_power": False, "stable": False}
 
     @model_validator(mode="after")
     def _normalize_enabled(self) -> "ClkConfig":

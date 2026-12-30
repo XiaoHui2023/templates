@@ -60,6 +60,11 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
         return frequency_from_step(source.clock_rate_hz(), step_value, bypass_value);
     endfunction
 
+    virtual function bit duty_waveform_supported();
+        return {{ settings.class_prefix }}dto_ratio_is_bypass(_resolved_ratio)
+            && super.duty_waveform_supported();
+    endfunction
+
     // Reports whether the complete DTO programming controls are bound.
     virtual function bit has_configuration();
         return f_rst != null && f_bypass != null && f_step != null

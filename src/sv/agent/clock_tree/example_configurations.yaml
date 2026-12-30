@@ -7,10 +7,9 @@
   inv_mux0: {sel: 0}
   clk_stable: {stable: true}
   bus_div: {ratio: 3}
-  bus_hclken: {check_duty: false}
   clk_shared: {freq: 396000000, enabled: 1}
   dto0: {ratio: 3}
-  clk_dto: {freq: 8000000, check_duty: false}
+  clk_dto: {freq: 8000000}
   clk_mux: {freq: 1188000000}
   fixed_mux: {sel: 2}
   fixed_gate: {open: 1}

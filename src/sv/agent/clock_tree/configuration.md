@@ -123,10 +123,10 @@ configurations:
 | `pll`、`pll2` | `freq`、`enabled` |
 | `clk_mux_3to3` | `sel`、`scan_sel`、`external_sel`、`external_scan`，共享打包选择字段 |
 | `eth_div` | `ratio`、`scan_mode`、`external_ratio`、`external_scan` |
-| `clk`、`clock` | `freq`、`enabled`、`low_power`、`stable`、`check_duty` |
+| `clk`、`clock` | `freq`、`enabled`、`low_power`、`stable` |
 | `cell`、`occ_clk_cell` | `freq`、`enabled`；`occ_clk_cell` 仅作直通观测 |
 | `gate` | `open` |
-| `mux`、`inv_mux`、`clockmux`、`mux2`、`mux4` | `max_sel`、`sel`、`external_sel`、`external_scan`、`scan_sel` |
+| `mux`、`inv_mux`、`clockmux`、`mux2`、`mux4` | `sel`、`external_sel`、`external_scan`、`scan_sel` |
 | `div_div`、`div`、`div_n`、`div_n16` | `ratio` |
 | `div_div_r`、`div_dto`、`dto_n` | `ratio` |
 | `div2`、`div3`、`div32`、`div824` | 分别固定为 2、3、32、824 分频，只指定一个上游 `source`，不配置寄存器或分频比 |
@@ -137,7 +137,9 @@ configurations:
 
 `stable: true` 且省略 enabled 时补 1；显式 enabled 小于等于 0 会报错。`exclude: true` 不等于关闭时钟；引用该节点的 source 连接会被忽略，其他节点和连接保留。
 
-mux 的选择值来自 source 的实际键集合。键使用非负整数的十进制字符串；例如只有 `"2"`、`"5"` 时，只允许选择 2 或 5。省略 max_sel 不增加上限，填写后只缩小该集合。
+MUX 的合法选择来自 `source` 的实际键集合。例如只有 `"2"`、`"5"` 时，只能选 2 或 5。迁移时删除 `max_sel`；需要固定某一路时用 `sel`。
+
+删除节点或场景中的 `check_duty`。占空比是否适用由输出插件判断；一次测试需要整体跳过时，在[测量请求](sequence/operation/check_measure/README.md)中关闭。
 
 `inv_mux` 与 `mux` 使用相同的选择配置和检查，不执行反相检查；切换等待使用 `settings.plugin.mux`。
 

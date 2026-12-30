@@ -93,7 +93,7 @@ def input_with_configuration(data: dict) -> dict:
     """Convert compact single-case fixtures to the same public input as real projects."""
     if "configurations" in data or "nodes" not in data:
         return data
-    runtime = {"freq", "enabled", "low_power", "stable", "check_duty", "ratio", "open", "max_sel", "sel",
+    runtime = {"freq", "enabled", "low_power", "stable", "ratio", "open", "sel",
                "external_sel", "external_scan", "scan_sel", "scan_mode", "external_ratio", "inverted",
                "frequence", "unfix_frequence"}
     topology, configuration = {}, {}
@@ -805,6 +805,11 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "gate0": {"kind": "gate", "source": "osc", "reg": "ctrl.div[0:0]"},
         "inv0": {"kind": "inv", "source": "osc", "reg": "ctrl.select[0:0]"},
         "point": {"kind": "cell", "source": "osc"},
+        "dto_probe": {"kind": "div_dto", "source": "osc"},
+        "enable_probe": {"kind": "clk_div_with_clken", "source": "osc", "output_aliases": {"pulse": "hclken"}},
+        "duty_mux": {"kind": "mux", "source": {"2": "osc", "5": "dto_probe"}},
+        "duty_tap": {"kind": "clock", "source": "duty_mux"},
+        "enable_tap": {"kind": "clock", "source": "enable_probe[pulse]"},
         "excluded": {"kind": "clk", "exclude": True},
     }
     default = {
@@ -812,11 +817,13 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "pll": {"freq": 96_000_000, "output_config": {"1": {"freq": 48_000_000}}},
         "sink": {"freq": 12_000_000},
         "gate0": {"open": 0}, "inv0": {"inverted": False},
+        "dto_probe": {"ratio": 3}, "enable_probe": {"ratio": 2}, "duty_mux": {"sel": 5},
     }
     fast = {
         "osc": {"freq": 24_000_000}, "pick": {"sel": 1}, "sparse": {"sel": 5}, "cut": {"ratio": 4},
         "pll": {"freq": 192_000_000, "output_config": {"1": {"freq": 96_000_000}}},
         "sink": {"low_power": True},
+        "dto_probe": {"ratio": 1}, "enable_probe": {"ratio": 2}, "duty_mux": {"sel": 2},
     }
     settings = {"direct_config": True, "class_regmodel": "fixture_ral"}
     data = {"nodes": topology, "configurations": {"": default, "fast": fast}, "settings": settings}
@@ -833,6 +840,9 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
     functions = products["configurations.sv"]
     if any("expected_activity" in products[part] for part in ("node/base/tree.sv", "node/base/node_base.sv")):
         raise ValueError("Route activity override survived in generated SV")
+    if ("max_sel" in products["node/plugin/mux.sv"] or "check_duty" in products["node/plugin/clk.sv"]
+            or "max_sel" in functions or "check_duty" in functions):
+        raise ValueError("Retired YAML duty or selector field survived in generated SV")
     expected = {
         "apply_config": ('tree.pll["1"].freq = 48000000;', "tree.pick.sel = 0;", "tree.cut.ratio = 2;",
                          "tree.sink.enabled = 1;", "tree.sink.low_power = 1'b0;",
@@ -872,8 +882,20 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         tree = new();
         clk_tree_apply_config(tree);
         if (tree.cut.ratio != 2 || tree.sink.enabled != 1) $fatal(1, "default");
+        tree.dto_probe._resolved_ratio = tree.dto_probe.ratio;
+        tree.duty_mux._resolved_sel = tree.duty_mux.sel;
+        tree.duty_mux.post_randomize();
+        if (!tree.sink.supports_duty_observation() || tree.duty_tap.supports_duty_observation()
+                || tree.enable_tap.supports_duty_observation()) $fatal(1, "duty waveform");
+        tree.duty_mux._resolved_sel = 2;
+        tree.duty_mux.post_randomize();
+        if (!tree.duty_tap.supports_duty_observation()) $fatal(1, "selected oscillator waveform");
         clk_tree_apply_config_fast(tree);
         if (tree.cut.ratio != 4 || tree.sink.enabled != -1 || tree.sink.freq != -1) $fatal(1, "fast");
+        tree.dto_probe._resolved_ratio = tree.dto_probe.ratio;
+        tree.duty_mux._resolved_sel = 5;
+        tree.duty_mux.post_randomize();
+        if (!tree.duty_tap.supports_duty_observation()) $fatal(1, "DTO bypass waveform");
         clk_tree_apply_config(tree);
         if (tree.cut.ratio != 2 || tree.sink.low_power) $fatal(1, "switch back");
     end
@@ -895,7 +917,6 @@ endmodule
         ("fast", fast | {"pll": {"freq": 1, "output_config": {"absent": {"freq": 1}}}}, "CONFIG_OUTPUT"),
         ("fast", fast | {"cut": {}}, "'ratio'"),
         ("fast", fast | {"sparse": {"sel": 3}}, "MUX_SEL_MISSING"),
-        ("fast", fast | {"sparse": {"sel": 2, "max_sel": 1}}, "MUX_SEL_MISSING"),
     )
     for index, (suffix, patch, diagnostic) in enumerate(invalid):
         candidate = data | {"configurations": {"": default, suffix: patch}}
@@ -906,16 +927,23 @@ endmodule
             raise ValueError(f"Invalid profile {suffix!r} was not rejected for {diagnostic!r}: {message}")
     retired = [
         data | {"nodes": topology | {"sink": topology["sink"] | {"expected_activity": "static"}}},
+        data | {"nodes": topology | {"sink": topology["sink"] | {"check_duty": False}}},
+        data | {"nodes": topology | {"sparse": topology["sparse"] | {"max_sel": 5}}},
         data | {"nodes": topology | {"pll": topology["pll"] |
                 {"output_config": {"1": {"expected_activity": "auto"}}}}},
+        data | {"nodes": topology | {"pll": topology["pll"] |
+                {"output_config": {"1": {"check_duty": False}}}}},
         data | {"configurations": {"": default | {"pll": default["pll"] |
                 {"output_config": {"1": {"expected_activity": "toggling"}}}}}},
+        data | {"configurations": {"": default | {"pll": default["pll"] |
+                {"output_config": {"1": {"max_sel": 5}}}}}},
     ]
     legacy_values = {
-        "sink": {"expected_activity": "auto", "unfix_enabled": True, "unfix_freq": False},
+        "sink": {"expected_activity": "auto", "unfix_enabled": True, "unfix_freq": False, "check_duty": False},
         "gate0": {"fix_open": True, "fix_close": True, "unfix_open": True},
         "inv0": {"fix_inverted": True},
         "pick": {"unfix_sel": True},
+        "sparse": {"max_sel": 5},
         "cut": {"unfix_ratio": True},
     }
     for node, fields in legacy_values.items():

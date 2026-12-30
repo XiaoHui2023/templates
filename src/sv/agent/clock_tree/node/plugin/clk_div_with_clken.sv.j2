@@ -80,6 +80,12 @@ class {{ settings.class_prefix }}clk_div_with_clken extends {{ settings.class_pr
         return ACTIVITY_AUTO;
     endfunction
 
+    virtual function bit duty_waveform_supported();
+        if (output_name == "hclken") return 1'b0;
+        if (output_name == "clk_arm_core") return super.duty_waveform_supported();
+        return 1'b1;
+    endfunction
+
     // Allows register-only configuration without measurement interfaces.
     virtual function bit requires_observed_descendant(); return 1'b0; endfunction
 

@@ -55,8 +55,7 @@
     "configurations": {
         "": {
             "osc": {"freq": 24000000},
-            "pll_tci": {"freq": 48000000},
-            "mux0": {"max_sel": 1}
+            "pll_tci": {"freq": 48000000}
         }
     }
 }
