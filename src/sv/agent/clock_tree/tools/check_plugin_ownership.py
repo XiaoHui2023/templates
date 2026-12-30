@@ -92,9 +92,19 @@ def violations(root: Path = ROOT) -> list[str]:
         for pattern in forbidden:
             if re.search(pattern, dispatch_text):
                 failures.append(f"{path.relative_to(root)}: forbidden centralized dispatch {pattern}")
+        # Template settings scopes are not runtime kinds.
+        kind_literals = re.sub(r"\{\{\s*plugin_(?:value|fraction)\([^{}\n]*\)\s*\}\}", "", text)
         for name in literal_names:
-            if re.search(rf'(?<![A-Za-z0-9_$])["\']{re.escape(name)}["\']', text):
+            if re.search(rf'(?<![A-Za-z0-9_$])["\']{re.escape(name)}["\']', kind_literals):
                 failures.append(f"{path.relative_to(root)}: concrete node {name!r} escaped its plugin")
+
+    for filename in ("all.f.j2", "config.f.j2"):
+        filelist = root / filename
+        if filelist.is_file():
+            entries = set(filelist.read_text(encoding="utf-8").splitlines())
+            for name in sorted(names):
+                if f"node/plugin/{name}.sv" not in entries:
+                    failures.append(f"{filename}: missing node/plugin/{name}.sv")
 
     for name in names:
         owners = [
@@ -129,7 +139,8 @@ def self_test() -> int:
         support = root / "node" / "plugin" / "support" / "bad.sv.j2"
         support.parent.mkdir(parents=True)
         support.write_text(
-            "task poll(); uvm_queue#(time) state; if (!$cast(state, context_h.runtime_state(this))) ; endtask\n",
+            "task poll(); uvm_queue#(time) state; if (!$cast(state, context_h.runtime_state(this))) ; endtask\n"
+            'localparam int CYCLES = {{ plugin_value("gate", "cycles", 2) }};\n',
             encoding="utf-8",
         )
         if violations(root):

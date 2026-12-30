@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, Pr
 from schema_error import ERR
 
 from .config import NodePluginConfig
-from .registry import parse_plugin_config, resolve_plugin
+from .registry import parse_plugin_config, plugin_for_kind
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 _PORT_KEY = re.compile(r"^[A-Za-z0-9_]+$")
@@ -127,7 +127,6 @@ class Node(BaseModel):
     output_config: Dict[str, Dict[str, object]] = Field(default_factory=dict, description="按输出组覆盖的插件配置")
 
     _name: str = PrivateAttr(default="")
-    _sv_plugin: str = PrivateAttr()
     _plugin_config: NodePluginConfig = PrivateAttr()
     _output_names: tuple[str, ...] = PrivateAttr(default=())
     _output_plugin_configs: Dict[str, NodePluginConfig] = PrivateAttr(default_factory=dict)
@@ -172,7 +171,7 @@ class Node(BaseModel):
         node = handler(values)
         if isinstance(values, cls):
             return node
-        node._sv_plugin, config_type = resolve_plugin(node.kind, values)
+        config_type = plugin_for_kind(node.kind).configuration_type(values)
         node._plugin_config = parse_plugin_config(config_type, values)
         node._output_names = node._plugin_config.output_ports
         node._output_plugin_configs = {
@@ -206,8 +205,12 @@ class Node(BaseModel):
 
     @computed_field
     @property
-    def sv_plugin(self) -> str:
-        return self._sv_plugin
+    def sv_type_parameters(self) -> tuple[str, ...]:
+        return self._plugin_config.sv_type_parameters
+
+    @property
+    def output_settings_scope(self) -> str:
+        return self._plugin_config.output_settings_scope or self.kind
 
     @computed_field
     @property
@@ -358,7 +361,7 @@ class Tree(BaseModel):
                 raise ValueError(f"'nodes' {name!r} 须为 SystemVerilog 名字或由 '/' 分隔的多个名字")
             node._name = name
             try:
-                node._bind_output_names(settings.get(node.sv_plugin, {}))
+                node._bind_output_names(settings.get(node.output_settings_scope, {}))
             except ValueError as exc:
                 raise ValueError(f"node {name!r}: {exc}") from exc
             if not node.exclude:

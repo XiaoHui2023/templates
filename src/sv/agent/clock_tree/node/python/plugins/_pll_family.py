@@ -9,7 +9,6 @@ from ._families import DualPllOutputSettings, PllSettings
 from .pll_dw import PllDwConfig, PllDwSettings
 from .pll_inno import PllInnoConfig, PllInnoSettings
 from .pll_sc import PllScConfig, PllScSettings
-from .pll_tci import PllTciConfig
 
 if TYPE_CHECKING:
     from ..base import Node
@@ -43,6 +42,8 @@ class DualOutputs:
 
 
 class DualInnoConfig(DualOutputs, PllInnoConfig):
+    output_settings_scope = "pll_inno"
+
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         super().validate_node(node, input_keys)
         left, right = node.outputs
@@ -75,6 +76,8 @@ class DualInnoConfig(DualOutputs, PllInnoConfig):
 
 
 class DualDwConfig(DualOutputs, PllDwConfig):
+    output_settings_scope = "pll_dw"
+
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         super().validate_node(node, input_keys)
         if node.output_regs:
@@ -94,27 +97,11 @@ class DualDwConfig(DualOutputs, PllDwConfig):
         return output == self.output_ports[0]
 
 
-_VARIANTS: dict[str, dict[str, tuple[str, type[NodePluginConfig]]]] = {
-    "pll": {
-        "DW": ("pll_dw", PllDwConfig),
-        "SC": ("pll_sc", PllScConfig),
-        "TCI": ("pll_tci", PllTciConfig),
-    },
-    "pll2": {
-        "DW": ("pll_dw", DualDwConfig),
-        "INNO": ("pll_inno", DualInnoConfig),
-    },
-}
-
-
-def resolve_variant(kind: str, values: dict[str, object]) -> tuple[str, type[NodePluginConfig]]:
-    variants = _VARIANTS[kind]
+def variant_config(values: dict[str, object], variants: dict[str, type[NodePluginConfig]]) -> type[NodePluginConfig]:
     variant = values.get("pll_kind")
     if not isinstance(variant, str) or variant not in variants:
-        raise ValueError(f"{kind!r} requires 'pll_kind' in {', '.join(variants)}; got {variant!r}")
+        raise ValueError(f"'pll_kind' must be one of {', '.join(variants)}; got {variant!r}")
     return variants[variant]
 
 
-KIND_RESOLVERS = dict.fromkeys(_VARIANTS, resolve_variant)
-INTERNAL_KINDS = {implementation for variants in _VARIANTS.values() for implementation, _ in variants.values()}
 PLUGIN_SETTINGS = {"pll": PllSettings, "pll_dw": PllDwSettings, "pll_sc": PllScSettings, "pll_inno": PllInnoSettings}

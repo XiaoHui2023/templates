@@ -61,6 +61,13 @@ class NodePluginConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
     exclusive_control_roles: ClassVar[tuple[str, ...]] = ()
     output_ports: ClassVar[tuple[str, ...]] = ()
+    output_settings_scope: ClassVar[str | None] = None
+    sv_type_parameters: ClassVar[tuple[str, ...]] = ()
+
+    @classmethod
+    def configuration_type(cls, values: dict[str, object]) -> type[NodePluginConfig]:
+        """Select an internal configuration schema without changing the node kind."""
+        return cls
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         """Check plugin-specific topology and output override rules."""

@@ -106,12 +106,6 @@ bus_hclken:
   path: dut.bus_hclken
   check_duty: false
 
-future_extension:
-  kind: vendor_extension
-  exclude: true
-  source: xtal
-  calibration: 7
-
 div_shared:
   kind: div_div
   source: gate0

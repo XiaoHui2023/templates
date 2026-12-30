@@ -1,3 +1,9 @@
+{% macro node_type(node) -%}
+{{ settings.class_prefix }}{{ node.kind }}
+{%- if node.sv_type_parameters -%}
+#({% for param in node.sv_type_parameters %}{{ settings.class_prefix }}{{ param }}{{ ", " if not loop.last }}{% endfor %})
+{%- endif -%}
+{%- endmacro -%}
 {% set sources_by_node = tree.sv_sources_by_node -%}
 `ifndef {{ (settings.class_prefix ~ "tree") | upper }}
 `define {{ (settings.class_prefix ~ "tree") | upper }}
@@ -15,9 +21,9 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 
 {%- for node in tree.nodes_ordered %}
 {%- if node.output_groups %}
-    rand {{ settings.class_prefix }}{{ node.sv_plugin }} {{ node.sv_name }}[string];
+    rand {{ node_type(node) }} {{ node.sv_name }}[string];
 {%- else %}
-    rand {{ settings.class_prefix }}{{ node.sv_plugin }} {{ node.sv_name }};
+    rand {{ node_type(node) }} {{ node.sv_name }};
 {%- endif %}
 {%- endfor %}
 
@@ -35,7 +41,7 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 {%- for node in tree.nodes_ordered %}
 {%- for output in node.output_groups or [""] %}
 {%- set access = node.sv_access_by_output[output] %}
-        {{ access }} = {{ settings.class_prefix }}{{ node.sv_plugin }}::type_id::create("{{ node.name }}{% if output %}[{{ output }}]{% endif %}");
+        {{ access }} = {{ node_type(node) }}::type_id::create("{{ node.name }}{% if output %}[{{ output }}]{% endif %}");
         {{ access }}.kind = "{{ node.kind }}";
 {%- if node.has_expected_activity %}
         {{ access }}.expected_activity = {{ settings.class_prefix }}node_base::ACTIVITY_{{ node.expected_activity | upper }};

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TypeAlias
+
+from pydantic_core import PydanticCustomError
 
 from .config import NodePluginConfig, NodePluginSettings, OpaqueNodePluginSettings, OutputSettings
 from .plugins.cell import CellConfig
@@ -9,13 +12,16 @@ from .plugins.clk_mux_3to3 import ClkMux3To3Config, ClkMux3To3Settings
 from .plugins.eth_div import EthDivConfig
 from .plugins.clk_div_with_clken import ClkDivWithClkenConfig, ClkDivWithClkenSettings
 from .plugins.div_div import DivDivConfig, DivDivSettings
-from .plugins.div_div_r import DivDivRConfig, resolve_div32
+from .plugins.div32 import Div32Config
+from .plugins.div_div_r import DivDivRConfig
 from .plugins.div_dto import DivDtoConfig, DivDtoSettings
 from .plugins.gate import GateConfig, GateSettings
 from .plugins.inv import InvConfig
 from .plugins.inv_cell import InvCellConfig
 from .plugins.inv_mux import InvMuxConfig
 from .plugins.mux import MuxConfig, MuxSettings
+from .plugins.pll import PllNodeConfig
+from .plugins.pll2 import Pll2NodeConfig
 from .plugins import _pll_family
 from .plugins.source import SourceNodeConfig
 from .plugins.source_pad import SourcePadConfig
@@ -32,12 +38,15 @@ PLUGIN_CONFIGS: dict[str, PluginConfigType] = {
     "clk_div_with_clken": ClkDivWithClkenConfig,
     "div_div": DivDivConfig,
     "div_div_r": DivDivRConfig,
+    "div32": Div32Config,
     "div_dto": DivDtoConfig,
     "gate": GateConfig,
     "inv": InvConfig,
     "inv_cell": InvCellConfig,
     "inv_mux": InvMuxConfig,
     "mux": MuxConfig,
+    "pll": PllNodeConfig,
+    "pll2": Pll2NodeConfig,
     "source": SourceNodeConfig,
     "source_pad": SourcePadConfig,
 }
@@ -55,19 +64,15 @@ PLUGIN_SETTINGS: dict[str, PluginSettingsType] = {
 }
 
 _RETIRED_FIELDS = {"frequence": "freq", "unfix_frequence": "unfix_freq"}
+_SV_PLUGINS = Path(__file__).resolve().parents[1] / "plugin"
 
-KIND_RESOLVERS = {**_pll_family.KIND_RESOLVERS, "div32": resolve_div32}
-REGISTERED_KINDS = PLUGIN_CONFIGS.keys() | KIND_RESOLVERS.keys()
-INTERNAL_KINDS = {*_pll_family.INTERNAL_KINDS}
-
-
-def resolve_plugin(kind: str, values: dict[str, object]) -> tuple[str, PluginConfigType]:
-    if kind in INTERNAL_KINDS:
-        raise ValueError(f"{kind!r} is internal; use a registered kind")
-    resolver = KIND_RESOLVERS.get(kind)
-    if resolver is not None:
-        return resolver(kind, values)
-    return kind, PLUGIN_CONFIGS.get(kind, NodePluginConfig)
+def plugin_for_kind(kind: str) -> PluginConfigType:
+    plugin = PLUGIN_CONFIGS.get(kind)
+    if plugin is None:
+        raise PydanticCustomError("unknown_node_kind", "No node plugin registered for kind '{kind}'", {"kind": kind})
+    if not (_SV_PLUGINS / f"{kind}.sv.j2").is_file():
+        raise PydanticCustomError("missing_sv_plugin", "No same-name SV plugin for kind '{kind}'", {"kind": kind})
+    return plugin
 
 
 def parse_plugin_config(

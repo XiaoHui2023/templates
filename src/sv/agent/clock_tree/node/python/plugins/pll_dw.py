@@ -8,6 +8,7 @@ from ._families import DualPllOutputSettings, PllConfig
 class PllDwConfig(PllConfig):
     """DW PLL 配置。"""
 
+    sv_type_parameters = ("pll_dw",)
     register_roles = ("lock", "fbdiv", "prediv", "reset", "pwron", "shift", "bypass", "divvcor", "r", "p", "divvcop", "enr", "enp")
     exclusive_control_roles = ("fbdiv", "lock", "pwron", "reset")
 

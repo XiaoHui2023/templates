@@ -9,6 +9,7 @@ from ._families import PllConfig
 class PllScConfig(PllConfig):
     """SC PLL 配置。"""
 
+    sv_type_parameters = ("pll_sc",)
     register_roles = ("lock", "vocpd", "postdivpd", "dsmpd", "pd", "bypass", "refdiv", "postdiv2", "postdiv1", "fbdiv")
 
 

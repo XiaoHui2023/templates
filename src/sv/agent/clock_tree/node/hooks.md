@@ -6,6 +6,8 @@
 
 | 方法 | 输入与结果 |
 | --- | --- |
+| `configuration_type(values)` | 同名插件在内部选择配置模型；不会更改节点的 `kind` |
+| `sv_type_parameters` | 同名 SV 插件的内部类型参数；不替换插件名 |
 | `binding_assignments(registers)` | 校验当前输出组的寄存器，返回额外SV成员赋值 |
 | `sv_assignments()` | 返回显式属性对应的SV成员赋值 |
 | `output_ports` | 插件声明内部通道及顺序；无明确名字的多路端口使用数字字符串。节点不得定义输出组 |
@@ -14,7 +16,7 @@
 | `owns_register_bindings(output)` | 默认每组各自绑定；接收插件内部通道键，单一物理控制者只为自己的通道生成绑定 |
 | `register_encoding(role, access)` | 返回稳态控制编码表达式；reset、load等触发字段返回None |
 
-新增全局设置时继承 NodePluginSettings，向 `PLUGIN_SETTINGS` 登记作用域。模板通过 `plugin_value` 读取回退值；十进制容差用 `plugin_fraction` 转成整数分子、分母。
+新增节点时把同名 Python 插件登记到 `PLUGIN_CONFIGS`，并把同名 SV 文件加入两个文件清单。新增全局设置时继承 NodePluginSettings，向 `PLUGIN_SETTINGS` 登记作用域。模板通过 `plugin_value` 读取回退值；十进制容差用 `plugin_fraction` 转成整数分子、分母。
 
 框架校验节点的引用和环路，再绑定寄存器。
 

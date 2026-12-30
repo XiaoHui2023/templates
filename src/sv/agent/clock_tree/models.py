@@ -4,10 +4,10 @@ import re
 from decimal import Decimal
 from typing import Any, Callable, Dict, List
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator, model_validator
 
 from node.python.base import Node, Tree
-from node.python.registry import INTERNAL_KINDS, REGISTERED_KINDS, parse_plugin_settings
+from node.python.registry import parse_plugin_settings
 from reg_paths import RegBindingRow, analyze_reg_bindings, any_reg_configured
 from schema_error import ERR
 
@@ -22,8 +22,6 @@ class Settings(BaseModel):
     class_prefix: str = "clk_tree_"
     class_regmodel: str = ""
     direct_config: bool = False
-    strict_kinds: bool = False
-    kind_aliases: dict[str, str] = Field(default_factory=dict)
     min_freq_hz: int = Field(15_000, ge=1)
     max_freq_hz: int = Field(5_000_000_000, ge=1)
     active_cycles: int = Field(1, ge=1)
@@ -33,18 +31,6 @@ class Settings(BaseModel):
     duty_max: float = Field(67.0, ge=0.0, le=100.0)
     duty_tolerance_pct: float = Field(0.05, ge=0.0, le=10.0)
     plugin: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
-
-    @field_validator("kind_aliases")
-    @classmethod
-    def _validate_kind_aliases(cls, aliases: dict[str, str]) -> dict[str, str]:
-        for name, target in aliases.items():
-            if (not _SV_TYPE.fullmatch(name) or name in REGISTERED_KINDS or name in INTERNAL_KINDS
-                    or target not in REGISTERED_KINDS):
-                raise ValueError(
-                    f"'kind_aliases' {name!r} -> {target!r}: "
-                    "别名须为新名字，目标须为已注册的 kind"
-                )
-        return aliases
 
     @field_validator("plugin")
     @classmethod
@@ -144,32 +130,6 @@ class Models(BaseModel):
             default: Positive fallback value.
         """
         return self.settings.plugin_fraction(plugin_name, key, default)
-
-    @field_validator("nodes", mode="before")
-    @classmethod
-    def _validate_nodes(cls, value: Any, info: ValidationInfo) -> Any:
-        settings = info.data.get("settings")
-        if settings and isinstance(value, dict) and (settings.strict_kinds or settings.kind_aliases):
-            normalized = {}
-            unknown: dict[str, list[str]] = {}
-            for name, node in value.items():
-                kind = node.get("kind") if isinstance(node, dict) else getattr(node, "kind", None)
-                if isinstance(kind, str):
-                    resolved = settings.kind_aliases.get(kind, kind)
-                    if resolved != kind:
-                        node = dict(node) | {"kind": resolved}
-                    if (settings.strict_kinds and resolved not in REGISTERED_KINDS
-                            and resolved not in INTERNAL_KINDS):
-                        unknown.setdefault(kind, []).append(name)
-                normalized[name] = node
-            if unknown:
-                raise ValueError(
-                    f"未注册的 kind 与节点键: {unknown!r}；"
-                    f"已注册的 kind: {', '.join(sorted(REGISTERED_KINDS))}；"
-                    "请核对 RTL 后声明 'kind_aliases' 或注册插件"
-                )
-            value = normalized
-        return value
 
     @model_validator(mode="after")
     def _validate_model(self) -> "Models":

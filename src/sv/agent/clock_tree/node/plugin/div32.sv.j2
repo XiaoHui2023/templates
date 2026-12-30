@@ -1,0 +1,20 @@
+`ifndef {{ (settings.class_prefix ~ "div32") | upper }}
+`define {{ (settings.class_prefix ~ "div32") | upper }}
+
+class {{ settings.class_prefix }}div32 extends {{ settings.class_prefix }}div_div_r;
+    `uvm_object_utils({{ settings.class_prefix }}div32)
+
+    localparam int FIXED_RATIO = 32;
+
+    constraint cst_div32 { _resolved_ratio == FIXED_RATIO; }
+
+    function new(string name = "");
+        super.new(name);
+        kind = "div32";
+        ratio = FIXED_RATIO;
+        _hardwired = 1'b1;
+        unfix_ratio = 1'b0;
+    endfunction
+endclass
+
+`endif

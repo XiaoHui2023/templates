@@ -1,0 +1,13 @@
+`ifndef {{ (settings.class_prefix ~ "pll2") | upper }}
+`define {{ (settings.class_prefix ~ "pll2") | upper }}
+
+class {{ settings.class_prefix }}pll2 #(type IMPL = {{ settings.class_prefix }}pll_inno) extends IMPL;
+    `uvm_object_param_utils({{ settings.class_prefix }}pll2#(IMPL))
+
+    function new(string name = "");
+        super.new(name);
+        kind = "pll2";
+    endfunction
+endclass
+
+`endif

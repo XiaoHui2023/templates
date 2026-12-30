@@ -40,8 +40,6 @@ nodes:
 | `class_prefix` | `str` | `clk_tree_` | 类型名前缀。 |
 | `class_regmodel` | `str` | `""` | 寄存器模型类型名。 |
 | `direct_config` | `bool` | `false` | 启用独立的纯寄存器配置用法。 |
-| `strict_kinds` | `bool` | `false` | 为真时，生成前报告未注册的节点类型及节点键。 |
-| `kind_aliases` | `dict[str, str]` | `{}` | 外部类型名到已注册插件名的映射。 |
 | `min_freq_hz` | `int` | `15000` | 允许最低频率，单位 Hz。 |
 | `max_freq_hz` | `int` | `5000000000` | 允许最高频率，单位 Hz。 |
 | `active_cycles` | `int` | `1` | 活动判定周期数。 |
@@ -76,13 +74,13 @@ nodes:
 
 节点顶层可附带任意未声明字段，值可为标量、对象、列表或 `null`。例如 `notes: [{owner: rtl}]` 或 `name: {label: CPU}` 都不会影响生成。公共字段和插件声明的字段仍校验；`output_config` 只接受对应插件的字段。
 
-直接引入外部节点文件时，建议启用 `strict_kinds`，并在 `kind_aliases` 中登记已确认等价的类型。别名不会转换端口或寄存器语义。寄存器绑定按节点或输出填写 `reg`、`regs` 或 `output_regs`，不从 `control_connections` 推断。
+直接引入外部节点文件时，每个 `kind` 必须精确匹配已注册的同名插件。迁移时移除 `strict_kinds` 和 `kind_aliases`，在节点中填写真实的注册名；确实没有插件时先实现并登记。寄存器绑定按节点或输出填写 `reg`、`regs` 或 `output_regs`，不从 `control_connections` 推断。
 
-参见[外部节点接入](node/imports.md)：何时用别名、何时保留多输出，以及如何声明固定选择与分频。
+参见[外部节点接入](node/imports.md)：如何登记同名插件、连接多输出，以及如何声明固定选择与分频。
 
 频率字段统一为 `freq`，单位 Hz。迁移旧配置及 SV 调用时，将 `frequence` 改为 `freq`，`unfix_frequence` 改为 `unfix_freq`。旧输入名会报错，包括 `output_config` 中的配置。
 
-未注册的类型在非严格模式下仅使用公共字段，仍生成对应 SV 类的引用。自定义 SV 成员需要通过 Python 插件声明，不能靠附加字段透传。
+未注册的 `kind` 报 `unknown_node_kind`，已注册但缺同名 SV 模板报 `missing_sv_plugin`，缺少 `kind` 则报必填字段错误。错误定位包含节点键，生成不会继续。自定义 SV 成员需要通过同名插件声明，不能靠附加字段透传。
 
 #### 公共字段
 
@@ -268,7 +266,7 @@ nodes:
         freq: 240000000
 ```
 
-PLL 节点的公开 `kind` 只有 `pll` 和 `pll2`。`pll_dw` 等名称是内部实现，不可用作节点类型或类型别名。
+PLL 节点的公开 `kind` 只有 `pll` 和 `pll2`。两者实例化各自同名的 SV 插件，`pll_kind` 只选择该插件的型号参数。`pll_dw` 等名称是内部实现，不可用作节点类型。生成树不会沿用对内部 PLL 类的 UVM 工厂覆盖；需要覆盖时按类型使用生成树里的 `pll#(...)` 或 `pll2#(...)` 专门化类，覆盖类也继承相同的专门化类。`div32` 的工厂覆盖同样以 `div32` 为目标，而不是 `div_div_r`。
 
 可编程单路 DW 按绑定字段的实际位宽约束 `fbdiv` 和 `p`。在模板输入的 `settings.plugin.pll_dw` 中，为本项目选用的 DW 器件设置 `vco_min_hz` 和 `vco_max_hz`（Hz，含边界），同类节点统一使用这组范围，不逐节点覆盖。两项一起填写；全部省略时不猜测硬件频段。同一作用域内的 `freq_tolerance` 是输出频率相对误差上限，缺省沿用 `settings.period_tolerance`，填 `0` 只接受精确频率。无解时，配置计划在任何写入前报错。
 
