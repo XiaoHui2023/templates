@@ -164,28 +164,43 @@ class {{ settings.class_prefix }}clk_mux_3to3 extends {{ settings.class_prefix }
             {{ settings.class_prefix }}config_context context_h,
             {{ settings.class_prefix }}config_action target);
         uvm_queue#(int) state;
+        {{ settings.class_prefix }}config_action program_h;
         if (!$cast(state, context_h.observation(this)) || state == null || state.size() != 1) begin
             context_h.fail("clk_mux_3to3 missing selector observation");
             return;
         end
         if (state.get(0) == _resolved_sel) return;
+        program_h = context_h.add_action(this, 1, {get_name(), ".select"});
         // 写入打包值可能同时改变任意输出的两级选择。
         for (int i = 0; i < 3; i++) begin
             {{ settings.class_prefix }}config_lease input_lease;
             input_lease = context_h.require_available(input_at(i), target);
             if (context_h.has_failed()) return;
-            context_h.after_action(target, input_lease.ready);
+            context_h.after_action(program_h, input_lease.ready);
         end
+        context_h.after_action(target, program_h);
+        context_h.defer_action(target);
     endfunction
 
     virtual task apply_configuration(
             input {{ settings.class_prefix }}node_config_api cfg, output bit configured);
-        real slow_hz;
-        real wait_ns;
-        int current;
         configured = 1'b0;
         if (!has_configuration()) return;
         if (applied_sel == _resolved_sel) return;
+        cfg.write_reg(f_reg, _resolved_sel);
+        configured = 1'b1;
+    endtask
+
+    virtual task execute_configuration(
+            input {{ settings.class_prefix }}config_context context_h, input int token);
+        bit configured;
+        real slow_hz;
+        real wait_ns;
+        if (token == 0 && applied_sel == _resolved_sel) return;
+        if (token != 1) begin
+            context_h.fail("unknown clk_mux_3to3 programming action");
+            return;
+        end
         slow_hz = input0.clock_rate_hz();
         for (int i = 1; i < 3; i++) begin
             real hz;
@@ -195,23 +210,36 @@ class {{ settings.class_prefix }}clk_mux_3to3 extends {{ settings.class_prefix }
             if (hz < slow_hz) slow_hz = hz;
         end
         if (slow_hz <= 0.0) begin
-            `uvm_fatal("CLK_TREE", "clk_mux_3to3 programming requires all inputs running")
+            context_h.fail("clk_mux_3to3 programming requires all inputs running");
             return;
         end
         wait_ns = $ceil(1.0e9 * {{ plugin_value("mux", "switch_cycles", 8) }} / slow_hz);
         if (wait_ns > {{ plugin_value("mux", "switch_timeout_ns", 1000000) }}) begin
-            `uvm_fatal("CLK_TREE", "clk_mux_3to3 switch budget exceeded")
+            context_h.fail("clk_mux_3to3 switch budget exceeded");
             return;
         end
-        cfg.write_reg(f_reg, _resolved_sel);
-        {{ settings.class_prefix }}time_domain::delay_ns(wait_ns);
-        cfg.read_reg(f_reg, current);
+        apply_configuration(context_h.io, configured);
+        if (configured)
+            context_h.target(this).next_poll_tick = {{ settings.class_prefix }}time_domain::after_ns(wait_ns);
+    endtask
+
+    virtual task poll_configuration(
+            input {{ settings.class_prefix }}config_context context_h, input int token,
+            output bit complete, output real retry_ns);
+        int current;
+        complete = 1'b0;
+        retry_ns = 0.0;
+        if (token != 0) begin
+            context_h.fail("unknown clk_mux_3to3 completion action");
+            return;
+        end
+        context_h.io.read_reg(f_reg, current);
         if (current != _resolved_sel) begin
-            `uvm_fatal("CLK_TREE", "clk_mux_3to3 selector readback mismatch")
+            context_h.fail("clk_mux_3to3 selector readback mismatch");
             return;
         end
         applied_sel = current;
-        configured = 1'b1;
+        complete = 1'b1;
     endtask
 endclass
 

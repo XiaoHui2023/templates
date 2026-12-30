@@ -21,6 +21,9 @@ class clock_tree_probe_io extends clk_tree_config_reg_core;
     bit lock_started;
     bit lock_seen;
     int unlocked_polls;
+    bit check_write_time;
+    time write_tick;
+    clk_tree_reg forbidden_lock_read;
 
     function new(clk_tree_core_tools tools_h, clk_tree_reg divider, clk_tree_reg selector);
         super.new(tools_h);
@@ -29,6 +32,8 @@ class clock_tree_probe_io extends clk_tree_config_reg_core;
     endfunction
 
     virtual task read_reg(input clk_tree_reg field_h, output int value);
+        if (field_h == forbidden_lock_read)
+            $fatal(1, "PLL programming read the readiness field");
         if (field_h == divider) value = div_code;
         else if (field_h == selector) value = sel_code;
         else if (field_h == delayed_lock) begin
@@ -40,6 +45,8 @@ class clock_tree_probe_io extends clk_tree_config_reg_core;
     endtask
 
     virtual task write_reg(input clk_tree_reg field_h, input int value);
+        if (check_write_time && clk_tree_time_domain::now_ticks() != write_tick)
+            $fatal(1, "PLL programming advanced simulation time before writing");
         if (field_h == divider) begin
             if (delayed_lock != null && !lock_seen)
                 $fatal(1, "dependent divider written before PLL lock was observed");
@@ -237,6 +244,21 @@ module clock_tree_register_probe;
         probe_io.bind_pll(node_h.f_enp, "dw_enp", 1, 0);
     endfunction
 
+    task automatic expect_dw_write_only(clk_tree_pll_dw node_h);
+        bit configured;
+        int writes;
+        writes = probe_io.pll_writes;
+        probe_io.check_write_time = 1;
+        probe_io.write_tick = clk_tree_time_domain::now_ticks();
+        probe_io.forbidden_lock_read = node_h.f_lock;
+        node_h.program_configuration(probe_io, 1'b1, configured);
+        probe_io.forbidden_lock_read = null;
+        probe_io.check_write_time = 0;
+        if (!configured || probe_io.pll_writes != writes + 14
+                || clk_tree_time_domain::now_ticks() != probe_io.write_tick)
+            $fatal(1, "DW write-only operation did not program at the entry timestamp");
+    endtask
+
     task automatic check_dw();
         clk_tree_pll_dw node_h;
         clock_tree_plan_rejection expected_failure;
@@ -247,6 +269,7 @@ module clock_tree_register_probe;
         node_h.set_source("", tree.a);
         bind_dw(node_h);
         node_h.freq = 700_000_000;
+        expect_dw_write_only(node_h);
         probe_io.configure_tree(tree);
         if (probe_io.pll_value(node_h.f_fbdiv) != 117 || probe_io.pll_value(node_h.f_p) != 3
                 || probe_io.pll_value(node_h.f_r) != 4)
@@ -302,6 +325,8 @@ module clock_tree_register_probe;
         r_node._resolved_active = 1;
         p_node.freq = 600_000_000;
         r_node.freq = 400_000_000;
+        bind_dw(p_node);
+        expect_dw_write_only(p_node);
         bind_dw(p_node);
         if (r_node.has_configuration() || r_node.configuration_owner() != p_node)
             $fatal(1, "DW R output does not use the P configuration owner");

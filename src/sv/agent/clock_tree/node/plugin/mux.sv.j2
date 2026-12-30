@@ -200,6 +200,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
             {{ settings.class_prefix }}config_context context_h,
             {{ settings.class_prefix }}config_action target);
         {{ settings.class_prefix }}config_action select_action;
+        {{ settings.class_prefix }}config_action input_ready;
         {{ settings.class_prefix }}config_lease old_input;
         {{ settings.class_prefix }}config_lease new_input;
         int current_sel;
@@ -216,12 +217,15 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
             return;
         end
         select_action = context_h.add_action(this, 1, {get_name(), ".select"});
+        input_ready = context_h.add_action(this, 2, {get_name(), ".input_ready"});
+        context_h.defer_action(input_ready);
         old_input = context_h.require_available(to_source[current_sel], target);
         if (context_h.has_failed()) return;
         new_input = context_h.require_available(to_source[_resolved_sel], target);
         if (context_h.has_failed()) return;
-        context_h.after_action(select_action, old_input.ready);
-        context_h.after_action(select_action, new_input.ready);
+        context_h.after_action(input_ready, old_input.ready);
+        context_h.after_action(input_ready, new_input.ready);
+        context_h.after_action(select_action, input_ready);
         context_h.after_action(target, select_action);
         context_h.defer_action(target);
     endfunction
@@ -253,10 +257,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
             input {{ settings.class_prefix }}config_context context_h,
             input int token);
         int current_sel;
-        real old_hz;
-        real new_hz;
-        real slow_hz;
-        real delay_ns;
+        uvm_queue#(real) timing;
         if (!f_reg.is_bound())
             return;
         current_sel = observed_sel(context_h);
@@ -266,19 +267,14 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
                 "config_reg: mux %s skip reg sel %0d", get_name(), _resolved_sel), UVM_HIGH)
             return;
         end
-        old_hz = to_source[current_sel].clock_rate_hz();
-        new_hz = to_source[_resolved_sel].clock_rate_hz();
-        slow_hz = old_hz < new_hz ? old_hz : new_hz;
-        delay_ns = switch_delay_ns(slow_hz, switch_cycles);
-        if (delay_ns <= 0.0) return;
         case (token)
             1: begin
-                {{ settings.class_prefix }}time_domain::delay_ns(switch_delay_ns(slow_hz, 1));
-                `uvm_info("CLK_TREE", $sformatf(
-                    "config_reg: mux %s sel %0d -> %0d, wait %0.0f ns (%0d cycles at %0.3f Hz)",
-                    get_name(), current_sel, _resolved_sel, delay_ns, switch_cycles, slow_hz), UVM_LOW)
+                if (!$cast(timing, context_h.runtime_state(this)) || timing == null) begin
+                    context_h.fail("mux selection has no switch budget");
+                    return;
+                end
                 context_h.io.write_reg(f_reg, _resolved_sel);
-                context_h.target(this).next_poll_tick = {{ settings.class_prefix }}time_domain::after_ns(delay_ns);
+                context_h.target(this).next_poll_tick = {{ settings.class_prefix }}time_domain::after_ns(timing.get(0));
             end
             0: context_h.fail("mux completion action was not deferred");
             default: `uvm_fatal("CLK_TREE", "unknown mux configuration action")
@@ -290,10 +286,38 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
             input int token,
             output bit complete,
             output real retry_ns);
-        complete = token == 0;
+        uvm_queue#(real) timing;
+        complete = 1'b0;
         retry_ns = 0.0;
-        if (complete) applied_sel = _resolved_sel;
-        if (!complete) context_h.fail("unknown mux completion action");
+        case (token)
+            0: begin
+                applied_sel = _resolved_sel;
+                complete = 1'b1;
+            end
+            2: begin
+                int current_sel;
+                real old_hz, new_hz, slow_hz, settle_ns;
+                if (context_h.runtime_state(this) != null) begin
+                    complete = 1'b1;
+                    return;
+                end
+                current_sel = observed_sel(context_h);
+                if (context_h.has_failed()) return;
+                old_hz = to_source[current_sel].clock_rate_hz();
+                new_hz = to_source[_resolved_sel].clock_rate_hz();
+                slow_hz = old_hz < new_hz ? old_hz : new_hz;
+                settle_ns = switch_delay_ns(slow_hz, switch_cycles);
+                retry_ns = switch_delay_ns(slow_hz, 1);
+                if (!(settle_ns > 0.0 && retry_ns > 0.0)) begin
+                    context_h.fail("mux has no valid switch budget");
+                    return;
+                end
+                timing = new();
+                timing.push_back(settle_ns);
+                context_h.set_runtime_state(this, timing);
+            end
+            default: context_h.fail("unknown mux completion action");
+        endcase
     endtask
 `ifdef {{ (settings.class_prefix ~ "interface") | upper }}
     // Returns to the saved input while the test clocks are still running.

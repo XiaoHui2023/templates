@@ -50,25 +50,68 @@ class {{ settings.class_prefix }}eth_div extends {{ settings.class_prefix }}rati
     virtual task apply_configuration(
             input {{ settings.class_prefix }}node_config_api cfg, output bit configured);
         int current;
-        real input_hz;
         configured = 1'b0;
         if (!has_configuration()) return;
         cfg.read_reg(f_div, current);
         if (current == _resolved_ratio - 1) return;
-        input_hz = source == null ? 0.0 : source.clock_rate_hz();
-        if (input_hz <= 0.0) begin
+        if (source == null || !(source.clock_rate_hz() > 0.0)) begin
             `uvm_fatal("CLK_TREE", "eth_div programming requires a running input")
             return;
         end
         cfg.write_reg(f_div, _resolved_ratio - 1);
-        // 等待控制同步及一个最长计数周期。
-        {{ settings.class_prefix }}time_domain::delay_ns($ceil(68.0e9 / input_hz));
-        cfg.read_reg(f_div, current);
-        if (current != _resolved_ratio - 1) begin
-            `uvm_fatal("CLK_TREE", "eth_div divisor readback mismatch")
+        configured = 1'b1;
+    endtask
+
+    virtual function void plan_configuration(
+            {{ settings.class_prefix }}config_context context_h,
+            {{ settings.class_prefix }}config_action target);
+        {{ settings.class_prefix }}config_action program_h;
+        if (!has_configuration()) return;
+        program_h = context_h.add_action(this, 1, {get_name(), ".program"});
+        if (source != null) begin
+            {{ settings.class_prefix }}config_lease input_lease;
+            input_lease = context_h.require_available(source, target);
+            if (context_h.has_failed()) return;
+            context_h.after_action(program_h, input_lease.ready);
+        end
+        context_h.after_action(target, program_h);
+        context_h.defer_action(target);
+    endfunction
+
+    virtual task execute_configuration(
+            input {{ settings.class_prefix }}config_context context_h, input int token);
+        bit configured;
+        real input_hz;
+        if (token != 1) begin
+            context_h.fail("unknown eth_div programming action");
             return;
         end
-        configured = 1'b1;
+        apply_configuration(context_h.io, configured);
+        // 等待控制同步及一个最长计数周期。
+        if (configured) begin
+            input_hz = source.clock_rate_hz();
+            context_h.target(this).next_poll_tick = {{ settings.class_prefix }}time_domain::after_ns($ceil(68.0e9 / input_hz));
+        end
+    endtask
+
+    virtual task poll_configuration(
+            input {{ settings.class_prefix }}config_context context_h, input int token,
+            output bit complete, output real retry_ns);
+        int current;
+        complete = 1'b0;
+        retry_ns = 0.0;
+        if (token != 0) begin
+            context_h.fail("unknown eth_div completion action");
+            return;
+        end
+        if (context_h.target(this).next_poll_tick != 0) begin
+            context_h.io.read_reg(f_div, current);
+            if (current != _resolved_ratio - 1) begin
+                context_h.fail("eth_div divisor readback mismatch");
+                return;
+            end
+        end
+        complete = 1'b1;
     endtask
 
 `ifdef {{ (settings.class_prefix ~ "interface") | upper }}

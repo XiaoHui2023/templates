@@ -154,7 +154,7 @@ class {{ settings.class_prefix }}node_base extends {{ settings.class_prefix }}ba
     virtual task apply_configuration(input {{ settings.class_prefix }}node_config_api cfg, output bit configured);
         configured = 1'b0;
     endtask
-    // Waits for this node's declared post-write condition.
+    // Optional blocking readiness operation for direct callers, outside the plan.
     virtual task await_configuration(input {{ settings.class_prefix }}node_config_api cfg); endtask
     // Returns the configured rate while temporarily enabled, in Hz.
     virtual function real clock_rate_hz();
@@ -207,7 +207,7 @@ class {{ settings.class_prefix }}node_base extends {{ settings.class_prefix }}ba
         retry_ns = 0.0;
         context_h.fail($sformatf("%s has no completion check for action %0d", get_name(), token));
     endtask
-    // Applies the default target operation and its completion condition.
+    // Applies the default target operation; readiness belongs to deferred actions.
     virtual task execute_configuration(
             input {{ settings.class_prefix }}config_context context_h,
             input int token);
@@ -217,8 +217,6 @@ class {{ settings.class_prefix }}node_base extends {{ settings.class_prefix }}ba
             return;
         end
         apply_configuration(context_h.io, configured);
-        if (configured)
-            await_configuration(context_h.io);
     endtask
     // Finalizes plugin state after register binding.
     virtual function void post_register_bind(); endfunction

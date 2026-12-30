@@ -8,9 +8,9 @@ build=$(realpath -m "$3")
 mkdir -p "$build"
 cd "$output"
 
-# The fixture does not instantiate the legacy selectors, whose global
-# associative-array constraints are unsupported by this Verilator version.
-mapfile -t files < <(sed -e 's/\r$//' -e '\|^node/plugin/\(inv_\)\?mux\.sv$|d' config.f)
+# The fixture does not instantiate the generic selector or its derivatives.
+# Their global associative-array constraints are unsupported by this Verilator version.
+mapfile -t files < <(sed -E -e 's/\r$//' -e '\|^node/plugin/(inv_mux|mux|clockmux|mux2|mux4)\.sv$|d' config.f)
 if ! "${VERILATOR:-verilator}" --binary --timing --assert -Wno-fatal \
         -j "${JOBS:-4}" --top-module clock_tree_register_probe --timescale 1ns/1ps \
         -DUVM_NO_DPI -I"$uvm" --Mdir "$build/obj" "$uvm/uvm_pkg.sv" \

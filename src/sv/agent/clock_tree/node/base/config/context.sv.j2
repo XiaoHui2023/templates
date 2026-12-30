@@ -55,6 +55,20 @@ class {{ settings.class_prefix }}config_context;
         return action_h;
     endfunction
 
+    function {{ settings.class_prefix }}config_action add_delay(
+            {{ settings.class_prefix }}node_base owner, real duration_ns, string label);
+        {{ settings.class_prefix }}config_action action_h;
+        if (!(duration_ns >= 0.0)) begin
+            fail({label, ": invalid delay"});
+            return null;
+        end
+        action_h = add_action(owner, 0, label);
+        if (action_h == null) return null;
+        action_h.action_kind = {{ settings.class_prefix }}config_action::DELAY;
+        action_h.delay_ns = duration_ns;
+        return action_h;
+    endfunction
+
     // Marks an owned action as a resumable completion check.
     function void defer_action({{ settings.class_prefix }}config_action action_h);
         if (!require_open()) return;
@@ -288,6 +302,11 @@ class {{ settings.class_prefix }}config_context;
         while (completed < actions.size()) begin
             while (cursor < runnable.size()) begin
                 action_h = runnable[cursor++];
+                if (action_h.action_kind == {{ settings.class_prefix }}config_action::DELAY) begin
+                    action_h.next_poll_tick = {{ settings.class_prefix }}time_domain::after_ns(action_h.delay_ns);
+                    pending.push_back(action_h);
+                    continue;
+                end
                 if (action_h.deferred) begin
                     pending.push_back(action_h);
                     continue;
@@ -309,7 +328,10 @@ class {{ settings.class_prefix }}config_context;
                     pending.push_back(action_h);
                     continue;
                 end
-                action_h.owner.poll_configuration(this, action_h.token, complete, retry_ns);
+                if (action_h.action_kind == {{ settings.class_prefix }}config_action::DELAY)
+                    complete = 1'b1;
+                else
+                    action_h.owner.poll_configuration(this, action_h.token, complete, retry_ns);
                 if (has_failed()) return;
                 if (complete)
                     complete_action(action_h, incoming, runnable, completed);

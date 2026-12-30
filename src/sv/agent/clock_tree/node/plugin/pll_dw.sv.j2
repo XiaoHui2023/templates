@@ -263,11 +263,9 @@ class {{ settings.class_prefix }}pll_dw extends {{ settings.class_prefix }}frequ
         fields = '{f_pwron, f_shift, f_bypass};
         values = '{1, 1, 0};
         cfg.write_regs(fields, values);
-        {{ settings.class_prefix }}time_domain::delay_ns(4000.0);
         fields = '{f_reset, f_shift};
         values = '{0, 0};
         cfg.write_regs(fields, values);
-        {{ settings.class_prefix }}time_domain::delay_ns(10000.0);
         fields = '{f_divvcor, f_r, f_p, f_divvcop};
         values = '{0, r, p, 0};
         cfg.write_regs(fields, values);

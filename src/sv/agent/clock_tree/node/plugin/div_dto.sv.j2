@@ -9,6 +9,13 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
     {{ settings.class_prefix }}reg f_step;
     localparam int STEP_WIDTH = 25;
     localparam longint STEP_MODULUS = 64'sd1 << STEP_WIDTH;
+    localparam bit RESET_RELEASED = {{ "1'b0" if plugin_value("div_dto", "reg_high_means_reset", false) else "1'b1" }};
+    localparam bit RESET_ON_CONFIG = {{ "1'b1" if plugin_value("div_dto", "reset_on_config", false) else "1'b0" }};
+    localparam real SYNC_WAIT_NS = {{ plugin_value("div_dto", "sync_wait_ns", 200) }};
+    // 正数令牌携带已校验的分频步长，零保留给完成动作。
+    localparam int ACTION_RESET = -1;
+    localparam int ACTION_BYPASS = -2;
+    localparam int ACTION_LOAD = -3;
 
     constraint cst_dto {
         _resolved_ratio > 0;
@@ -55,95 +62,235 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
 
     // Reports whether the complete DTO programming controls are bound.
     virtual function bit has_configuration();
-        return f_rst.is_bound() && f_bypass.is_bound() && f_step.is_bound();
+        return f_rst != null && f_bypass != null && f_step != null
+            && f_rst.is_bound() && f_bypass.is_bound() && f_step.is_bound();
     endfunction
 
-    // Programs data before the load edge and allows control synchronization.
+    local function bit has_load();
+        return f_load != null && f_load.is_bound();
+    endfunction
+
+    local function string step_error(
+            input {{ settings.class_prefix }}node_config_api cfg,
+            input longint step_value);
+        int width;
+        longint step_limit;
+        if (cfg == null)
+            return $sformatf("dto %s missing register service", get_name());
+        if (!has_configuration())
+            return $sformatf("dto %s missing programming controls", get_name());
+        if (f_rst.effective_width() == 0 || f_rst.effective_width() > 32
+                || f_bypass.effective_width() == 0 || f_bypass.effective_width() > 32
+                || (has_load() && (f_load.effective_width() == 0 || f_load.effective_width() > 32)))
+            return $sformatf("dto %s invalid reset, bypass or load binding", get_name());
+        width = f_step.effective_width();
+        if (width < 1 || width > 32)
+            return $sformatf(
+                "dto %s step binding width %0d outside [1,32]", get_name(), width);
+        step_limit = width < STEP_WIDTH ? (64'sd1 << width) : STEP_MODULUS;
+        if ($isunknown(step_value) || step_value < 0 || step_value >= step_limit)
+            return $sformatf(
+                "dto %s step %0d outside 25-bit range or %0d-bit binding", get_name(), step_value, width);
+        return "";
+    endfunction
+
+    local function string decode_ratio(
+            input {{ settings.class_prefix }}node_config_api cfg,
+            input longint value,
+            output int step_value,
+            output bit bypass_value);
+        if ($isunknown(value) || value < 1 || value > STEP_MODULUS)
+            return $sformatf("dto %s ratio %0d outside [1,2^25]", get_name(), value);
+        bypass_value = {{ settings.class_prefix }}dto_ratio_is_bypass(int'(value));
+        step_value = bypass_value ? 0 : {{ settings.class_prefix }}dto_ratio_to_step(value);
+        return step_error(cfg, step_value);
+    endfunction
+
+    local task write_data(
+            input {{ settings.class_prefix }}node_config_api cfg,
+            input int step_value,
+            input bit bypass_value);
+        if (has_load())
+            cfg.write_reg(f_load, 0);
+        cfg.write_reg(f_step, step_value);
+        cfg.write_reg(f_bypass, bypass_value);
+        cfg.write_reg(f_rst, RESET_RELEASED);
+    endtask
+
+    local task write_step(
+            input {{ settings.class_prefix }}node_config_api cfg,
+            input int step_value,
+            input bit bypass_value,
+            input bit reset);
+        if (reset)
+            cfg.write_reg(f_rst, !RESET_RELEASED);
+        write_data(cfg, step_value, bypass_value);
+        if (has_load())
+            cfg.write_reg(f_load, 1);
+    endtask
+
     task program_ratio(
             input {{ settings.class_prefix }}node_config_api cfg,
             input longint value,
             input bit reset);
         int step_value;
         bit bypass_value;
-        if (value < 1 || value > STEP_MODULUS) begin
-            `uvm_fatal("CLK_TREE", $sformatf(
-                "dto %s ratio %0d outside [1,2^25]", get_name(), value))
+        string message;
+        message = decode_ratio(cfg, value, step_value, bypass_value);
+        if (message != "") begin
+            `uvm_fatal("CLK_TREE", message)
             return;
         end
-        bypass_value = {{ settings.class_prefix }}dto_ratio_is_bypass(value);
-        step_value = bypass_value ? 0 : {{ settings.class_prefix }}dto_ratio_to_step(value);
-        program_step(cfg, step_value, bypass_value, reset);
+        write_step(cfg, step_value, bypass_value, reset);
     endtask
 
-    // Commits accumulator data before load and waits for synchronization.
     task program_step(
             input {{ settings.class_prefix }}node_config_api cfg,
             input longint step_value,
             input bit bypass_value,
             input bit reset);
-        int rst_value;
-        int width;
-        longint step_limit;
-        if (!has_configuration()) begin
-            `uvm_fatal("CLK_TREE", $sformatf("dto %s missing programming controls", get_name()))
+        string message;
+        message = step_error(cfg, step_value);
+        if (message != "") begin
+            `uvm_fatal("CLK_TREE", message)
             return;
         end
-        width = {{ settings.class_prefix }}reg_field_width(f_step);
-        if (width < 1 || width > 32) begin
-            `uvm_fatal("CLK_TREE", $sformatf(
-                "dto %s step binding width %0d outside [1,32]", get_name(), width))
-            return;
-        end
-        step_limit = width < STEP_WIDTH ? (64'sd1 << width) : STEP_MODULUS;
-        if (step_value < 0 || step_value >= step_limit) begin
-            `uvm_fatal("CLK_TREE", $sformatf(
-                "dto %s step %0d outside 25-bit range or %0d-bit binding", get_name(), step_value, width))
-            return;
-        end
-{%- if plugin_value("div_dto", "reg_high_means_reset", false) %}
-        rst_value = 0;
-{%- else %}
-        rst_value = 1;
-{%- endif %}
-        if (reset) begin
-            cfg.write_reg(f_rst, !rst_value);
-            {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "sync_wait_ns", 200) }});
-        end
-        if (f_load.is_bound())
-            cfg.write_reg(f_load, 0);
-        cfg.write_reg(f_step, int'(step_value));
-        cfg.write_reg(f_bypass, bypass_value);
-        cfg.write_reg(f_rst, rst_value);
-        {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "sync_wait_ns", 200) }});
-        if (f_load.is_bound()) begin
-            cfg.write_reg(f_load, 1);
-            {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "sync_wait_ns", 200) }});
-        end
+        write_step(cfg, int'(step_value), bypass_value, reset);
     endtask
 
-    // Configures a bound DTO and waits for its control synchronization budget.
     virtual task apply_configuration(
             input {{ settings.class_prefix }}node_config_api cfg,
             output bit configured);
-        configured = has_configuration();
-        if (!configured)
+        int step_value;
+        bit bypass_value;
+        string message;
+        configured = 1'b0;
+        if (!has_configuration())
             return;
-        if ({{ settings.class_prefix }}dto_ratio_is_bypass(_resolved_ratio)) begin
+        message = decode_ratio(cfg, _resolved_ratio, step_value, bypass_value);
+        if (message != "") begin
+            `uvm_fatal("CLK_TREE", message)
+            return;
+        end
+        report_ratio(bypass_value);
+        write_step(cfg, step_value, bypass_value, RESET_ON_CONFIG);
+        configured = 1'b1;
+    endtask
+
+    virtual function void plan_configuration(
+            {{ settings.class_prefix }}config_context context_h,
+            {{ settings.class_prefix }}config_action target);
+        {{ settings.class_prefix }}config_action first_write;
+        {{ settings.class_prefix }}config_action data_write;
+        {{ settings.class_prefix }}config_action load_write;
+        {{ settings.class_prefix }}config_action sync_action;
+        {{ settings.class_prefix }}config_lease upstream;
+        int step_value;
+        bit bypass_value;
+        string message;
+        message = decode_ratio(context_h.io, _resolved_ratio, step_value, bypass_value);
+        if (message != "") begin
+            context_h.fail(message);
+            return;
+        end
+        report_ratio(bypass_value);
+        data_write = context_h.add_action(this, bypass_value ? ACTION_BYPASS : step_value, {get_name(), ".data"});
+        first_write = data_write;
+        if (RESET_ON_CONFIG) begin
+            first_write = context_h.add_action(this, ACTION_RESET, {get_name(), ".reset"});
+            sync_action = context_h.add_delay(this, SYNC_WAIT_NS, {get_name(), ".reset_sync"});
+            context_h.after_action(sync_action, first_write);
+            context_h.after_action(data_write, sync_action);
+        end
+        sync_action = context_h.add_delay(this, SYNC_WAIT_NS, {get_name(), ".data_sync"});
+        context_h.after_action(sync_action, data_write);
+        if (has_load()) begin
+            load_write = context_h.add_action(this, ACTION_LOAD, {get_name(), ".load"});
+            context_h.after_action(load_write, sync_action);
+            sync_action = context_h.add_delay(this, SYNC_WAIT_NS, {get_name(), ".load_sync"});
+            context_h.after_action(sync_action, load_write);
+        end
+        context_h.after_action(target, sync_action);
+        if (source != null) begin
+            upstream = context_h.require_available(source, target);
+            if (context_h.has_failed() || upstream == null)
+                return;
+            context_h.after_action(first_write, upstream.ready);
+        end
+    endfunction
+
+    virtual task execute_configuration(
+            input {{ settings.class_prefix }}config_context context_h,
+            input int token);
+        case (token)
+            0: return;
+            ACTION_RESET: context_h.io.write_reg(f_rst, !RESET_RELEASED);
+            ACTION_BYPASS: write_data(context_h.io, 0, 1'b1);
+            ACTION_LOAD: context_h.io.write_reg(f_load, 1);
+            default: begin
+                if (token > 0 && token < STEP_MODULUS)
+                    write_data(context_h.io, token, 1'b0);
+                else
+                    context_h.fail($sformatf("dto %s unknown configuration action %0d", get_name(), token));
+            end
+        endcase
+    endtask
+
+    local function void report_ratio(input bit bypass_value);
+        if (bypass_value) begin
             `uvm_info("CLK_TREE", $sformatf(
                 "config_reg: dto %s bypass", get_name()), UVM_LOW)
         end else begin
             `uvm_info("CLK_TREE", $sformatf(
                 "config_reg: dto %s ratio %0d", get_name(), _resolved_ratio), UVM_LOW)
         end
-        program_ratio(cfg, _resolved_ratio,
-            {{ "1'b1" if plugin_value("div_dto", "reset_on_config", false) else "1'b0" }});
-    endtask
+    endfunction
 `ifdef {{ (settings.class_prefix ~ "interface") | upper }}
-    // Reloads saved accumulator data, then restores the control levels.
+    // 功能检查和恢复都需要等待复位、数据与 load 同步。
+    local task synchronize_step(
+            input {{ settings.class_prefix }}node_config_api cfg,
+            input longint step_value,
+            input bit bypass_value,
+            output bit programmed);
+        string message;
+        programmed = 1'b0;
+        message = step_error(cfg, step_value);
+        if (message != "") begin
+            `uvm_fatal("CLK_TREE", message)
+            return;
+        end
+        cfg.write_reg(f_rst, !RESET_RELEASED);
+        {{ settings.class_prefix }}time_domain::delay_ns(SYNC_WAIT_NS);
+        write_data(cfg, int'(step_value), bypass_value);
+        {{ settings.class_prefix }}time_domain::delay_ns(SYNC_WAIT_NS);
+        if (has_load()) begin
+            cfg.write_reg(f_load, 1);
+            {{ settings.class_prefix }}time_domain::delay_ns(SYNC_WAIT_NS);
+        end
+        programmed = 1'b1;
+    endtask
+
     virtual task restore_configuration(
             input {{ settings.class_prefix }}node_config_api cfg,
             input {{ settings.class_prefix }}reg_snapshot saved);
-        program_step(cfg, saved.get(f_step), saved.get(f_bypass) != 0, 1'b1);
+        uvm_report_server reports;
+        int initial_fatals;
+        int step_value;
+        int bypass_value;
+        bit programmed;
+        if (saved == null) begin
+            `uvm_fatal("CLK_TREE", $sformatf("dto %s missing register snapshot", get_name()))
+            return;
+        end
+        reports = uvm_report_server::get_server();
+        initial_fatals = reports.get_severity_count(UVM_FATAL);
+        step_value = saved.get(f_step);
+        bypass_value = saved.get(f_bypass);
+        if (reports.get_severity_count(UVM_FATAL) > initial_fatals)
+            return;
+        synchronize_step(cfg, step_value, bypass_value != 0, programmed);
+        if (!programmed)
+            return;
         saved.restore(cfg);
         {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "settle_ns", 200) }});
     endtask
@@ -172,6 +319,7 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
         real expected_freq_hz;
         real input_hz;
         bit passed;
+        bit programmed;
         int width;
         int mask;
         int step_value;
@@ -203,7 +351,11 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
             failures++;
             return;
         end
-        program_step(api.cfg, 0, 1'b1, 1'b1);
+        synchronize_step(api.cfg, 0, 1'b1, programmed);
+        if (!programmed) begin
+            failures++;
+            return;
+        end
         {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "settle_ns", 200) }});
         check_output(api, out_vif, {get_name(), ".out bypass"}, input_hz, passed, "", input_hz);
         if (!passed)
@@ -213,7 +365,11 @@ class {{ settings.class_prefix }}div_dto extends {{ settings.class_prefix }}rati
                 step_value = (1 << (width - 1)) | (1 << bit_idx);
                 if (pattern != 0)
                     step_value ^= mask;
-                program_step(api.cfg, step_value, 1'b0, 1'b1);
+                synchronize_step(api.cfg, step_value, 1'b0, programmed);
+                if (!programmed) begin
+                    failures++;
+                    return;
+                end
                 {{ settings.class_prefix }}time_domain::delay_ns({{ plugin_value("div_dto", "settle_ns", 200) }});
                 expected_freq_hz = frequency_from_step(input_hz, step_value);
                 if (step_value == 0)

@@ -52,9 +52,9 @@
 | `plan_requirement(context, lease)` | 默认请求上游运行到自身release |
 | `acquire_requirement(context, lease)` | 建立临时状态，默认无操作 |
 | `release_requirement(context, lease)` | 恢复临时状态，默认无操作 |
-| `execute_configuration(context, token)` | 默认token 0执行apply；实际配置后调用await |
-| `apply_configuration(cfg, configured)` | 默认不写寄存器，返回未配置 |
-| `await_configuration(cfg)` | 默认无等待 |
+| `execute_configuration(context, token)` | 默认 token 0 执行写入，不等待就绪 |
+| `apply_configuration(cfg, configured)` | 只做寄存器访问，默认不写；调用者负责准备输入时钟 |
+| `await_configuration(cfg)` | 可供直接调用的独立就绪等待；配置计划不调用 |
 | `poll_configuration(context, token, complete, retry_ns)` | 分次检查完成；未实现时拒绝调用 |
 | `clock_rate_hz()` | 根据实际编码计算频率，默认沿source读取 |
 | `default_output_activity(upstream)` | 返回输出活动预期，或指定继承预期的输入；默认 `auto` |
