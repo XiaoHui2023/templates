@@ -106,6 +106,7 @@ module clock_tree_plugins_probe;
 
     initial begin
         tree = new();
+        clk_tree_apply_config(tree);
         regmodel = new();
         tree.prog_div.ratio = 20;
         tree.prog_div.unfix_ratio = 0;
@@ -379,6 +380,7 @@ module clock_tree_register_probe;
         fixture_ral narrow_model;
         clock_tree_plan_rejection expected_failure;
         invalid_tree = new();
+        clk_tree_apply_config(invalid_tree);
         narrow_model = new(5);
         expected_failure = new("build: invalid RAL slice at ctrl.div");
         uvm_report_cb::add(null, expected_failure);
@@ -390,6 +392,7 @@ module clock_tree_register_probe;
 
     initial begin
         tree = new();
+        clk_tree_apply_config(tree);
         regmodel = new();
         expected[0] = tree.a;
         expected[1] = tree.b;

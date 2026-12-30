@@ -24,6 +24,8 @@ class ClkMux3To3Config(NodePluginConfig):
     scan_sel: int | None = Field(default=None, ge=0, le=63)
     external_sel: ExternalKey | None = None
     external_scan: ExternalKey | None = None
+    profile_defaults = {"sel": -1, "unfix_sel": False, "scan_sel": -1,
+                        "external_sel": "", "external_scan": ""}
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         if input_keys != INPUTS:

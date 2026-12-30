@@ -3,6 +3,7 @@ module clock_tree_external_controls_probe;
 
     initial begin
         tree = new();
+        clk_tree_apply_config(tree);
         tree.set_external_control("scan", 0);
         tree.set_external_control("packed_selector", 16);
         tree.set_external_control("effective_polarity", 1);

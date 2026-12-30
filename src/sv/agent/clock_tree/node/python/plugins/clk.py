@@ -17,6 +17,8 @@ class ClkConfig(NodePluginConfig):
     check_duty: bool | None = Field(default=None, description="是否检查占空比")
     unfix_freq: bool | None = Field(default=None, description="解除频率固定约束")
     unfix_enabled: bool | None = Field(default=None, description="解除使能固定约束")
+    profile_defaults = {"freq": -1, "enabled": -1, "low_power": False, "stable": False,
+                        "check_duty": True, "unfix_freq": False, "unfix_enabled": False}
 
     @model_validator(mode="after")
     def _normalize_enabled(self) -> "ClkConfig":

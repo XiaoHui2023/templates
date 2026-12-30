@@ -124,7 +124,7 @@ class Node(BaseModel):
     reg: Optional[str] = Field(default=None, description="默认寄存器字段路径")
     regs: Dict[str, str] = Field(default_factory=dict, description="具名寄存器字段路径")
     output_regs: Dict[str, Dict[str, str]] = Field(default_factory=dict, description="按输出组覆盖的寄存器字段")
-    output_config: Dict[str, Dict[str, object]] = Field(default_factory=dict, description="按输出组覆盖的插件配置")
+    output_config: Dict[str, Dict[str, object]] = Field(default_factory=dict, description="按输出组声明插件结构属性")
 
     _name: str = PrivateAttr(default="")
     _plugin_config: NodePluginConfig = PrivateAttr()
@@ -166,21 +166,68 @@ class Node(BaseModel):
     @model_validator(mode="wrap")
     @classmethod
     def _parse_plugin_configs(cls, values: Any, handler: ModelWrapValidatorHandler[Node]) -> Node:
-        if isinstance(values, dict) and {"outputs", "output"} & values.keys():
+        if not isinstance(values, dict):
+            return handler(values)
+        if {"outputs", "output"} & values.keys():
             raise ValueError("node 'outputs'/'output' are not allowed; use 'settings.plugin.<plugin>.outputs'")
-        node = handler(values)
-        if isinstance(values, cls):
-            return node
+        # Only plugin-owned structural fields may affect the topology.
+        node = handler({key: value for key, value in values.items() if key != "output_config"})
         config_type = plugin_for_kind(node.kind).configuration_type(values)
-        node._plugin_config = parse_plugin_config(config_type, values)
+        topology = {key: values[key] for key in config_type.topology_fields if key in values}
+        raw_outputs = values.get("output_config")
+        if isinstance(raw_outputs, dict):
+            for output, fields in raw_outputs.items():
+                if isinstance(fields, dict):
+                    structural = {key: fields[key] for key in config_type.topology_fields if key in fields}
+                    if structural:
+                        if not isinstance(output, str):
+                            raise ValueError("'output_config' names must be strings")
+                        node.output_config[output] = structural
+        node._plugin_config = parse_plugin_config(config_type, topology)
         node._output_names = node._plugin_config.output_ports
         for output, overrides in node.output_config.items():
-            config = parse_plugin_config(config_type, values, overrides)
-            declared = {field: value for field, value in overrides.items() if field in config_type.model_fields}
-            node.output_config[output] = declared
-            if declared:
-                node._output_plugin_configs[output] = config
+            node._output_plugin_configs[output] = parse_plugin_config(config_type, topology, overrides)
         return node
+
+    def configured(self, values: dict[str, object]) -> Node:
+        """Return an independent, strictly validated snapshot of plugin parameters."""
+        config_type = type(self._plugin_config)
+        topology = self._plugin_config.model_dump(exclude_unset=True)
+        shared = {key: value for key, value in values.items() if key != "output_config"}
+        fields = config_type.model_fields.keys() - config_type.topology_fields
+
+        def parse(base: dict[str, object], settings: dict[str, object], output: str = "") -> NodePluginConfig:
+            # Run plugin-specific checks as well as rejecting undeclared or structural keys.
+            config = parse_plugin_config(config_type, base, settings, strict=True)
+            if unknown := settings.keys() - fields:
+                where = f" output_config.{output}" if output else ""
+                raise ValueError(f"CONFIG_FIELD: unknown fields{where}: {sorted(unknown)!r}")
+            return config
+
+        outputs = values.get("output_config", {})
+        if not isinstance(outputs, dict):
+            raise ValueError("'output_config' must be a mapping")
+        if unknown := outputs.keys() - set(self.outputs):
+            raise ValueError(f"CONFIG_OUTPUT: unknown output names: {sorted(unknown, key=str)!r}")
+        node = self.model_copy(update={"output_config": dict(self.output_config)})
+        node._plugin_config = parse(topology, shared)
+        node._output_plugin_configs = {}
+        node._binding_assignments = {}
+        for output in node.output_config.keys() | outputs.keys():
+            extra = outputs.get(output, {})
+            if not isinstance(extra, dict):
+                raise ValueError(f"output_config.{output} must be a mapping")
+            structural = self.output_config.get(output, {})
+            node._output_plugin_configs[output] = parse(topology | shared | structural, extra, output)
+            node.output_config[output] = structural | extra
+        return node
+
+    def validate_configuration(self, input_keys: set[str]) -> None:
+        self._plugin_config.validate_node(self, input_keys)
+        self._prepare_bindings()
+
+    def configuration_default(self, field: str) -> str:
+        return self._plugin_config.profile_default(field)
 
     def _bind_output_names(self, settings: dict[str, Any]) -> None:
         roles = self._plugin_config.output_ports
@@ -288,8 +335,8 @@ class Node(BaseModel):
 
     @computed_field
     @property
-    def sv_assignments_by_output(self) -> Dict[str, List[tuple[str, str]]]:
-        """为每个展开实例提供已整理的成员赋值。"""
+    def topology_assignments_by_output(self) -> Dict[str, List[tuple[str, str]]]:
+        """Export structural plugin members, never scenario targets."""
         outputs = self.output_groups or [""]
         return {output: self.assignments_for_output(output) for output in outputs}
 
@@ -328,8 +375,10 @@ class Node(BaseModel):
         Returns:
             str | None: 插件提供的编码表达式
         """
-        config = self._output_plugin_configs.get(output, self._plugin_config)
-        return config.register_encoding(role, access)
+        return self.config_for_output(output).register_encoding(role, access)
+
+    def config_for_output(self, output: str) -> NodePluginConfig:
+        return self._output_plugin_configs.get(output, self._plugin_config)
 
     @computed_field
     @property
@@ -372,11 +421,6 @@ class Tree(BaseModel):
                     raise ValueError(f"节点 {previous!r} 和 {name!r} 生成相同的 SV 名字 {node.sv_name!r}")
         dependencies = TopologicalSorter()
         for name, sources in self.sv_sources_by_node.items():
-            node = self.nodes[name]
-            try:
-                node._plugin_config.validate_node(node, {source.input_key for source in sources})
-            except ValueError as exc:
-                raise ValueError(f"节点 {name!r}: {exc}") from exc
             for source in sources:
                 peer = self.nodes.get(source.name)
                 if peer is None:
@@ -392,8 +436,6 @@ class Tree(BaseModel):
             dependencies.prepare()
         except CycleError as exc:
             raise ValueError(f"'source' 成环: {' -> '.join(exc.args[1])}") from exc
-        for node in self.nodes.values():
-            node._prepare_bindings()
         return self
 
     @computed_field

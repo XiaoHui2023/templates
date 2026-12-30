@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, ClassVar
 
 from pydantic import Field
@@ -26,12 +27,17 @@ class MuxConfig(NodePluginConfig):
     external_sel: ExternalKey | None = None
     external_scan: ExternalKey | None = None
     scan_sel: int | None = Field(default=None, ge=0)
+    profile_defaults = {"max_sel": -1, "sel": -1, "unfix_sel": True, "scan_sel": -1,
+                        "external_sel": "", "external_scan": ""}
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
-        if self.scan_sel is None:
-            return
-        keys = {"0" if key == "" else key for key in input_keys}
-        if str(self.scan_sel) not in keys or (self.max_sel is not None and self.scan_sel > self.max_sel):
+        if any(key and not re.fullmatch(r"[0-9]+", key) for key in input_keys):
+            raise ValueError(f"MUX_SOURCE_KEYS: {node.kind!r} requires numeric source keys")
+        keys = {int(key or "0") for key in input_keys}
+        available = {key for key in keys if self.max_sel is None or key <= self.max_sel}
+        if not available or (self.sel is not None and self.sel not in available):
+            raise ValueError(f"MUX_SEL_MISSING: {node.kind!r} has no selectable source for 'sel' {self.sel!r}")
+        if self.scan_sel is not None and self.scan_sel not in available:
             raise ValueError(f"'scan_sel' {self.scan_sel} has no selectable source on node {node.name!r}")
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
@@ -64,7 +70,4 @@ class BoundedMuxConfig(MuxConfig):
         if (len(keys) < self.minimum_sources or not keys <= legal
                 or (len(keys) == 1 and keys != {"0"})):
             raise ValueError(f"MUX_SOURCE_KEYS: {node.kind!r} has invalid source keys {sorted(keys)!r}")
-        available = {key for key in keys if self.max_sel is None or int(key) <= self.max_sel}
-        if not available or (self.sel is not None and str(self.sel) not in available):
-            raise ValueError(f"MUX_SEL_MISSING: {node.kind!r} has no selectable source for 'sel' {self.sel!r}")
         super().validate_node(node, input_keys)

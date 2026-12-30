@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import Field
 
@@ -8,6 +8,9 @@ from schema_error import ERR
 
 from ..config import OutputSettings
 from ._families import DividerConfig
+
+if TYPE_CHECKING:
+    from ..base import Node
 
 
 OUTPUTS = ("clk_arm_core", "hclk", "hclken")
@@ -20,6 +23,16 @@ class ClkDivWithClkenConfig(DividerConfig):
     output_ports = OUTPUTS
     register_roles = ("div",)
     optional_register_roles = ("rst", "load")
+    profile_defaults = {"unfix_ratio": False}
+
+    def validate_node(self, node: Node, input_keys: set[str]) -> None:
+        targets = set()
+        for output in node.outputs:
+            config = cast(ClkDivWithClkenConfig, node.config_for_output(output))
+            if config.ratio is not None and not config.unfix_ratio:
+                targets.add(config.ratio)
+        if len(targets) > 1:
+            raise ValueError("SHARED_DIV_TARGET: all outputs share one divider ratio")
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查共享分频字段，默认字段与分频字段等价。"""

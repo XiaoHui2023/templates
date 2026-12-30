@@ -9,32 +9,32 @@ settings:
 nodes:
   slow:
     kind: source
-    freq: 24000000
   fast:
     kind: source
-    freq: 100000000
   old_input:
     kind: gate
     source: slow
-    open: 0
-    unfix_open: false
     reg: clock_control.old_enable
   new_input:
     kind: gate
     source: fast
-    open: 1
-    unfix_open: false
     reg: clock_control.new_enable
   select_input:
     kind: mux
     source:
       "0": old_input
       "1": new_input
-    sel: 1
-    unfix_sel: false
     reg: clock_control.select_input
   clock_out:
     kind: clk
     source: select_input
-    freq: 100000000
     path: dut.clock_out
+
+configurations:
+  "":
+    slow: {freq: 24000000}
+    fast: {freq: 100000000}
+    old_input: {open: 0}
+    new_input: {open: 1}
+    select_input: {sel: 1}
+    clock_out: {freq: 100000000}

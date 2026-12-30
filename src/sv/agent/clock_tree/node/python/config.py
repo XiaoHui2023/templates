@@ -63,6 +63,8 @@ class NodePluginConfig(BaseModel):
     output_ports: ClassVar[tuple[str, ...]] = ()
     output_settings_scope: ClassVar[str | None] = None
     sv_type_parameters: ClassVar[tuple[str, ...]] = ()
+    topology_fields: ClassVar[frozenset[str]] = frozenset()
+    profile_defaults: ClassVar[dict[str, object]] = {"_hardwired": False}
 
     @classmethod
     def configuration_type(cls, values: dict[str, object]) -> type[NodePluginConfig]:
@@ -107,6 +109,14 @@ class NodePluginConfig(BaseModel):
             for field, value in sorted(self.model_dump(exclude_unset=True, exclude_none=True).items())
         ]
 
+    @classmethod
+    def profile_default(cls, field: str) -> str:
+        for owner in cls.__mro__:
+            defaults = vars(owner).get("profile_defaults", {})
+            if field in defaults:
+                return sv_literal(defaults[field])
+        raise ValueError(f"{cls.__name__} must declare the reset value of {field!r}")
+
     def register_encoding(self, role: str, access: str) -> str | None:
         """返回一个稳态配置字段的 SV 编码表达式。
 
@@ -117,6 +127,10 @@ class NodePluginConfig(BaseModel):
         Returns:
             str | None: 可参与约束的表达式；复位、触发等字段返回 None
         """
+        return None
+
+    def fixed_register_value(self, role: str) -> int | None:
+        """Return a field encoding only when it is independent of SV solving."""
         return None
 
 

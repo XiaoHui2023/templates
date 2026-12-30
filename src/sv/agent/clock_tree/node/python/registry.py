@@ -102,7 +102,8 @@ def plugin_for_kind(kind: str) -> PluginConfigType:
 
 
 def parse_plugin_config(
-    config_type: PluginConfigType, values: dict[str, object], overrides: dict[str, object] | None = None
+    config_type: PluginConfigType, values: dict[str, object], overrides: dict[str, object] | None = None,
+    *, strict: bool = False,
 ) -> NodePluginConfig:
     """Parse declared plugin fields from the flat node and optional output overrides."""
     fields = overrides if overrides is not None else values
@@ -110,7 +111,7 @@ def parse_plugin_config(
         if previous in fields:
             location = "'output_config' 中的 " if overrides is not None else ""
             raise ValueError(f"{location}{previous!r} 已停用，请使用 {current!r}")
-    return config_type.model_validate(values | overrides if overrides else values)
+    return config_type.model_validate(values | overrides if overrides else values, strict=strict)
 
 
 def parse_plugin_settings(scope: object, values: object) -> NodePluginSettings | None:

@@ -10,6 +10,7 @@ class PllInnoConfig(PllConfig):
 
     sv_type_parameters = ("pll_inno",)
     group_id: str | None = Field(default=None, description="共享配置组标识")
+    topology_fields = frozenset({"group_id"})
     register_roles = ("lock", "pd", "postdiv1", "refdiv", "postdiv2", "fbdiv")
     exclusive_control_roles = ("lock", "pd", "refdiv", "fbdiv")
 

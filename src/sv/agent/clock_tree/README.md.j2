@@ -21,7 +21,12 @@ function void build_phase(uvm_phase phase);
     ...
     clk_agt = {{ settings.class_prefix }}agent::type_id::create("clk_agt", this);
     tree = {{ settings.class_prefix }}tree::type_id::create("tree");
+    {{ settings.class_prefix }}{{ configuration_profiles[0].function }}(tree);
+{%- if reg_bindings %}
     tree.build(your_regmodel);
+{%- else %}
+    tree.build();
+{%- endif %}
     {{ settings.class_prefix }}connect(your_top_module.clk_tree_if, tree);
     $cast(clk_sqr, clk_agt.sqr);
     uvm_config_db#({{ settings.class_prefix }}tree)::set(this, "clk_agt", "tree", tree);
@@ -29,6 +34,8 @@ endfunction
 ```
 
 ## 使用
+
+`configurations.sv` 中的函数只设置目标，不写寄存器。首次在 `build()` 前应用，切换后调用 `tree.configure()`。
 
 ```systemverilog
 task main_phase(uvm_phase phase);

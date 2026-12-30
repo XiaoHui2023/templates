@@ -19,6 +19,7 @@
 
 // 例化 tree
 tree = {{ settings.class_prefix }}tree::type_id::create("tree");
+{{ settings.class_prefix }}{{ configuration_profiles[0].function }}(tree);
 {% if reg_bindings -%}
 // 绑定寄存器
 tree.build(path-to-your-regmodel);
@@ -36,6 +37,8 @@ tree.low_power();
 ```
 
 ## 配置
+
+所有配置函数都在 `configurations.sv`。选择其他配置时先调用对应函数，再执行 `tree.configure()`。函数只设置模型参数，不写寄存器。
 
 以 clk 节点为例，开启时钟并指定频率，然后应用配置。将 `your_clk` 替换为节点名。
 

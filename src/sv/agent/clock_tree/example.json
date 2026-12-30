@@ -7,14 +7,12 @@
     },
     "nodes": {
         "osc": {
-            "kind": "source",
-            "freq": 24000000
+            "kind": "source"
         },
         "pll_tci": {
             "kind": "pll",
             "pll_kind": "TCI",
             "source": "osc",
-            "freq": 48000000,
             "regs": {
                 "lock": "blk_pll_tci.lock",
                 "bypass": "blk_pll_tci.bypass",
@@ -32,8 +30,7 @@
                 "0": "osc",
                 "1": "pll_tci"
             },
-            "reg": "blk_mux0.sel",
-            "max_sel": 1
+            "reg": "blk_mux0.sel"
         },
         "gate0": {
             "kind": "gate",
@@ -53,6 +50,13 @@
             "kind": "clk",
             "path": "dut.clk_out",
             "source": "div0"
+        }
+    },
+    "configurations": {
+        "": {
+            "osc": {"freq": 24000000},
+            "pll_tci": {"freq": 48000000},
+            "mux0": {"max_sel": 1}
         }
     }
 }

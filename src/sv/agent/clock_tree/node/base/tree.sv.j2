@@ -49,7 +49,7 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 {%- if output %}
         {{ access }}.output_name = "{{ node.output_roles[output] }}";
 {%- endif %}
-{%- for field, value in node.sv_assignments_by_output[output] %}
+{%- for field, value in node.topology_assignments_by_output[output] %}
         {{ access }}.{{ field }} = {{ value }};
 {%- endfor %}
 {%- endfor %}

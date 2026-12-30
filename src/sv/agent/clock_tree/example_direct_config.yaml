@@ -1,4 +1,5 @@
 nodes: !include example_nodes.yaml
+configurations: !include example_configurations.yaml
 
 settings:
   class_prefix: clk_tree_

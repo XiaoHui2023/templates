@@ -13,11 +13,12 @@ from ..config import NodePluginConfig
 
 class CustomDivConfig(NodePluginConfig):
     ratio: int = Field(default=2, ge=1)
+    profile_defaults = {"ratio": 2}
 ```
 
 在 `node/python/registry.py` 导入该类，并向 `PLUGIN_CONFIGS` 添加 `"custom_div": CustomDivConfig`。
 
-ratio 与 kind、source 平级。公共模型负责连接和路径，插件负责自己的属性；不要把 ratio 加到公共 Models。
+`ratio` 写在 `configurations`，`kind` 和 `source` 写在 `nodes`。当其他配置设过 `ratio` 而当前配置省略它时，用 `profile_defaults` 的值恢复。该值应与 SV 成员的默认值一致。
 
 ## 定义 SV 行为
 
@@ -53,19 +54,22 @@ endclass
 nodes:
   osc:
     kind: source
-    freq: 24000000
   custom0:
     kind: custom_div
     source: osc
-    ratio: 2
   clk_out:
     kind: clk
     source: custom0
     path: dut.clk_out
-    freq: 12000000
+
+configurations:
+  "":
+    osc: {freq: 24000000}
+    custom0: {ratio: 2}
+    clk_out: {freq: 12000000}
 ```
 
-生成后检查 custom0.ratio 为 2、clk_out 的 source 指向 custom0。build 后输出应为 12 MHz；实际测量需要 DUT 确实提供该信号。
+先调用 `clk_tree_apply_config(tree)`，再执行 `build()`。此时 `custom0.ratio` 为 2，`clk_out` 的目标频率为 12 MHz；实际测量需要 DUT 提供该信号。
 
 ## 增加能力
 

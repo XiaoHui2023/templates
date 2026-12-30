@@ -1,6 +1,6 @@
 # 输入配置
 
-根对象由 `settings` 和 `nodes` 组成。节点可独立保存，用 `nodes: !include example_nodes.yaml` 引入。
+根对象包含 `settings`、`nodes` 和 `configurations`。节点与运行配置可分别保存，再用 `!include` 引入。
 
 ## 示例
 
@@ -11,19 +11,26 @@ settings:
 nodes:
   osc:
     kind: source
-    freq: 24000000
 
   gate_cpu:
     kind: gate
     source: osc
     reg: clk_ctrl.cpu_gate
-    open: 1
 
   clk_cpu:
     kind: clk
     source: gate_cpu
     path: dut.clk_cpu
-    stable: true
+
+configurations:
+  "":
+    osc: {freq: 24000000}
+    gate_cpu: {open: 1}
+    clk_cpu: {freq: 24000000}
+  idle:
+    osc: {freq: 24000000}
+    gate_cpu: {open: 0}
+    clk_cpu: {enabled: 0}
 ```
 
 ## 数据结构
@@ -32,6 +39,14 @@ nodes:
 | --- | --- | --- | --- |
 | `settings` | `Settings` | 默认设置 | 全局选项。 |
 | `nodes` | `dict[str, Node]` | | 按名字管理的节点。 |
+| `configurations` | `dict[str, dict[str, dict]]` | `{"": {}}` | 后缀 → 节点名 → 运行参数。 |
+
+### Configurations
+
+- 推荐用 `""` 表示默认配置，生成 `clk_tree_apply_config(tree)`。键 `idle` 生成 `clk_tree_apply_config_idle(tree)`；函数前缀随 `class_prefix` 变化。键只用 SystemVerilog 标识符允许的字符。
+- 各套配置互相独立，命名配置不继承空键。切换时，若某个节点参数出现在其他配置而未出现在当前配置，该参数恢复插件默认值。每套配置都要提供固定控制所需的值。
+- 参数类型、节点名、输出名和插件字段都在生成前检查。不能引用已排除的节点，也不能填 `kind`、`source`、`reg`、`regs`、`group_id` 等结构字段。
+- 所有函数在 `configurations.sv`，只赋值，不绑定寄存器、不采样、不求解、不写硬件。[调用顺序](model/README.md)。
 
 ### Settings
 
@@ -72,13 +87,13 @@ nodes:
 
 ### Node
 
-模板只读取已声明的输入。顶层、`settings`、节点和 `output_config` 的未声明字段可携带项目备注，例如 `notes: [{owner: rtl}]`，不会进入生成结果。已声明的字段仍校验，`output_config` 的输出名也必须有效。
+顶层、`settings` 和 `nodes` 可附带不参与生成的元数据。旧 `nodes.<name>.freq`、`sel`、`ratio` 等运行值会被忽略，逐输出的旧运行值也一样；应移到 `configurations.<后缀>.<节点>`。不要将配置字典当成备注区。
 
 直接引入外部节点文件时，每个 `kind` 必须精确匹配已注册的同名插件。旧的 `strict_kinds`、`kind_aliases` 已不是输入字段，和其他未知字段一样被忽略，不能关闭校验或改写 `kind`。确实没有插件时先实现并登记。寄存器绑定按节点或输出填写 `reg`、`regs` 或 `output_regs`，不从 `control_connections` 推断。
 
 参见[外部节点接入](node/imports.md)：如何登记同名插件、连接多输出，以及如何声明固定选择与分频。
 
-频率字段统一为 `freq`，单位 Hz。迁移旧配置及 SV 调用时，将 `frequence` 改为 `freq`，`unfix_frequence` 改为 `unfix_freq`。旧输入名会报错，包括 `output_config` 中的配置。
+频率字段为 `freq`，单位 Hz。迁移时使用 `freq`、`unfix_freq`；在配置字典中填写旧拼写 `frequence`、`unfix_frequence` 会报错。
 
 未注册的 `kind` 报 `unknown_node_kind`，已注册但缺同名 SV 模板报 `missing_sv_plugin`，缺少 `kind` 则报必填字段错误。错误定位包含节点键，生成不会继续。自定义 SV 成员需要通过同名插件声明，不能靠附加字段透传。
 
@@ -97,20 +112,20 @@ nodes:
 | `reg` | `str` | | 默认寄存器模型路径。 |
 | `regs` | `dict[str, str]` | `{}` | 具名寄存器模型路径。 |
 | `output_regs` | `dict[str, dict[str, str]]` | `{}` | 按输出组覆盖的寄存器路径。 |
-| `output_config` | `dict[str, dict]` | `{}` | 按输出组覆盖的插件配置。 |
+| `output_config` | `dict[str, dict]` | `{}` | 此处只读逐输出的结构属性，如 INNO 的 `group_id`；运行目标写在各套配置的 `output_config`。 |
 
-#### 插件配置
+#### 运行参数
 
-插件字段与公共字段平级，由对应 Python 插件定义和校验。未声明的拼写不会生效，不使用 `config` 容器。
+下表字段直接写在每套配置的节点名下。逐输出值写入该节点的 `output_config`，覆盖本套的节点级值。设备型号 `pll_kind`、INNO `group_id` 和显示属性 `cell_kind` 仍写在 `nodes`。
 
 | `kind` | 字段 |
 | --- | --- |
 | `source`、`source_pad`、`pad_source` | `freq`；`pad_source` 不填上游 `source` 或寄存器 |
-| `pll`、`pll2` | `pll_kind` 选择实现；`freq`、`enabled`；INNO 还支持 `group_id` |
+| `pll`、`pll2` | `freq`、`enabled` |
 | `clk_mux_3to3` | `sel`、`unfix_sel`、`scan_sel`、`external_sel`、`external_scan`，共享打包选择字段 |
 | `eth_div` | `ratio`、`unfix_ratio`、`scan_mode`、`external_ratio`、`external_scan` |
 | `clk`、`clock` | `freq`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_freq`、`unfix_enabled` |
-| `cell`、`occ_clk_cell` | `cell_kind`、`freq`、`enabled`；`occ_clk_cell` 仅作直通观测 |
+| `cell`、`occ_clk_cell` | `freq`、`enabled`；`occ_clk_cell` 仅作直通观测 |
 | `gate` | `open`、`unfix_open`、`fix_open`、`fix_close` |
 | `mux`、`inv_mux`、`clockmux`、`mux2`、`mux4` | `max_sel`、`sel`、`unfix_sel`、`external_sel`、`external_scan`、`scan_sel` |
 | `div_div`、`div`、`div_n`、`div_n16` | `ratio`、`unfix_ratio` |
@@ -136,16 +151,19 @@ nodes:
   mux_fixed:
     kind: mux
     source: {"0": osc, "1": pll_cpu}
-    sel: 0
 
   mux_programmable:
     kind: mux
     source: {"0": osc, "1": pll_cpu}
     reg: clk_ctrl.cpu_sel
-    sel: 1
+
+configurations:
+  "":
+    mux_fixed: {sel: 0}
+    mux_programmable: {sel: 1}
 ```
 
-可编程节点填写控制字段；`sel`、`open`、`ratio` 是目标，省略时由约束求解。只填部分寄存器会报错。
+可编程节点填写控制字段；`sel`、`open`、`ratio` 是目标，省略时由约束求解。只填部分寄存器会报错。多个整数分频节点共用同一寄存器字段时，同一套配置不能同时给它们指定不同的固定分频比。
 
 | 节点 | 启用寄存器配置时必须绑定 | 可选寄存器 |
 | --- | --- | --- |
@@ -264,10 +282,14 @@ nodes:
   pll_audio:
     kind: pll2
     pll_kind: INNO
-    freq: 480000000
-    output_config:
-      "1":
-        freq: 240000000
+
+configurations:
+  "":
+    pll_audio:
+      freq: 480000000
+      output_config:
+        "1":
+          freq: 240000000
 ```
 
 PLL 节点的公开 `kind` 只有 `pll` 和 `pll2`。两者实例化各自同名的 SV 插件，`pll_kind` 只选择该插件的型号参数。`pll_dw` 等名称是内部实现，不可用作节点类型。生成树不会沿用对内部 PLL 类的 UVM 工厂覆盖；需要覆盖时按类型使用生成树里的 `pll#(...)` 或 `pll2#(...)` 专门化类，覆盖类也继承相同的专门化类。`div32` 的工厂覆盖同样以 `div32` 为目标，而不是 `div_div_r`。
@@ -316,6 +338,7 @@ settings:
 不是 HDL 路径、表达式或寄存器名。测试平台先驱动或观测实际信号，再把值写入树的采样表：
 
 ```systemverilog
+clk_tree_apply_config(tree);
 tree.clear_external_controls();
 tree.set_external_control("scan", 0);
 tree.set_external_control("route_code", observed_route_code);
@@ -345,7 +368,10 @@ nodes:
       div: clk_ctrl.divider[3:0]
       rst: clk_ctrl.reset
       load: clk_ctrl.load
-    ratio: 3
+
+configurations:
+  "":
+    bus_div: {ratio: 3}
 ```
 
 默认使用三个具名输出；下游用对应名字引用。clk_arm_core 直通输入，hclk 和 hclken 共用分频。div 绑定四位字段，rst 和 load 可省略；仅有分频字段时也可使用 reg。全局 `settings.plugin.clk_div_with_clken` 支持 `reg_high_means_reset` 和 `settle_ns`，默认分别为 false 和 200。

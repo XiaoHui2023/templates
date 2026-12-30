@@ -70,7 +70,7 @@ def compare(disabled: dict[str, str], enabled: dict[str, str]) -> None:
     all_files = filelist(disabled, "all.f")
     config_files = filelist(enabled, "config.f")
     expected = [name for name in all_files
-                if name.startswith("node/") and name not in CONFIG_EXCLUSIONS]
+                if (name.startswith("node/") and name not in CONFIG_EXCLUSIONS) or name == "configurations.sv"]
     if config_files != expected or "node/base/config_reg.sv" not in config_files:
         raise ValueError("config.f must load the configuration dependencies in all.f order")
     if "tree.configure();" not in enabled["config.md"]:
@@ -89,13 +89,36 @@ def check_controls(disabled: dict[str, str], enabled: dict[str, str]) -> int:
     return len(cases)
 
 
+def input_with_configuration(data: dict) -> dict:
+    """Convert compact single-case fixtures to the same public input as real projects."""
+    if "configurations" in data or "nodes" not in data:
+        return data
+    runtime = {"freq", "enabled", "low_power", "stable", "check_duty", "unfix_freq", "unfix_enabled",
+               "ratio", "unfix_ratio", "open", "unfix_open", "fix_open", "fix_close", "max_sel", "sel",
+               "unfix_sel", "external_sel", "external_scan", "scan_sel", "scan_mode", "external_ratio",
+               "inverted", "fix_inverted", "frequence", "unfix_frequence"}
+    topology, configuration = {}, {}
+    for name, node in data["nodes"].items():
+        topology[name] = {key: value for key, value in node.items() if key not in runtime | {"output_config"}}
+        fields = {key: value for key, value in node.items() if key in runtime}
+        for output, override in node.get("output_config", {}).items():
+            values = {key: value for key, value in override.items() if key in runtime}
+            if values:
+                fields.setdefault("output_config", {})[output] = values
+            if "group_id" in override:
+                topology[name].setdefault("output_config", {})[output] = {"group_id": override["group_id"]}
+        if fields and not node.get("exclude"):
+            configuration[name] = fields
+    return data | {"nodes": topology, "configurations": {"": configuration}}
+
+
 def render(executable: str, work: Path, name: str, data: dict | Path, *,
            template_root: Path = ROOT / FAMILY) -> subprocess.CompletedProcess:
     if isinstance(data, Path):
         config = data
     else:
         config = work / f"{name}.json"
-        config.write_text(json.dumps(data), encoding="utf-8")
+        config.write_text(json.dumps(input_with_configuration(data)), encoding="utf-8")
     output = work / name
     return subprocess.run([executable, str(template_root), str(config), str(output)],
                           capture_output=True, timeout=25,
@@ -149,16 +172,17 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
                          + (result.stdout + result.stderr).decode(errors="replace"))
 
     invalid = (
-        ((".freq",), {"freq": "invalid"}),
+        (("freq", "integer"), {"freq": "invalid"}),
         (("'frequence'", "已停用", "'freq'"), {"frequence": 12_000_000}),
         (("'frequence'", "已停用", "'freq'"), {"freq": 12_000_000, "frequence": 12_000_000}),
         (("'unfix_frequence'", "已停用", "'unfix_freq'"), {"unfix_frequence": True}),
-        (("'output_config'", "'frequence'", "已停用", "'freq'"),
+        (("'frequence'", "已停用", "'freq'"),
          {"output_config": {"1": {"frequence": 12_000_000}}}),
         ((".path",), {"path": ["dut", "clk"]}),
     )
     for i, (tokens, overrides) in enumerate(invalid):
-        candidate = data | {"nodes": nodes | {"sink": sink | metadata | overrides}}
+        target = "outputs_probe" if "output_config" in overrides else "sink"
+        candidate = data | {"nodes": nodes | {target: nodes[target] | metadata | overrides}}
         name = f"invalid-node-{i}"
         result = render(executable, work, name, candidate)
         output = (result.stdout + result.stderr).decode(errors="replace")
@@ -194,10 +218,13 @@ def check_external_graph(executable: str, work: Path) -> int:
     select = {"kind": "mux", "source": {"1": "ref/axi[0]"}, "sel": 1}
     nodes = {"ref/axi": root, "cpu/leaf": sink, "selector": select}
     config = work / "external.yaml"
-    (work / "external-source.json").write_text(json.dumps({"ref/axi": root}), encoding="utf-8")
-    (work / "external-sink.json").write_text(json.dumps({"cpu/leaf": sink, "selector": select}), encoding="utf-8")
-    config.write_text(f"settings: {json.dumps(settings)}\nnodes: !include external-source.json external-sink.json\n",
-                      encoding="utf-8")
+    fixture = input_with_configuration({"nodes": nodes})
+    topology = fixture["nodes"]
+    (work / "external-source.json").write_text(json.dumps({"ref/axi": topology["ref/axi"]}), encoding="utf-8")
+    (work / "external-sink.json").write_text(json.dumps({name: topology[name] for name in ("cpu/leaf", "selector")}),
+                                            encoding="utf-8")
+    config.write_text(f"settings: {json.dumps(settings)}\nnodes: !include external-source.json external-sink.json\n"
+                      f"configurations: {json.dumps(fixture['configurations'])}\n", encoding="utf-8")
     result = render(executable, work, "external", config)
     if result.returncode:
         raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
@@ -206,7 +233,7 @@ def check_external_graph(executable: str, work: Path) -> int:
     if ('clk_tree_clk cpu_leaf;' not in tree or '"cpu/leaf"' not in tree
             or 'cpu_leaf.set_source("", ref_axi["0"]);' not in tree
             or 'selector.set_source("1", ref_axi["0"]);' not in tree
-            or 'selector.set_source("0",' in tree or "selector.sel = 1;" not in tree
+            or 'selector.set_source("0",' in tree or "tree.selector.sel = 1;" not in products["configurations.sv"]
             or "cpu_leaf_tap_default" not in products["connect.sv"]):
         raise ValueError("external graph lost a source, logical name, plugin, or interface")
     invalid = (
@@ -260,8 +287,8 @@ def check_divider_width(executable: str, work: Path) -> None:
     products = read_output(work / "divider-width")
     tree = products["node/base/tree.sv"]
     for assignment in ("wide.f_div.width = 14;", "wide.f_div.offset = 2;", "narrow.f_div.width = 3;",
-                       "wide.ratio = 128;", "narrow.ratio = 8;", "fixed_div._hardwired = 1'b1;"):
-        if assignment not in tree:
+                       "tree.wide.ratio = 128;", "tree.narrow.ratio = 8;", "tree.fixed_div._hardwired = 1'b1;"):
+        if assignment not in tree and assignment not in products["configurations.sv"]:
             raise ValueError(f"divider fixture lost {assignment}")
     divider = products["node/plugin/div_div.sv"]
     bind_hook = divider.partition("function void post_register_bind();")[2].partition("endfunction")[0]
@@ -325,7 +352,7 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
         'prog_div.f_div.width = 6;',
         'if (prog_div.f_div.effective_width() == 0)',
     ):
-        if expected not in tree:
+        if expected not in tree and expected not in generated["configurations.sv"]:
             raise ValueError(f"new plugins did not generate {expected}")
     if tree.count(".f_reg.field = regmodel.ctrl.select;") != 1:
         raise ValueError("shared selector must have exactly one generated register binding")
@@ -484,7 +511,8 @@ def check_external_controls(executable: str, work: Path) -> int:
     run = render(executable, work, "external-controls", data)
     if run.returncode:
         raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
-    tree = read_output(work / "external-controls")["node/base/tree.sv"]
+    products = read_output(work / "external-controls")
+    tree = products["node/base/tree.sv"]
     for witness in (
         'mux_scan.set_source("1", route["2"]);',
         'route["0"].external_sel = "packed_selector";',
@@ -494,7 +522,7 @@ def check_external_controls(executable: str, work: Path) -> int:
         'enable_sink.set_source("", with_enable["hclken"]);',
         'synth_sink.set_source("", synth["clkoutr"]);',
     ):
-        if witness not in tree:
+        if witness not in tree and witness not in products["configurations.sv"]:
             raise ValueError(f"外部控制生成缺少 {witness}")
     rejected = (
         ("route", {"output_aliases": {"0": "unknown"}}, "output_aliases"),
@@ -577,7 +605,7 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
                  'divider["valid"].set_output_peer("hclk", divider["bus"]);',
                  'fixed32 = clk_tree_div32::type_id::create("fixed32");',
                  'declared_divider.ratio = 4;'):
-        if line not in tree:
+        if line not in tree and line not in products["configurations.sv"]:
             raise ValueError(f"Project output override changed or lost {line}")
     if "mux_route_c_out_default" not in products["connect.sv"] or "divider_valid_out_default" not in products["connect.sv"]:
         raise ValueError("Project output names lost their observation paths")
@@ -635,6 +663,7 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
     clk_tree_tree tree;
     initial begin
         tree = new();
+        clk_tree_apply_config(tree);
         tree.build(null);
         clk_tree_connect(clock_if, tree);
     end
@@ -695,6 +724,8 @@ def check_extended_kinds(executable: str, work: Path, uvm: Path | None) -> int:
         raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
     output = work / "extended-kinds"
     products = read_output(output)
+    if any(path.startswith("skills/") for path in products):
+        raise ValueError("Template maintenance skills must not become generated products")
     tree = products["node/base/tree.sv"]
     for name, config in nodes.items():
         kind = config["kind"]
@@ -714,7 +745,7 @@ def check_extended_kinds(executable: str, work: Path, uvm: Path | None) -> int:
                       "integer_16.f_div.width = 17;", "integer_16.f_div.offset = 2;",
                       "integer_16.ratio = 131072;", "integer_slice.f_div.width = 8;",
                       "integer_slice.ratio = 128;"):
-        if statement not in tree:
+        if statement not in tree and statement not in products["configurations.sv"]:
             raise ValueError(f"Extended node contract lost {statement}")
     if 'sparse.set_source("1",' in tree:
         raise ValueError("Sparse mux inputs were renumbered")
@@ -762,6 +793,123 @@ endclass
     return len(rejected)
 
 
+def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) -> int:
+    topology = {
+        "osc": {"kind": "source"},
+        "pick": {"kind": "mux2", "source": {"0": "osc", "1": "pll[1]"}},
+        "sparse": {"kind": "mux", "source": {"2": "osc", "5": "pll[1]"}},
+        "cut": {"kind": "div", "source": "pick"},
+        "pll": {"kind": "pll2", "pll_kind": "INNO"},
+        "sink": {"kind": "clk", "source": "cut"},
+        "excluded": {"kind": "clk", "exclude": True},
+    }
+    default = {
+        "osc": {"freq": 24_000_000}, "pick": {"sel": 0}, "sparse": {"sel": 2}, "cut": {"ratio": 2},
+        "pll": {"freq": 96_000_000, "output_config": {"1": {"freq": 48_000_000}}},
+        "sink": {"freq": 12_000_000},
+    }
+    fast = {
+        "osc": {"freq": 24_000_000}, "pick": {"sel": 1}, "sparse": {"sel": 5}, "cut": {"ratio": 4},
+        "pll": {"freq": 192_000_000, "output_config": {"1": {"freq": 96_000_000}}},
+        "sink": {"low_power": True},
+    }
+    settings = {"direct_config": True}
+    data = {"nodes": topology, "configurations": {"": default, "fast": fast}, "settings": settings}
+    name = "configuration-profiles"
+    run = render(executable, work, name, data)
+    if run.returncode:
+        raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+    output = work / name
+    products = read_output(output)
+    if "clk_tree_apply_config(" in products["node/base/tree.sv"] or ".freq =" in products["node/base/tree.sv"]:
+        raise ValueError("The topology constructor must not implicitly apply a profile")
+    functions = products["configurations.sv"]
+    expected = {
+        "apply_config": ('tree.pll["1"].freq = 48000000;', "tree.pick.sel = 0;", "tree.cut.ratio = 2;",
+                         "tree.sink.enabled = 1;", "tree.sink.low_power = 1'b0;"),
+        "apply_config_fast": ('tree.pll["1"].freq = 96000000;', "tree.pick.sel = 1;", "tree.cut.ratio = 4;",
+                              "tree.sink.enabled = -1;", "tree.sink.freq = -1;", "tree.sink.low_power = 1'b1;"),
+    }
+    for function, assignments in expected.items():
+        body = functions.partition(f"void clk_tree_{function}(")[2].partition("endfunction")[0]
+        if not all(assignment in body for assignment in assignments):
+            raise ValueError(f"{function} did not emit its independent target and reset values")
+        if not all(line.strip().startswith("tree.") and line.endswith(";") for line in body.splitlines()[1:]):
+            raise ValueError(f"{function} must contain only assignments")
+    annotated = data | {"nodes": topology | {
+        "osc": topology["osc"] | {"freq": "ignored legacy field"},
+        "cut": topology["cut"] | {"ratio": [3]},
+        "pll": topology["pll"] | {"output_config": {"1": {"freq": "ignored legacy output field"}}},
+    }}
+    run = render(executable, work, "legacy-scenario-fields", annotated)
+    if run.returncode or products != read_output(work / "legacy-scenario-fields"):
+        raise ValueError("Legacy runtime values in nodes must not affect generation")
+    named = render(executable, work, "named-configuration", data | {"configurations": {"fast": fast}})
+    if named.returncode or "clk_tree_apply_config(" in read_output(work / "named-configuration")["configurations.sv"]:
+        raise ValueError("A named-only input must not emit an implicit default configuration")
+
+    if uvm is not None:
+        imports = work / "configuration_imports.sv"
+        imports.write_text("import uvm_pkg::*;\n", encoding="ascii")
+        probe = work / "configuration_smoke.sv"
+        probe.write_text("""module configuration_smoke;
+    clk_tree_tree tree;
+    initial begin
+        tree = new();
+        clk_tree_apply_config(tree);
+        if (tree.cut.ratio != 2 || tree.sink.enabled != 1) $fatal(1, "default");
+        clk_tree_apply_config_fast(tree);
+        if (tree.cut.ratio != 4 || tree.sink.enabled != -1 || tree.sink.freq != -1) $fatal(1, "fast");
+        clk_tree_apply_config(tree);
+        if (tree.cut.ratio != 2 || tree.sink.low_power) $fatal(1, "switch back");
+    end
+endmodule
+""", encoding="ascii")
+        for name in ("all.f", "config.f"):
+            entries = filelist(products, name)
+            if entries.index("configurations.sv") <= entries.index("node/base/tree.sv"):
+                raise ValueError(f"{name}: configuration functions must follow the tree declaration")
+            elaborate(output, uvm, probe, ("configuration_smoke",), imports, filelist_name=name)
+
+    invalid = (
+        ("bad-name", fast, "CONFIG_SUFFIX"),
+        ("fast", fast | {"absent": {"freq": 1}}, "CONFIG_NODE"),
+        ("fast", fast | {"excluded": {"enabled": 0}}, "CONFIG_NODE"),
+        ("fast", fast | {"sink": {"frq": 4}}, "'frq'"),
+        ("fast", fast | {"sink": {"source": "osc"}}, "'source'"),
+        ("fast", fast | {"osc": {"freq": "24000000"}}, "valid integer"),
+        ("fast", fast | {"pll": {"freq": 1, "output_config": {"absent": {"freq": 1}}}}, "CONFIG_OUTPUT"),
+        ("fast", fast | {"cut": {}}, "'ratio'"),
+        ("fast", fast | {"sparse": {"sel": 3}}, "MUX_SEL_MISSING"),
+        ("fast", fast | {"sparse": {"sel": 2, "max_sel": 1}}, "MUX_SEL_MISSING"),
+    )
+    for index, (suffix, patch, diagnostic) in enumerate(invalid):
+        candidate = data | {"configurations": {"": default, suffix: patch}}
+        name = f"bad-configuration-profile-{index}"
+        run = render(executable, work, name, candidate)
+        message = (run.stdout + run.stderr).decode(errors="replace")
+        if run.returncode == 0 or diagnostic not in message or (work / name / "configurations.sv").exists():
+            raise ValueError(f"Invalid profile {suffix!r} was not rejected for {diagnostic!r}: {message}")
+    shared_nodes = {
+        "shared_out": {"kind": "clk_div_with_clken", "source": "osc"},
+        "first": {"kind": "div", "source": "osc", "regs": {"div": "ctrl.div[3:0]", "rst": "ctrl.rst_a"}},
+        "second": {"kind": "div_n", "source": "osc", "regs": {"div": "ctrl.div[3:0]", "rst": "ctrl.rst_b"}},
+    }
+    common = {"shared_out": {"ratio": 2}, "first": {"ratio": 2}, "second": {"ratio": 2}}
+    conflicts = (
+        ({"shared_out": {"ratio": 2, "output_config": {"hclken": {"ratio": 4}}}}, "SHARED_DIV_TARGET"),
+        ({"second": {"ratio": 4}}, "SHARED_REG_TARGET"),
+    )
+    for index, (patch, diagnostic) in enumerate(conflicts):
+        name = f"bad-shared-target-{index}"
+        candidate = {"nodes": topology | shared_nodes, "settings": {"class_regmodel": "regmodel_t"},
+                     "configurations": {"": default | common, "fast": fast | common | patch}}
+        run = render(executable, work, name, candidate)
+        if not run.returncode or diagnostic.encode() not in run.stdout + run.stderr:
+            raise ValueError(f"Conflicting named profile was not rejected with {diagnostic}")
+    return len(invalid) + len(conflicts)
+
+
 def staged_clock_tree() -> bool:
     def paths(*args: str) -> set[str]:
         raw = subprocess.check_output(["git", *args, "-z"], cwd=ROOT)
@@ -803,8 +951,9 @@ def main() -> None:
             uvm = basic_toolchain()
             rejected = check_output_contract(executable, work, basic_uvm=uvm)
             rejected += check_extended_kinds(executable, work, uvm)
+            rejected += check_configuration_profiles(executable, work, uvm)
         print(json.dumps({"passed": True, "profile": "basic", "sv_elaborated": True,
-                          "fixtures": 3, "rejected_controls": rejected}))
+                          "fixtures": 4, "rejected_controls": rejected}))
         return
     results = {}
     with tempfile.TemporaryDirectory(prefix="clock-tree-generation-", dir=workspace) as directory:
@@ -837,7 +986,7 @@ def main() -> None:
             results[name] = read_output(work / name)
             tree = results[name]["node/base/tree.sv"]
             for assignment in ("root.freq = 24000000;", 'outputs_probe["1"].freq = 6000000;', 'sink.enabled = 1;'):
-                if assignment not in tree:
+                if assignment not in results[name]["configurations.sv"]:
                     raise ValueError(f"{name} did not generate {assignment}")
             if any("frequence" in content for file, content in results[name].items()
                    if file.endswith(".sv")):
@@ -852,6 +1001,7 @@ def main() -> None:
         rejected_outputs = check_output_contract(executable, work)
         uvm = os.environ.get("CLOCK_TREE_UVM_SRC")
         rejected_kinds = check_extended_kinds(executable, work, Path(uvm).resolve() if uvm else None)
+        rejected_profiles = check_configuration_profiles(executable, work, Path(uvm).resolve() if uvm else None)
         probe_output = os.environ.get("CLOCK_TREE_PROBE_OUTPUT")
         if probe_output:
             destination = Path(probe_output)
@@ -864,7 +1014,7 @@ def main() -> None:
                       "profiles": {name: len(products) for name, products in results.items()},
                       "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields
                       + rejected_external + rejected_graph + rejected_routing + rejected_controls + rejected_outputs
-                      + rejected_kinds}))
+                      + rejected_kinds + rejected_profiles}))
 
 
 if __name__ == "__main__":

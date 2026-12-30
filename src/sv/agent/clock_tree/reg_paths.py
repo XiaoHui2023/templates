@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, List, Optional
 
 if TYPE_CHECKING:
-    from node.python.base import Tree
+    from node.python.base import Node, Tree
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 _REG_BIT_SUFFIX = re.compile(r"\[(?P<body>[^\]]+)\]$")
@@ -67,6 +68,23 @@ def any_reg_configured(tree: Tree) -> bool:
         node.regs_for_output("") or any(node.output_regs.values())
         for node in tree.nodes_ordered
     )
+
+
+def validate_fixed_register_values(nodes: Iterable[Node]) -> None:
+    """Reject known incompatible targets for the same physical control slice."""
+    fixed: dict[RegPathSpec, tuple[str, int]] = {}
+    for node in nodes:
+        for output in node.output_groups or [""]:
+            config = node.config_for_output(output)
+            for role, path in node.emitted_regs_for_output(output).items():
+                value = config.fixed_register_value(role)
+                if value is None:
+                    continue
+                access = node.sv_access(output)
+                spec = parse_reg_path(path, ctx=access)
+                other, previous = fixed.setdefault(spec, (access, value))
+                if previous != value:
+                    raise ValueError(f"SHARED_REG_TARGET: {other!r} and {access!r} disagree on {path!r}")
 
 
 def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[tuple[str, str]]]:

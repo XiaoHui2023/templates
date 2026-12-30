@@ -2,20 +2,23 @@
 
 tree 保存全部节点，并负责绑定和配置。类名都带 `class_prefix`；默认 tree 类型为 `clk_tree_tree`。
 
-## 配置一次时钟
+## 应用和切换配置
 
 ```systemverilog
 clk_tree_tree tree;
 tree = clk_tree_tree::type_id::create("tree");
+clk_tree_apply_config(tree);
 tree.build(your_regmodel);
+tree.configure();
 
-tree.low_power();
-tree.clk_cpu.enabled = 1;
-tree.clk_cpu.freq = 24000000;
+// 输入定义了 idle 时，可在同一棵树上切换。
+clk_tree_apply_config_idle(tree);
 tree.configure();
 ```
 
-`build` 完成初次随机化，不写寄存器。`low_power` 只改变关闭偏好。`configure` 按当前目标再次随机化，再执行寄存器配置，需要在 task 中调用。全部节点都没有寄存器时，build 不传寄存器对象。
+首次在 `build()` 前调用配置函数。函数只设置目标；`build()` 绑定寄存器并完成首次求解，不写寄存器。`configure()` 按当前目标重新求解并写寄存器，在 task 中调用。无寄存器节点的树用 `build()`。
+
+切换配置不会重建节点、清空外部采样或改动已绑定的寄存器。如果新配置使用外部控制，调用 `configure()` 前先提供该配置需要的当前采样值。
 
 ## 目标与结果
 

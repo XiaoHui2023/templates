@@ -19,6 +19,7 @@ class EthDivConfig(DividerConfig):
     external_ratio: ExternalKey | None = None
     external_scan: ExternalKey | None = None
     register_roles = ("div",)
+    profile_defaults = {"scan_mode": False, "external_ratio": "", "external_scan": ""}
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         if input_keys != {""}:

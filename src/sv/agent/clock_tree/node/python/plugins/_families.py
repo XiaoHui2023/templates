@@ -11,6 +11,7 @@ class SourceConfig(NodePluginConfig):
     """时钟源的频率配置。"""
 
     freq: int | None = Field(default=None, description="输出目标频率，单位为 Hz")
+    profile_defaults = {"freq": 0}
 
 
 class PllConfig(NodePluginConfig):
@@ -18,6 +19,7 @@ class PllConfig(NodePluginConfig):
 
     freq: int | None = Field(default=None, description="输出目标频率，单位为 Hz")
     enabled: int | None = Field(default=None, description="正数打开，零关闭，负数由约束决定")
+    profile_defaults = {"freq": 0, "enabled": -1}
     register_roles: ClassVar[tuple[str, ...]] = ()
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
@@ -45,6 +47,7 @@ class DividerConfig(NodePluginConfig):
 
     ratio: int | None = Field(default=None, description="目标分频比")
     unfix_ratio: bool | None = Field(default=None, description="解除分频比固定约束")
+    profile_defaults = {"ratio": -1, "unfix_ratio": True}
     register_roles: ClassVar[tuple[str, ...]] = ()
     optional_register_roles: ClassVar[tuple[str, ...]] = ()
 
@@ -73,6 +76,7 @@ class InverterConfig(NodePluginConfig):
 
     inverted: bool | None = Field(default=None, description="是否输出反相信号")
     fix_inverted: bool | None = Field(default=None, description="固定为反相状态")
+    profile_defaults = {"inverted": True, "fix_inverted": False, "_fixed_inverted": False}
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查可编程极性或固定反相状态。"""

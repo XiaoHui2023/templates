@@ -1,0 +1,10 @@
+`ifndef {{ (settings.class_prefix ~ "configurations") | upper }}
+`define {{ (settings.class_prefix ~ "configurations") | upper }}
+{% for profile in configuration_profiles %}
+function automatic void {{ settings.class_prefix }}{{ profile.function }}(input {{ settings.class_prefix }}tree tree);
+{%- for access, field, value in profile.assignments %}
+    tree.{{ access }}.{{ field }} = {{ value }};
+{%- endfor %}
+endfunction
+{% endfor %}
+`endif

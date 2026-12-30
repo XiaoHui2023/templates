@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator, model_validator
 
 from node.python.base import Node, Tree
+from node.python.profiles import ConfigurationProfile, compile_configurations
 from node.python.registry import parse_plugin_settings
 from reg_paths import RegBindingRow, analyze_reg_bindings, any_reg_configured
 from schema_error import ERR
@@ -107,6 +108,7 @@ class Models(BaseModel):
 
     settings: Settings = Field(default_factory=Settings)
     nodes: Dict[str, Node] = Field(..., min_length=1)
+    configurations: dict[str, dict[str, dict[str, object]]] = Field(default_factory=lambda: {"": {}}, min_length=1)
 
     def _cached(self, key: str, factory: Callable[[], Any]) -> Any:
         if key not in self._cache:
@@ -138,6 +140,7 @@ class Models(BaseModel):
         tree = self.tree
         if any_reg_configured(tree) and not self.settings.class_regmodel:
             raise ValueError(f"任意节点配置了 {ERR.fields('reg', 'regs')} 时须填写 {ERR.field('settings.class_regmodel')}")
+        self._cache["configuration_profiles"] = compile_configurations(tree, self.configurations)
         self._cache["reg_analysis"] = analyze_reg_bindings(tree)
         return self
 
@@ -152,6 +155,11 @@ class Models(BaseModel):
     @property
     def reg_bindings(self) -> List[RegBindingRow]:
         return self._cache["reg_analysis"][0]
+
+    @computed_field
+    @property
+    def configuration_profiles(self) -> list[ConfigurationProfile]:
+        return self._cache["configuration_profiles"]
 
     @computed_field
     @property

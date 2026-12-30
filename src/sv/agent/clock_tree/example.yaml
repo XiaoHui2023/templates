@@ -1,4 +1,5 @@
 nodes: !include example_nodes.yaml
+configurations: !include example_configurations.yaml
 
 settings:
   class_regmodel: regmodel_t

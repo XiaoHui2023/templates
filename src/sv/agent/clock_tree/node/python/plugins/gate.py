@@ -12,6 +12,7 @@ class GateConfig(NodePluginConfig):
     unfix_open: bool | None = Field(default=None, description="解除通行状态固定约束")
     fix_open: bool | None = Field(default=None, description="固定为打开状态")
     fix_close: bool | None = Field(default=None, description="固定为关闭状态")
+    profile_defaults = {"open": -1, "unfix_open": True, "fix_open": False, "fix_close": False}
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查门控寄存器或固定电平。"""

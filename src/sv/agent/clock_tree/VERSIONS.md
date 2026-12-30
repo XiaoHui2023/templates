@@ -2,7 +2,7 @@
 
 ## 当前设计
 
-输入由settings和nodes组成，节点属性平铺在节点中。exclude只决定是否生成，不表示时钟开关。
+输入由 `settings`、`nodes` 和 `configurations` 组成。迁移时将旧节点中的运行值移入默认配置 `configurations[""]`，首次 `build()` 前调用生成的 `clk_tree_apply_config(tree)`。`exclude` 只决定是否生成节点，不表示时钟开关。
 
 Python与SV节点插件分别显式登记。tree通过基础接口完成配置，sequence按能力选择检查；节点差异不写进公共调度。
 

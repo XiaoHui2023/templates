@@ -1,0 +1,31 @@
+"":
+  xtal: {freq: 24000000}
+  pll_sc0: {freq: 1188000000}
+  gate0: {open: 1}
+  div0: {ratio: 3}
+  clk_cpu: {freq: 396000000, enabled: 1}
+  inv_mux0: {sel: 0}
+  clk_stable: {stable: true}
+  bus_div: {ratio: 3}
+  bus_hclken: {check_duty: false}
+  clk_shared: {freq: 396000000, enabled: 1}
+  dto0: {ratio: 3}
+  clk_dto: {freq: 8000000, check_duty: false}
+  clk_mux: {freq: 1188000000}
+  fixed_mux: {sel: 2}
+  fixed_gate: {open: 1}
+  fixed_div: {ratio: 2}
+  clk_fixed: {freq: 12000000}
+  pad_idle: {freq: 0}
+
+low_power:
+  xtal: {freq: 24000000}
+  pll_sc0: {freq: 1188000000}
+  gate0: {open: 0}
+  clk_cpu: {enabled: 0}
+  clk_shared: {enabled: 0}
+  clk_stable: {stable: true}
+  fixed_mux: {sel: 2}
+  fixed_gate: {open: 1}
+  fixed_div: {ratio: 2}
+  pad_idle: {freq: 0}

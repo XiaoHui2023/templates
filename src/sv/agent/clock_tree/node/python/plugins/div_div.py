@@ -16,6 +16,11 @@ class DivDivConfig(DividerConfig):
         """返回分频字段的 N-1 编码。"""
         return f"({access}._resolved_ratio - 1)" if role == "div" else None
 
+    def fixed_register_value(self, role: str) -> int | None:
+        if role == "div" and self.ratio is not None and self.ratio > 0 and not self.unfix_ratio:
+            return self.ratio - 1
+        return None
+
 
 class DivDivSettings(NodePluginSettings):
     """整数分频器的寄存器与稳定等待设置。"""

@@ -18,7 +18,6 @@ settings:
 nodes:
   osc:
     kind: source
-    freq: 24000000
 
   gate_cpu:
     kind: gate
@@ -29,10 +28,19 @@ nodes:
     kind: clk
     source: gate_cpu
     path: dut.clk_cpu
-    freq: 24000000
+
+configurations:
+  "":
+    osc: {freq: 24000000}
+    gate_cpu: {open: 1}
+    clk_cpu: {freq: 24000000}
+  idle:
+    osc: {freq: 24000000}
+    gate_cpu: {open: 0}
+    clk_cpu: {enabled: 0}
 ```
 
-`source` 描述设计连接，`reg` 指向寄存器模型字段，`path` 指向 RTL 信号。节点填写正频率且没有显式设置 enabled 时，clk 默认开启。
+`nodes` 描述连接；`configurations` 提供运行目标。例子生成 `clk_tree_apply_config(tree)` 和 `clk_tree_apply_config_idle(tree)`，都在 `configurations.sv`。
 
 完整器件与多输入示例保存在 [example.yaml](example.yaml) 和 [example_nodes.yaml](example_nodes.yaml)。
 
@@ -40,7 +48,7 @@ nodes:
 
 1. 按 [输入配置](configuration.md) 填写节点、路径和寄存器字段。
 2. 用下面的命令生成文件。完整验证编译 `all.f`；只配置寄存器时启用 `direct_config`，编译 `config.f`。
-3. 创建 tree 并绑定寄存器，按 [模型](model/README.md) 设置目标、执行配置。
+3. 创建 tree，选择一个配置函数，再调用 `build()`。切换配置时，调用另一个函数后执行 `tree.configure()`。见[调用示例](model/README.md)。
 4. 需要检查时例化接口，按 [接口](top/interface.md) 绑定信号，通过 [组件](component/README.md) 启动检查。
 
 两个 filelist 均用 `-F` 引入，内部相对路径从 filelist 所在目录解析。`config.f` 不包含接口、组件和 sequence，但仍需要 UVM 及用户寄存器模型。
