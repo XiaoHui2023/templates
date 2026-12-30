@@ -12,7 +12,6 @@ from registers.program import (
     slot_param_name,
 )
 
-from node.discovery import InputForm
 from node.validation import normalized_choice
 from pydantic import field_validator
 
@@ -38,6 +37,7 @@ class PllInnoNode(SynthesizedNode):
     frequency_rule = "pll_freq"
     constraint_fields = {"pll_freq": ("freq",), "fixed_freq": ("freq",)}
     output_names = ("0", "1")
+    published_ports = output_names
     reg_keys = frozenset(
         (
             "fbdiv",
@@ -53,7 +53,6 @@ class PllInnoNode(SynthesizedNode):
     formula = (
         "f_out[group] = f_ref * fbdiv // (refdiv * postdiv1[group] * postdiv2[group])"
     )
-    input_forms = (InputForm("pll", "pll_kind", ("inno",)),)
     """Concrete pll_inno node plugin."""
 
     kind: Literal["pll_inno"] = "pll_inno"

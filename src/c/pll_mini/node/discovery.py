@@ -1,41 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from importlib import import_module
-from itertools import combinations
 from pkgutil import iter_modules
-from typing import Any
 
 from pydantic import BaseModel
 
 from .base import NodeBase
-
-
-@dataclass(frozen=True)
-class InputForm:
-    """A plugin-owned spelling and optional discriminator of a node input."""
-
-    kind: str
-    field: str = ""
-    values: tuple[str, ...] = ()
-    default: str = ""
-    defaults: tuple[tuple[str, str], ...] = ()
-    target_kind: str = ""
-
-    def normalize(self, item: dict[str, Any], canonical: str) -> dict | None:
-        if item.get("kind") != self.kind:
-            return None
-        if self.field:
-            value = item.get(self.field, self.default)
-            if not isinstance(value, str) or value.strip().lower() not in self.values:
-                return None
-            return {
-                **dict(self.defaults),
-                **item,
-                "kind": self.target_kind or canonical,
-                self.field: value.strip().lower(),
-            }
-        return {**dict(self.defaults), **item, "kind": self.target_kind or canonical}
 
 
 def discover(
@@ -83,46 +53,4 @@ def discover(
                     f"{module.__name__}: duplicate settings fields {sorted(duplicates)}"
                 )
             settings.append(schema)
-    forms = [
-        (kind, form) for kind, plugin in plugins.items() for form in plugin.input_forms
-    ]
-    known = set(plugins) | {form.kind for _, form in forms}
-    forwards = {}
-    for owner, form in forms:
-        if form.target_kind:
-            if form.target_kind not in known:
-                raise ValueError(f"{owner}: unknown alias target {form.target_kind!r}")
-            forwards.setdefault(form.kind, set()).add(form.target_kind)
-
-    def visit(kind, pending):
-        if kind in pending:
-            raise ValueError(f"plugin input alias cycle: {kind!r}")
-        for target in forwards.get(kind, ()):
-            visit(target, pending | {kind})
-
-    for kind in forwards:
-        visit(kind, set())
-    for (left_kind, left), (right_kind, right) in combinations(forms, 2):
-        if left.kind != right.kind:
-            continue
-        for left_value in left.values or ("",):
-            for right_value in right.values or ("",):
-                if (
-                    left.field
-                    and left.field == right.field
-                    and left_value != right_value
-                ):
-                    continue
-                witness = {"kind": left.kind}
-                if left.field:
-                    witness[left.field] = left_value
-                if right.field:
-                    witness[right.field] = right_value
-                if (
-                    left.normalize(witness, left_kind) is not None
-                    and right.normalize(witness, right_kind) is not None
-                ):
-                    raise ValueError(
-                        f"ambiguous input forms: {left_kind!r}, {right_kind!r}: {witness!r}"
-                    )
     return plugins, tuple(settings)

@@ -25,7 +25,7 @@ nodes:
     freq: 24000000
 
   pad_xtal:
-    kind: source
+    kind: source_pad
     source_kind: pad
     freq: 24000000
 
@@ -37,7 +37,7 @@ nodes:
     reg: blk_mux_ref_src.sel.sel
 
   div_ref:
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: mux_ref_src
     ratio: 1
@@ -71,7 +71,7 @@ nodes:
     reg: blk_gate_ref.en.en
 
   pll_tci:
-    kind: pll
+    kind: pll_tci
     source: gate_ref
     pll_kind: tci
     freq: 48000000
@@ -86,7 +86,7 @@ nodes:
       bwadj: blk_pll_tci.bwadj.bwadj
 
   pll_sc:
-    kind: pll
+    kind: pll_sc
     source: gate_ref
     pll_kind: sc
     freq: 60000000
@@ -103,7 +103,7 @@ nodes:
       fbdiv: blk_pll_sc.div.fbdiv
 
   pll_dw:
-    kind: pll
+    kind: pll_dw
     source: gate_ref
     pll_kind: dw
     freq: 96000000
@@ -123,7 +123,7 @@ nodes:
       enp: blk_pll_dw.enp.enp
 
   pll_inno:
-    kind: pll
+    kind: pll_inno
     source: gate_ref
     pll_kind: inno
     freq: 48000000
@@ -145,7 +145,7 @@ nodes:
     reg: blk_mux_pll_hub.sel.sel
 
   div0:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -154,7 +154,7 @@ nodes:
       div: blk_div0.ctrl.div
 
   div_n0:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: mux_pll_hub
     regs:
@@ -163,7 +163,7 @@ nodes:
       div: blk_div_n0.ctrl.div
 
   div_tci:
-    kind: div
+    kind: div_div
     div_kind: div
     source: mux_pll_hub
     regs:
@@ -172,7 +172,7 @@ nodes:
       div: blk_div_tci.ctrl.div
 
   dto0:
-    kind: div
+    kind: div_dto
     div_kind: dto
     source: src_dto_in
     regs:
@@ -182,7 +182,7 @@ nodes:
       step: blk_dto0.ctrl.step
 
   dto_n0:
-    kind: div
+    kind: div_dto
     div_kind: dto_n
     source: src_dto_n_in
     regs:
@@ -192,7 +192,7 @@ nodes:
       step: blk_dto_n0.ctrl.step
 
   div_hclk:
-    kind: div
+    kind: div_div
     div_kind: div
     source: div0
     regs:
@@ -235,7 +235,7 @@ nodes:
     reg: blk_gate_pad.en.en
 
   div_r_dw:
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: gate_dw
     ratio: 2
@@ -251,12 +251,12 @@ nodes:
     source: div_tci
 
   inv_mux:
-    kind: inv
+    kind: inv_mux
     inv_kind: inv_mux
     source: div_n0
 
   inv_cell:
-    kind: inv
+    kind: inv_cell
     inv_kind: inv_cell
     source: div_r_dw
 
@@ -338,7 +338,7 @@ nodes:
     freq: 1188000000
 
   div_1188:
-    kind: div
+    kind: div_div
     div_kind: div
     source: src_1188m
     regs:
@@ -354,7 +354,7 @@ nodes:
     reg: blk_mux_clk.sel.sel
 
   div_r2:
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: mux_clk
     ratio: 2
@@ -378,7 +378,7 @@ nodes:
     reg: blk_mux_stress_ref.sel.sel
 
   dto_stress_ref:
-    kind: div
+    kind: div_dto
     div_kind: dto
     source: mux_stress_ref
     regs:
@@ -388,7 +388,7 @@ nodes:
       step: blk_dto_stress_ref.ctrl.step
 
   div_stress_ref:
-    kind: div
+    kind: div_div
     div_kind: div
     source: dto_stress_ref
     freq: 1000000
@@ -398,7 +398,7 @@ nodes:
       div: blk_div_stress_ref.ctrl.div
 
   pll_stress_sc:
-    kind: pll
+    kind: pll_sc
     source: div_stress_ref
     pll_kind: sc
     freq: 50000000
@@ -415,7 +415,7 @@ nodes:
       fbdiv: blk_pll_stress_sc.div.fbdiv
 
   div_stress_pll:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_stress_sc
     regs:
@@ -441,7 +441,7 @@ nodes:
     reg: blk_mux_stress_dto_n.sel.sel
 
   dto_n_stress_ref:
-    kind: div
+    kind: div_dto
     div_kind: dto_n
     source: mux_stress_dto_n
     freq: 4000
@@ -452,7 +452,7 @@ nodes:
       step: blk_dto_n_stress_ref.ctrl.step
 
   pll_stress_tci:
-    kind: pll
+    kind: pll_tci
     source: dto_n_stress_ref
     pll_kind: tci
     freq: 48000
@@ -486,7 +486,7 @@ nodes:
     reg: blk_mux_stress_inno_ref.sel.sel
 
   dto_stress_inno:
-    kind: div
+    kind: div_dto
     div_kind: dto
     source: mux_stress_inno_ref
     freq: 12000000
@@ -497,7 +497,7 @@ nodes:
       step: blk_dto_stress_inno.ctrl.step
 
   pll_stress_inno:
-    kind: pll
+    kind: pll_inno
     source: dto_stress_inno
     pll_kind: inno
     freq:
@@ -613,7 +613,7 @@ nodes:
     reg: blk_mux_ms3.sel.sel
 
   div_ms:
-    kind: div
+    kind: div_div
     div_kind: div
     source: mux_ms3
     regs:
@@ -642,7 +642,7 @@ nodes:
     reg: blk_gate_deep.en.en
 
   div_deep_a:
-    kind: div
+    kind: div_div
     div_kind: div
     source: gate_deep
     regs:
@@ -651,7 +651,7 @@ nodes:
       div: blk_div_deep_a.ctrl.div
 
   div_deep_b:
-    kind: div
+    kind: div_div
     div_kind: div
     source: gate_deep
     regs:
@@ -660,7 +660,7 @@ nodes:
       div: blk_div_deep_b.ctrl.div
 
   div_deep_c:
-    kind: div
+    kind: div_div
     div_kind: div
     source: gate_deep
     regs:
@@ -669,7 +669,7 @@ nodes:
       div: blk_div_deep_c.ctrl.div
 
   div_deep_d:
-    kind: div
+    kind: div_div
     div_kind: div
     source: gate_deep
     regs:
@@ -678,7 +678,7 @@ nodes:
       div: blk_div_deep_d.ctrl.div
 
   div_deep_e:
-    kind: div
+    kind: div_div
     div_kind: div
     source: gate_deep
     regs:
@@ -687,7 +687,7 @@ nodes:
       div: blk_div_deep_e.ctrl.div
 
   div_deep_f:
-    kind: div
+    kind: div_div
     div_kind: div
     source: gate_deep
     regs:
@@ -726,7 +726,7 @@ nodes:
     freq: 12000000
 
   div_share:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -865,7 +865,7 @@ nodes:
     reg: blk_gate_hub.en.en
 
   div_hub_a:
-    kind: div
+    kind: div_div
     div_kind: div
     source: gate_shared_hub
     regs:
@@ -874,7 +874,7 @@ nodes:
       div: blk_div_hub_a.ctrl.div
 
   div_hub_b:
-    kind: div
+    kind: div_div
     div_kind: div
     source: gate_shared_hub
     regs:
@@ -883,7 +883,7 @@ nodes:
       div: blk_div_hub_b.ctrl.div
 
   div_hub_c:
-    kind: div
+    kind: div_div
     div_kind: div
     source: gate_shared_hub
     regs:
@@ -909,7 +909,7 @@ nodes:
   # dual_path 压力岛：pll_sc 与 xtal 为锚点；每路独立 div/gate/mux 链，
   # 若错误合并则 8 路 mux 组合 2^8=256 相对独立 8×2 会几何级变慢。
   div_dual_0:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -945,7 +945,7 @@ nodes:
     freq: 30000000
 
   div_dual_1:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -981,7 +981,7 @@ nodes:
     freq: 20000000
 
   div_dual_2:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -1017,7 +1017,7 @@ nodes:
     freq: 15000000
 
   div_dual_3:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -1053,7 +1053,7 @@ nodes:
     freq: 12000000
 
   div_dual_4:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -1089,7 +1089,7 @@ nodes:
     freq: 24000000
 
   div_dual_5:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -1125,7 +1125,7 @@ nodes:
     freq: 30000000
 
   div_dual_6:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -1161,7 +1161,7 @@ nodes:
     freq: 20000000
 
   div_dual_7:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:

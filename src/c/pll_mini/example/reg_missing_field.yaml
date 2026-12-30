@@ -10,7 +10,7 @@ nodes:
     freq: 24000000
 
   div_bad_reg:
-    kind: div
+    kind: div_div
     div_kind: div
     source: xtal
     regs:

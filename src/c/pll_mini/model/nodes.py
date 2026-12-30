@@ -9,12 +9,13 @@ from pydantic import (
     SerializeAsAny,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     computed_field,
     field_validator,
     model_validator,
 )
 from node.base import NodeBase
-from node.registry import PLUGIN_TYPES, normalize_node_item, parse_node
+from node.registry import node_plugin, parse_node
 from model.source_ref import parse_source_endpoint, validate_nodes_source_refs
 from reg_paths import validate_reg_path
 
@@ -50,11 +51,58 @@ def _is_omitted_node(value: Any, *, ctx: str = "nodes") -> bool:
         raise ValueError(f"{ctx}.exclude: expected a boolean value") from exc
 
 
+def _bind_public_ports(nodes, names_by_plugin):
+    """Bind externally named ports to the plugin's channel order."""
+    if not names_by_plugin:
+        return nodes
+    mappings = {}
+    for name, item in nodes.items():
+        if not isinstance(item, dict) or _is_omitted_node(item, ctx=f"nodes[{name!r}]"):
+            continue
+        scope, ports = node_plugin(name, item).output_contract(item)
+        names = names_by_plugin.get(scope)
+        if names is None or not ports:
+            continue
+        if (len(names) != len(ports) or len(set(names)) != len(names)
+                or any(not re.fullmatch(r"[A-Za-z0-9_]+", port) for port in names)):
+            raise ValueError(f"settings.plugin.{scope}.outputs: expected {len(ports)} distinct port names")
+        mappings[name] = dict(zip(names, ports))
+    if not mappings:
+        return nodes
+
+    def bind_source(raw, ctx):
+        if not isinstance(raw, str) or not raw:
+            return raw
+        name, port = parse_source_endpoint(raw, ctx=ctx)
+        if name not in mappings or not port:
+            return raw
+        if port not in mappings[name]:
+            raise ValueError(f"{ctx}: unknown output {port!r}; expected {list(mappings[name])!r}")
+        return f"{name}[{mappings[name][port]}]"
+
+    result = {}
+    for name, item in nodes.items():
+        if isinstance(item, dict) and not _is_omitted_node(item, ctx=f"nodes[{name!r}]"):
+            item = dict(item)
+            ctx = f"nodes[{name!r}]"
+            source = item.get("source")
+            if isinstance(source, dict):
+                item["source"] = {key: bind_source(value, f"{ctx}.source") for key, value in source.items()}
+            elif source is not None:
+                item["source"] = bind_source(source, f"{ctx}.source")
+            if name in mappings:
+                mapping = mappings[name]
+                for field in ("output_config", "output_regs", "freq"):
+                    values = item.get(field)
+                    if isinstance(values, dict):
+                        if values.keys() - mapping.keys():
+                            raise ValueError(f"{ctx}.{field}: expected output names {list(mapping)!r}")
+                        item[field] = {mapping[key]: value for key, value in values.items()}
+        result[name] = item
+    return result
+
+
 def _exclude_unused_ancestors(nodes: dict[str, Any]) -> dict[str, Any]:
-    nodes = {
-        name: normalize_node_item(item) if isinstance(item, dict) else item
-        for name, item in nodes.items()
-    }
     removed = {
         name
         for name, item in nodes.items()
@@ -75,10 +123,7 @@ def _exclude_unused_ancestors(nodes: dict[str, Any]) -> dict[str, Any]:
         elif isinstance(item, dict):
             if name not in removed and "frequence" in item:
                 raise ValueError(f"nodes[{name!r}].frequence: use 'freq' in Hz")
-            kind = item.get("kind")
-            plugin = (
-                PLUGIN_TYPES.get(kind, NodeBase) if isinstance(kind, str) else NodeBase
-            )
+            plugin = node_plugin(name, item)
             refs = plugin.input_refs_from_config(item)
             standalone_initialization[name] = plugin.standalone_initialization
             terminal_demand[name] = plugin.demand_from_config(item)
@@ -107,7 +152,7 @@ def _exclude_unused_ancestors(nodes: dict[str, Any]) -> dict[str, Any]:
         ):
             # An unused terminal may still contain invalid public input fields.
             if isinstance(item, dict):
-                parse_node(name, item, normalized=True)
+                parse_node(name, item)
             removed.add(name)
             passive.append(name)
     # Passive cleanup preserves initialization; explicit exclusion revokes its
@@ -169,7 +214,7 @@ class Tree(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _normalize_nodes_input(cls, data: Any) -> Any:
+    def _normalize_nodes_input(cls, data: Any, info: ValidationInfo) -> Any:
         if not isinstance(data, dict):
             return data
         nodes = data.get("nodes")
@@ -195,6 +240,7 @@ class Tree(BaseModel):
             nodes = as_dict
         if not isinstance(nodes, dict):
             return data
+        nodes = _bind_public_ports(nodes, (info.context or {}).get("output_names", {}))
         nodes = _exclude_unused_ancestors(nodes)
         normalized: dict[str, Any] = {}
         for key, item in nodes.items():
@@ -225,7 +271,7 @@ class Tree(BaseModel):
                 object.__setattr__(item, "_name", key)
                 built[key] = item
                 continue
-            node = parse_node(key, item, normalized=True)
+            node = parse_node(key, item)
             object.__setattr__(node, "_name", key)
             built[key] = node
         return built

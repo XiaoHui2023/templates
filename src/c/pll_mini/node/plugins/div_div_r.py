@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from node.discovery import InputForm
 from node.validation import normalized_choice
 from pydantic import field_validator
 
@@ -17,10 +16,6 @@ class DivFixedNode(QuotientNode):
     reg_keys = frozenset(())
     fixed_required = True
     configured_maximum = None
-    input_forms = (
-        InputForm("div", "div_kind", ("div_r",)),
-        InputForm("div_r", defaults=(("div_kind", "div_r"),), target_kind="div"),
-    )
     """Concrete div_div_r node plugin."""
 
     kind: Literal["div_div_r"] = "div_div_r"

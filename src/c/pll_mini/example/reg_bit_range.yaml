@@ -11,7 +11,7 @@ nodes:
     freq: 24000000
 
   div_bad_slice:
-    kind: div
+    kind: div_div
     div_kind: div
     source: xtal
     regs:

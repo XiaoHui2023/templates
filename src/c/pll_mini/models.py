@@ -40,6 +40,11 @@ _HEADER_REGS_CACHE: dict[_ModelCacheKey, List[Reg]] = {}
 _HEADER_ADDRESS_PLAN_CACHE: dict[_ModelCacheKey, HeaderAddressPlan] = {}
 
 
+class PluginOutputSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outputs: list[str]
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -92,6 +97,7 @@ class Settings(BaseModel):
         ge=0,
         description="寄存器整体偏移地址。",
     )
+    plugin: dict[str, PluginOutputSettings] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_identifiers(self) -> Settings:
@@ -138,7 +144,7 @@ class Models(BaseModel):
 
     @model_validator(mode="after")
     def _build_tree(self) -> Models:
-        tree = Tree(nodes=self.nodes, extra_regs=self.extra_regs)
+        tree = self._parse_tree()
         object.__setattr__(
             self,
             "_tree",
@@ -147,13 +153,19 @@ class Models(BaseModel):
         object.__setattr__(self, "nodes", tree.nodes)
         return self
 
+    def _parse_tree(self) -> Tree:
+        return Tree.model_validate(
+            {"nodes": self.nodes, "extra_regs": self.extra_regs},
+            context={"output_names": {name: config.outputs for name, config in self.settings.plugin.items()}},
+        )
+
     @property
     def tree(self) -> Tree:
         if self._tree is None:
             object.__setattr__(
                 self,
                 "_tree",
-                Tree(nodes=self.nodes, extra_regs=self.extra_regs),
+                self._parse_tree(),
             )
         return self._tree
 

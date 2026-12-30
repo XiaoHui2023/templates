@@ -10,7 +10,6 @@ from registers.program import (
     group_reg_write_templates,
 )
 
-from node.discovery import InputForm
 from node.validation import normalized_choice
 from pydantic import field_validator
 
@@ -47,7 +46,6 @@ class PllScNode(SynthesizedNode):
         )
     )
     formula = "f_out = f_ref * fbdiv // (refdiv * postdiv1 * postdiv2)"
-    input_forms = (InputForm("pll", "pll_kind", ("sc",)),)
     """Concrete pll_sc node plugin."""
 
     kind: Literal["pll_sc"] = "pll_sc"

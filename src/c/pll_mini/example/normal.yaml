@@ -21,12 +21,12 @@ nodes:
     freq: 24000000
 
   pad_xtal:
-    kind: source
+    kind: source_pad
     source_kind: pad
     freq: 24000000
 
   pll_sc:
-    kind: pll
+    kind: pll_sc
     source: xtal
     pll_kind: sc
     freq: 60000000
@@ -43,7 +43,7 @@ nodes:
       fbdiv: blk_pll_sc.div.fbdiv
 
   pll_tci:
-    kind: pll
+    kind: pll_tci
     source: xtal
     pll_kind: tci
     freq: 48000000
@@ -58,7 +58,7 @@ nodes:
       bwadj: blk_pll_tci.bwadj.bwadj
 
   pll_dw:
-    kind: pll
+    kind: pll_dw
     source: xtal
     pll_kind: dw
     freq: 96000000
@@ -78,7 +78,7 @@ nodes:
       enp: blk_pll_dw.enp.enp
 
   pll_inno:
-    kind: pll
+    kind: pll_inno
     source: xtal
     pll_kind: inno
     freq: 48000000
@@ -100,7 +100,7 @@ nodes:
     sel: 0
 
   div0:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:
@@ -109,7 +109,7 @@ nodes:
       div: blk_div0.ctrl.div
 
   div_n0:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: mux_pll_hub
     regs:
@@ -118,7 +118,7 @@ nodes:
       div: blk_div_n0.ctrl.div
 
   div_tci:
-    kind: div
+    kind: div_div
     div_kind: div
     source: mux_pll_hub
     regs:
@@ -137,7 +137,7 @@ nodes:
     freq: 8000
 
   dto0:
-    kind: div
+    kind: div_dto
     div_kind: dto
     source: src_dto_in
     regs:
@@ -147,7 +147,7 @@ nodes:
       step: blk_dto0.ctrl.step
 
   dto_n0:
-    kind: div
+    kind: div_dto
     div_kind: dto_n
     source: src_dto_n_in
     regs:
@@ -157,7 +157,7 @@ nodes:
       step: blk_dto_n0.ctrl.step
 
   div_hclk:
-    kind: div
+    kind: div_div
     div_kind: div
     source: div0
     regs:
@@ -187,7 +187,7 @@ nodes:
     sel: 0
 
   div_ref:
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: mux_ref_src
     ratio: 1
@@ -215,7 +215,7 @@ nodes:
     kind: gate
     source: div0
   div_r_dw:
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: gate_dw
     ratio: 2
@@ -236,12 +236,12 @@ nodes:
     source: div_tci
 
   inv_mux:
-    kind: inv
+    kind: inv_mux
     inv_kind: inv_mux
     source: div_n0
 
   inv_cell:
-    kind: inv
+    kind: inv_cell
     inv_kind: inv_cell
     source: div_r_dw
 
@@ -316,7 +316,7 @@ nodes:
     freq: 24000000
 
   div_dual_0:
-    kind: div
+    kind: div_div
     div_kind: div
     source: pll_sc
     regs:

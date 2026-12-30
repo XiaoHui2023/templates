@@ -10,7 +10,6 @@ from registers.program import (
     slot_param_name,
 )
 
-from node.discovery import InputForm
 from node.validation import normalized_choice
 from pydantic import field_validator
 
@@ -50,7 +49,6 @@ class PllDwNode(SynthesizedNode):
         )
     )
     formula = "f_out = f_ref * fbdiv // (p + 1)"
-    input_forms = (InputForm("pll", "pll_kind", ("dw",)),)
     """Concrete pll_dw node plugin."""
 
     kind: Literal["pll_dw"] = "pll_dw"

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from node.discovery import InputForm
 
 from typing import Any, Literal, Optional
 
@@ -15,7 +14,6 @@ from node.behaviors import TransparentNode
 
 
 class ClkNode(TransparentNode):
-    input_forms = (InputForm("clock"),)
     is_target = True
 
     def frequency_value_is_valid(self, value: int) -> bool:

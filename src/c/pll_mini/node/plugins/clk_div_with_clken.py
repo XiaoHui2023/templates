@@ -16,7 +16,7 @@ class ClkDivWithClkenNode(NodeBase):
     kind: Literal["clk_div_with_clken"] = "clk_div_with_clken"
     source: str = Field(default="", description="上游时钟引用")
     ratio: Literal[2, 3, 4, 6] | None = Field(default=None, description="共用分频比")
-    outputs: list[str] = Field(default_factory=list, description="可省略的固定输出组")
+    published_ports = ("clk_arm_core", "hclk", "hclken")
     reg: str = Field(default="", description="分频编码字段路径")
     regs: dict[str, str] = Field(
         default_factory=dict, description="可选 div、rst、load 字段路径"
@@ -26,12 +26,10 @@ class ClkDivWithClkenNode(NodeBase):
     @property
     def output_groups(self) -> list[str]:
         """返回固定的三个硬件输出。"""
-        return ["clk_arm_core", "hclk", "hclken"]
+        return list(self.published_ports)
 
     @model_validator(mode="after")
     def _validate_controls(self):
-        if self.outputs and self.outputs != self.output_groups:
-            raise ValueError(f"outputs 应为 {self.output_groups}")
         if set(self.regs) - {"div", "rst", "load"}:
             raise ValueError("regs 仅支持 div、rst、load")
         if self.reg and self.regs.get("div") and self.reg != self.regs["div"]:

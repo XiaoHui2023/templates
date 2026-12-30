@@ -12,7 +12,6 @@ from registers.program import (
     slot_param_name,
 )
 
-from node.discovery import InputForm
 from node.validation import normalized_choice
 from pydantic import field_validator
 
@@ -41,7 +40,6 @@ class PllTciNode(SynthesizedNode):
         ("bwadj", "bypass", "clkf", "clkod", "clkr", "lock", "pwrdn", "reset")
     )
     formula = "f_out = f_ref * clkf"
-    input_forms = (InputForm("pll", "pll_kind", ("tci",)),)
     """Concrete pll_tci node plugin."""
 
     kind: Literal["pll_tci"] = "pll_tci"

@@ -18,6 +18,15 @@ from node.base import NodeBase, _validation_node_name
 
 
 class MuxNode(NodeBase):
+    @model_validator(mode="before")
+    @classmethod
+    def _check_external_controls(cls, values):
+        if isinstance(values, dict) and any(
+            values.get(field) is not None for field in ("external_sel", "external_scan", "scan_sel")
+        ):
+            raise ValueError("unsupported_startup: mux cannot sample external or scan controls in pll_mini")
+        return values
+
     constraint_fields = {
         "sel": ("sel", "source"),
         "configured_sel": ("sel", "source"),

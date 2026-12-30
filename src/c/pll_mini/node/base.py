@@ -45,7 +45,17 @@ class NodeBase(BaseModel):
     kind: str = Field(..., min_length=1, description="节点插件名")
 
     constraint_fields: ClassVar[dict[str, tuple[str, ...]]] = {}
-    input_forms: ClassVar[tuple] = ()
+    @classmethod
+    def prepare_input(cls, values, plugins):
+        """Select the validation schema without changing the public kind."""
+        return cls, values
+
+    published_ports: ClassVar[tuple[str, ...]] = ()
+    accepts_output_overrides: ClassVar[bool] = False
+
+    @classmethod
+    def output_contract(cls, values) -> tuple[str, tuple[str, ...]]:
+        return cls.model_fields["kind"].default, cls.published_ports
 
     def constraint_paths(self, rule: str) -> tuple[str, ...]:
         """将插件声明的约束来源转换为输入字段路径。"""

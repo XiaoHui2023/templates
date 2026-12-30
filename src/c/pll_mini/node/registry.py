@@ -1,17 +1,22 @@
 from __future__ import annotations
 
-from typing import Any
+from functools import lru_cache
+from typing import Literal
 
-from pydantic import ValidationError
+from pydantic import ValidationError, create_model
 
 from .base import NodeBase
 from .discovery import discover
 
+@lru_cache(maxsize=None)
+def specialize_schema(kind, backend, outputs):
+    schema = create_model(f"{kind}_{backend.__name__}", __base__=backend,
+                          kind=(Literal[kind], kind))
+    schema.output_names = outputs
+    return schema
+
+
 PLUGIN_TYPES, PLUGIN_SETTINGS = discover(__package__ + ".plugins")
-INPUT_FORMS = {}
-for _canonical, _plugin in PLUGIN_TYPES.items():
-    for _form in _plugin.input_forms:
-        INPUT_FORMS.setdefault(_form.kind, []).append((_canonical, _form))
 
 
 def parse_plugin_settings(values: dict[str, object]) -> dict[str, object]:
@@ -41,27 +46,20 @@ def default_plugin_settings(**common):
     return SimpleNamespace(**parse_plugin_settings({}), **common)
 
 
-def normalize_node_item(item: dict[str, Any]) -> dict[str, Any]:
-    """按注册表转换节点别名，保留显式填写的配置。"""
-    while True:
-        kind = item.get("kind")
-        matches = [
-            (form, result)
-            for canonical, form in (
-                INPUT_FORMS.get(kind, ()) if isinstance(kind, str) else ()
-            )
-            if (result := form.normalize(item, canonical)) is not None
-        ]
-        if not matches:
-            return item
-        if len(matches) > 1:
-            raise ValueError(f"ambiguous plugin input: {item!r}")
-        form, item = matches[0]
-        if not form.target_kind:
-            return item
+def node_plugin(name: str, item: dict) -> type[NodeBase]:
+    if "kind" not in item:
+        raise ValueError(f"missing_kind: nodes[{name!r}].kind is required")
+    kind = item["kind"]
+    plugin = PLUGIN_TYPES.get(kind) if isinstance(kind, str) else None
+    if plugin is None:
+        raise ValueError(f"unknown_kind: nodes[{name!r}].kind={kind!r}: no matching plugin")
+    for field in ("output", "outputs"):
+        if field in item:
+            raise ValueError(f"plugin_owned_outputs: nodes[{name!r}].{field}: output ports belong to the plugin")
+    return plugin
 
 
-def parse_node(name: str, item: object, *, normalized: bool = False) -> NodeBase:
+def parse_node(name: str, item: object) -> NodeBase:
     """通过插件模型校验节点，并保留字段位置。
 
     Args:
@@ -76,19 +74,15 @@ def parse_node(name: str, item: object, *, normalized: bool = False) -> NodeBase
     """
     if not isinstance(item, dict):
         raise ValueError(f"nodes[{name!r}] 应为对象")
-    values = item if normalized else normalize_node_item(item)
-    kind = values.get("kind")
-    node_type = PLUGIN_TYPES.get(kind) if isinstance(kind, str) else None
-    if node_type is None:
-        forms = INPUT_FORMS.get(kind, ()) if isinstance(kind, str) else ()
-        selectors = "; ".join(
-            f"{form.field}={form.values!r}" for _, form in forms if form.field
-        )
-        raise ValueError(
-            f"nodes[{name!r}].kind={kind!r}: 未注册插件；可用插件: {', '.join(sorted(PLUGIN_TYPES))}"
-            + (f"；该输入形式需要 {selectors}" if selectors else "")
-        )
+    node_type = node_plugin(name, item)
+    if not node_type.accepts_output_overrides:
+        for field in ("output_config", "output_regs"):
+            if item.get(field):
+                raise ValueError(f"unsupported_output_override: nodes[{name!r}].{field}")
     try:
+        node_type, values = node_type.prepare_input(item, PLUGIN_TYPES)
+        if values.get("kind") != item["kind"]:
+            raise ValueError("a plugin cannot rewrite kind")
         return node_type.model_validate(values, context={"node_name": name})
     except ValidationError as exc:
         details = []
@@ -100,3 +94,5 @@ def parse_node(name: str, item: object, *, normalized: bool = False) -> NodeBase
                 + f": {error['msg']}"
             )
         raise ValueError("\n".join(details)) from exc
+    except ValueError as exc:
+        raise ValueError(f"nodes[{name!r}]: {exc}") from exc

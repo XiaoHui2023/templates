@@ -83,7 +83,7 @@ settings:
 
 ### Nodes
 
-类型直接使用插件名：`source`、`source_pad`、`pll_tci`、`pll_sc`、`pll_dw`、`pll_inno`、`div_div`、`div_dto`、`div_div_r`、`inv`、`inv_mux`、`inv_cell`、`gate`、`mux`、`cell`、`clk`、`clk_div_with_clken`。原有 family 加子类型的节点写法仍可用；不支持旧 `tree` 外层。
+`kind` 必须与插件名相同。缺少类型报 `missing_kind`，未注册类型报 `unknown_kind`，两者都会指出节点；`exclude: true` 不跳过类型检查。旧 `div` 按器件改为 `div_div`、`div_dto` 或 `div_div_r`；旧 `clock` 改为 `clk`，旧 pad 源改为 `source_pad`，旧反相节点直接填写 `inv_mux` 或 `inv_cell`。
 
 `nodes` 的字典键是节点名，节点体不填写 `name`。节点值为 `null` 或配置 `exclude: true` 时省略；其它节点不能引用被省略的节点。
 
@@ -91,7 +91,7 @@ settings:
 
 | 公共字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `kind` | `str` | | 插件名或兼容的节点类型。 |
+| `kind` | `str` | | 插件名。 |
 | `freq` | `int` | | 频率，单位 Hz；时钟目标省略或填写负值时不限制频率。 |
 | `exclude` | `bool` | `false` | 排除节点。 |
 
@@ -106,8 +106,7 @@ settings:
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `kind` | `str` | `source` | |
-| `source_kind` | `str` | `source` | 取 `source`、`pad`。 |
+| `kind` | `str` | | `source` 或 `source_pad`。 |
 | `freq` | `int` | | 典型频率，单位 Hz；应大于 0。 |
 
 ### Node - pll
@@ -117,7 +116,7 @@ settings:
 | `kind` | `str` | `pll` | |
 | `freq` | `int` | | 典型频率，单位 Hz。 |
 | `source` | `str` | | 参考时钟前级引用；配置 `regs` 时必填。 |
-| `pll_kind` | `str` | | 取 `tci`、`sc`、`dw`、`inno`。`inno` 固定两路输出。 |
+| `pll_kind` | `str` | | `kind: pll` 取 `TCI`、`SC` 或 `DW`。 |
 
 省略 `regs` 时只使用节点给定的频率，不配置此 PLL。填写 `regs` 时必须给齐对应类型的角色。
 
@@ -204,12 +203,11 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `kind` | `str` | `div` | |
-| `div_kind` | `str` | `div` | 取 `div`、`div_n`、`dto`、`dto_n`、`div_r`。 |
+| `kind` | `str` | | `div_div`、`div_dto` 或 `div_div_r`。 |
 | `source` | `str` | | 前级引用。 |
-| `ratio` | `int` | | 固定分频比，不配置寄存器；`div_r` 必填，`dto` 和 `dto_n` 上限为 64。 |
+| `ratio` | `int` | | 固定分频比，不配置寄存器；`div_div_r` 必填，`div_dto` 上限为 64。 |
 | `init_ratio` | `int` | | 可编程初始分频比，不与 `ratio` 共用；同时填写 `regs`。 |
-| `regs` | `dict` | `{}` | 键由 `div_kind` 决定；`div_r` 保持为空。 |
+| `regs` | `dict` | `{}` | 键由插件决定；`div_div_r` 保持为空。 |
 
 #### div / div_n
 
@@ -234,8 +232,7 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `kind` | `str` | `inv` | |
-| `inv_kind` | `str` | `inv` | 取 `inv`、`inv_mux`、`inv_cell`。 |
+| `kind` | `str` | | `inv`、`inv_mux` 或 `inv_cell`。 |
 | `source` | `str` | | 前级引用。 |
 
 ### Node - mux
@@ -261,3 +258,15 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 三个输出为 `clk_arm_core`、`hclk`、`hclken`。核心输出与 `source` 同频；后两路同频，共用分频比 `ratio`，取 2、3、4、6，可省略交给求解器。寄存器编码分别为 0、2、4、8。
 
 `reg` 可指定分频控制字段；或使用 `regs.div` 并可选 `regs.rst`、`regs.load`。`reg` 与 `regs.div` 同时填写时必须相同。引用输出示例：`bus[hclk]`。
+
+### 固定分频与三路选择
+
+`div32` 固定除以 32，只需填写 `source`；不能填写 `ratio`、`init_ratio`、`unfix_ratio` 或绑定寄存器。`eth_div` 接受固定 `ratio: 1..64`；`scan_mode: true` 时直通输入。
+
+`clk_mux_3to3` 接收三个编号输入，输出为 `0`、`1`、`2`。固定 `sel` 或 `scan_sel` 的低到高三组两位分别选择对应输出，编码 0、1、2/3 分别选择输入 0、1、2。不填写寄存器；动态采样和依赖切换等待的配置会报 `unsupported_startup`。
+
+### 双输出 PLL 与端口命名
+
+`pll2` 的 `pll_kind` 取 `INNO` 或 `DW`，默认端口为 `0`、`1`。用 `output_config` 为每路填写 `freq`；共用频率时可只填节点级 `freq`。INNO 可通过 `regs` 与 `output_regs` 绑定公共字段和各路后分频字段，各路填写不同的 `group_id`。DW 双路只接受已配置的固定频率，不生成编程序列。
+
+节点体不填写 `output` 或 `outputs`。用 `settings.plugin.<插件名>.outputs` 按通道顺序改名，不改变通道数和分频关系。双路 PLL 的设置名为 `pll_inno` 或 `pll_dw`；三路节点使用各自的插件名。

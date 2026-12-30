@@ -1,7 +1,7 @@
 ralf: example/pattern.ralf
 nodes:
   DBGTCK:
-    kind: source
+    kind: source_pad
     source_kind: pad
     freq: 50000000
   SYS_counter_pclk_gate_en:
@@ -108,7 +108,7 @@ nodes:
     cell_kind: occ_clk_cell
     source: dvb_adc_clk_gate2
   arm_bist_fa_clk:
-    kind: source
+    kind: source_pad
     source_kind: pad
     freq: 50000000
   audio_cfg_pclk:
@@ -116,7 +116,7 @@ nodes:
     source: audio_cfg_pclk_occ_clk_gxcell
     freq: 148500000
   audio_cfg_pclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: audio_cfg_pclk_gate2
     regs:
@@ -154,7 +154,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: audio_dsp_clk_occ_clk_gxcell
   audio_dsp_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: audio_dsp_clk_gate2
     regs:
@@ -199,7 +199,7 @@ nodes:
     source: audio_lodac_clk_occ_clk_gxcell
     freq: 99000000
   audio_lodac_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: audio_lodac_clk_gate
     regs:
@@ -243,7 +243,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: audio_play_hclk_occ_clk_gxcell
   audio_play_hclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: audio_play_hclk_gate
     regs:
@@ -296,7 +296,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: audio_play_spd0_clk_occ_clk_gxcell
   audio_play_spd0_clk_dto:
-    kind: div
+    kind: div_dto
     div_kind: dto_n
     source: audio_play_spd0_clk_gate0
     regs:
@@ -339,7 +339,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: audio_play_spdi_clk_occ_clk_gxcell
   audio_play_spdi_clk_dto:
-    kind: div
+    kind: div_dto
     div_kind: dto_n
     source: audio_play_spdi_clk_gate0
     regs:
@@ -382,7 +382,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: audio_play_spd2_clk_occ_clk_gxcell
   audio_play_spd2_clk_dto:
-    kind: div
+    kind: div_dto
     div_kind: dto_n
     source: audio_play_spd2_clk_gate0
     regs:
@@ -425,7 +425,7 @@ nodes:
     source: audio_play_srl_clk_occ_clk_gxcell
     freq: 99000000
   audio_play_srl_clk_dto:
-    kind: div
+    kind: div_dto
     div_kind: dto_n
     source: audio_play_srl_clk_gate
     regs:
@@ -460,7 +460,7 @@ nodes:
     source: bus_cfg_pclk_occ_clk_gxcell
     freq: 148500000
   bus_cfg_pclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: bus_cfg_pclk_gate
     regs:
@@ -498,7 +498,7 @@ nodes:
     source: bus_secure_axi_clk_occ_clk_gxcell
     freq: 198000000
   bus_secure_axi_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: bus_secure_axi_clk_gate
     regs:
@@ -532,7 +532,7 @@ nodes:
     source: bus_secure_cfg_hclk_occ_clk_gxcell
     freq: 148500000
   bus_secure_cfg_hclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: bus_secure_cfg_hclk_gate
     regs:
@@ -569,7 +569,7 @@ nodes:
     kind: clk
     source: vpu_axi64_clk_bist_clk_gxcell
   bus_vpu_axi64_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: bus_vpu_axi64_clk_gate
     regs:
@@ -618,7 +618,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: chip_sys_cfg_hclk_occ_clk_gxcell
   chip_sys_cfg_hclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: chip_sys_cfg_hclk_gate2
     regs:
@@ -719,7 +719,7 @@ nodes:
     source: counter_clk_occ_clk_gxcell
     freq: 59400000
   counter_clk_div:
-    kind: div
+    kind: div_div
     source: counter_clk_gate2
     regs:
       rst: blk_counter_clk_div.ctrl.rst
@@ -763,7 +763,7 @@ nodes:
     source: cpu_core_clk_occ_clk_gxcell
     freq: 729600000
   cpu_core_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: cpu_core_clk_gate
     regs:
@@ -816,13 +816,13 @@ nodes:
       '1': cpu_jtag_swclktck_sel1
     reg: blk_cpu_jtag_swclktck_sel0.sel.sel
   cpu_jtag_swclktck_sel1:
-    kind: inv
+    kind: inv_mux
     inv_kind: inv_mux
     source: DBGTCK
   cpu_mbist_clk_occ_clk_gxcell: null
   cpu_pll:
     pll_kind: sc
-    kind: pll
+    kind: pll_sc
     source: clock_start_gxcell
     freq: 729600000
     regs:
@@ -850,7 +850,7 @@ nodes:
     source: cvbs_pixel_clk_bist_clk_cell
   cvbs_pixel_clk_div_r2:
     ratio: 2
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: cvbs_pixel_double_clk_gate2
   cvbs_pixel_clk_occ_bist_clk_gxcell:
@@ -862,7 +862,7 @@ nodes:
     source: cvbs_pixel_double_clk_occ_clk_gxcell
     freq: 27000000
   cvbs_pixel_double_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: cvbs_pixel_double_clk_gate2
     regs:
@@ -926,7 +926,7 @@ nodes:
     cell_kind: occ_clk_cell
     source: ddr_ctrl_clk_gate2
   ddr_hclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: ddr_phy_hclk_gate0
     regs:
@@ -935,7 +935,7 @@ nodes:
       div: blk_ddr_hclk_div.ctrl.div
   ddr_inno_pll:
     pll_kind: inno
-    kind: pll
+    kind: pll_inno
     source: clock_start_gxcell
     freq: 783000000
     regs:
@@ -987,7 +987,7 @@ nodes:
     reg: blk_ddr_phy_clk_sel2.sel.sel
   ddr_phy_div2:
     ratio: 2
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: ddr_phy_clk_sel
   ddr_phy_hclk_gate0:
@@ -1000,7 +1000,7 @@ nodes:
     reg: blk_ddr_port_clk_gate2.en.en
   ddr_sc_pll:
     pll_kind: sc
-    kind: pll
+    kind: pll_sc
     source: clock_start_gxcell
     freq: 783600000
     regs:
@@ -1039,7 +1039,7 @@ nodes:
     cell_kind: occ_clk_cell
     source: dem_clk_h_gate2
   dem_clk_h_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: dem_clk_h_gate0
     regs:
@@ -1077,7 +1077,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: desc_clk_occ_clk_gxcell
   desc_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: desc_clk_gate2
     regs:
@@ -1118,7 +1118,7 @@ nodes:
     source: display_axi64_clk_occ_clk_gxcell
     freq: 396000000
   display_axi64_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: display_axi64_clk_gate
     regs:
@@ -1152,7 +1152,7 @@ nodes:
     source: display_cfg_pclk_occ_clk_gxcell
     freq: 148500000
   display_cfg_pclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: display_cfg_pclk_gate
     regs:
@@ -1183,7 +1183,7 @@ nodes:
     reg: blk_display_cfg_pclk_sel0.sel.sel
   dto_pll:
     pll_kind: sc
-    kind: pll
+    kind: pll_sc
     source: clock_start_gxcell
     freq: 1188000000
     regs:
@@ -1222,7 +1222,7 @@ nodes:
       '1': dvb_adc_clk_sel2
     reg: blk_dvb_adc_clk_sel1.sel.sel
   dvb_adc_clk_sel2:
-    kind: inv
+    kind: inv_mux
     inv_kind: inv_mux
     source: iqadc_clk
   dvb_bus_qos_pclk:
@@ -1237,7 +1237,7 @@ nodes:
     source: dvb_cfg_pclk_occ_clk_gxcell
     freq: 148500000
   dvb_cfg_pclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: dvb_cfg_pclk_gate
     regs:
@@ -1289,7 +1289,7 @@ nodes:
     source: dvb_cpu_jtag_tck_sel8
     reg: blk_dvb_cpu_jtag_tck_gate2.en.en
   dvb_cpu_jtag_tck_pad:
-    kind: source
+    kind: source_pad
     source_kind: pad
     freq: 27000000
   dvb_cpu_jtag_tck_sel8:
@@ -1299,7 +1299,7 @@ nodes:
       '11': dvb_cpu_jtag_tck_sel1
     reg: blk_dvb_cpu_jtag_tck_sel8.sel.sel
   dvb_cpu_jtag_tck_sel1:
-    kind: inv
+    kind: inv_mux
     inv_kind: inv_mux
     source: dvb_cpu_jtag_tck_pad
   dvb_osc:
@@ -1320,7 +1320,7 @@ nodes:
     freq: 27000000
   dvb_pll:
     pll_kind: sc
-    kind: pll
+    kind: pll_sc
     source: clock_start_gxcell
     freq: 1584000000
     regs:
@@ -1355,7 +1355,7 @@ nodes:
     source: dvb_system_aclk_occ_clk_gxcell
     freq: 396000000
   dvb_system_aclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: dvb_system_aclk_gate2
     regs:
@@ -1389,7 +1389,7 @@ nodes:
     source: dvb_ts_scan_clk_occ_clk_gxcell
     freq: 1666060000
   dvb_ts_scan_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: dvb_ts_scan_clk_gate2
     regs:
@@ -1423,7 +1423,7 @@ nodes:
     source: dwi2c0_clk_occ_clk_gxcell
     freq: 99000000
   dwi2c0_clk_div:
-    kind: div
+    kind: div_div
     source: dwi2c0_clk_gate
     regs:
       rst: blk_dwi2c0_clk_div.ctrl.rst
@@ -1459,7 +1459,7 @@ nodes:
     source: dwi2c1_clk_occ_clk_gxcell
     freq: 99000000
   dwi2c1_clk_div:
-    kind: div
+    kind: div_div
     source: dwi2c1_clk_gate
     regs:
       rst: blk_dwi2c1_clk_div.ctrl.rst
@@ -1495,7 +1495,7 @@ nodes:
     source: dwi2c2_clk_occ_clk_gxcell
     freq: 99000000
   dwi2c2_clk_div:
-    kind: div
+    kind: div_div
     source: dwi2c2_clk_gate
     regs:
       rst: blk_dwi2c2_clk_div.ctrl.rst
@@ -1531,7 +1531,7 @@ nodes:
     source: dwi2c3_clk_occ_clk_gxcell
     freq: 99000000
   dwi2c3_clk_div:
-    kind: div
+    kind: div_div
     source: dwi2c3_clk_gate
     regs:
       rst: blk_dwi2c3_clk_div.ctrl.rst
@@ -1570,7 +1570,7 @@ nodes:
     source: eth_mhclk_occ_clk_gxcell
     freq: 297000000
   eth_mhclk_div:
-    kind: div
+    kind: div_div
     source: eth_mhclk_gate
     regs:
       rst: blk_eth_mhclk_div.ctrl.rst
@@ -1600,7 +1600,7 @@ nodes:
     reg: blk_eth_mhclk_sel0.sel.sel
   eth_pll:
     pll_kind: sc
-    kind: pll
+    kind: pll_sc
     source: clock_start_gxcell
     freq: 1356000000
     regs:
@@ -1623,7 +1623,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: fec_clk_occ_clk_gxcell
   fec_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: fec_clk_gate0
     regs:
@@ -1665,7 +1665,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: filter_cpu_clk_occ_clk_cell
   filter_cpu_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: filter_cpu_clk_gate8
     regs:
@@ -1727,7 +1727,7 @@ nodes:
     source: filter_sys_aclk_bist_clk_cell
     freq: 396000000
   filter_system_aclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: filter_system_aclk_gate
     regs:
@@ -1760,7 +1760,7 @@ nodes:
     kind: clk
     source: filter_system_clk_occ_clk_gxcell
   filter_system_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: filter_system_clk_gate
     regs:
@@ -1804,7 +1804,7 @@ nodes:
     source: flashspi_mhclk_occ_clk_gxcell
     freq: 198000000
   flashspi_mhclk_div:
-    kind: div
+    kind: div_div
     source: flashspi_mhclk_gate2
     regs:
       rst: blk_flashspi_mhclk_div.ctrl.rst
@@ -1841,7 +1841,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: ga_sys_clk_occ_clk_gxcell
   ga_sys_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: ga_sys_clk_gate
     regs:
@@ -1882,7 +1882,7 @@ nodes:
     source: gxi2c_clk_occ_clk_gxcell
     freq: 59400000
   gxi2c_clk_div:
-    kind: div
+    kind: div_div
     source: gxi2c_clk_gate2
     regs:
       rst: blk_gxi2c_clk_div.ctrl.rst
@@ -1921,7 +1921,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: hdcp22_ahb_hclk_occ_clk_gxcell
   hdcp22_ahb_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: hdcp22_ahb_clk_gate0
     regs:
@@ -1963,7 +1963,7 @@ nodes:
     source: hdmi_axi64_clk_occ_clk_gxcell
     freq: 396000000
   hdmi_axi64_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: hdmi_axi64_clk_gate
     regs:
@@ -1997,7 +1997,7 @@ nodes:
     source: hdmi_cec_clk_occ_clk_gxcell
     freq: 32768
   hdmi_cec_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: hdmi_cec_clk_gate2
     regs:
@@ -2006,7 +2006,7 @@ nodes:
       div: blk_hdmi_cec_clk_div.ctrl.div
   hdmi_cec_clk_div_r824:
     ratio: 824
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: hdmi_cec_clk_sel0
   hdmi_cec_clk_gate0:
@@ -2054,7 +2054,7 @@ nodes:
     source: hdmi_i2s_bclk_sel0
     reg: blk_hdmi_i2s_bclk_gate2.en.en
   hdmi_i2s_bclk_inv_sel1:
-    kind: inv
+    kind: inv_mux
     inv_kind: inv_mux
     source: audio_play_i2s_bclk
   hdmi_i2s_bclk_occ_clk_gxcell:
@@ -2154,7 +2154,7 @@ nodes:
     source: hdmi_srf_clk_bist_clk_cell
     freq: 27000000
   hdmi_sfr_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: hdmi_sfr_clk_gate
     regs:
@@ -2200,7 +2200,7 @@ nodes:
     source: hdmi_spd_clk_sel0
     reg: blk_hdmi_spd_clk_gate2.en.en
   hdmi_spd_clk_inv_sel1:
-    kind: inv
+    kind: inv_mux
     inv_kind: inv_mux
     source: audio_play_spd_clk
   hdmi_spd_clk_occ_clk_gxcell:
@@ -2260,7 +2260,7 @@ nodes:
     source: ip_adc_clk_gate2
     freq: 198000000
   ip_adc_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: ip_adc_clk_gate0
     regs:
@@ -2310,7 +2310,7 @@ nodes:
     source: nand_mhclk_occ_clk_gxcell
     freq: 360000000
   nand_mhclk_div:
-    kind: div
+    kind: div_div
     source: nand_mhclk_gate2
     regs:
       rst: blk_nand_mhclk_div.ctrl.rst
@@ -2371,7 +2371,7 @@ nodes:
     source: peri_bus_clk_occ_clk_gxcell
     freq: 198000000
   peri_bus_clk_div:
-    kind: div
+    kind: div_div
     source: peri_bus_clk_gate
     regs:
       rst: blk_peri_bus_clk_div.ctrl.rst
@@ -2404,7 +2404,7 @@ nodes:
     source: peri_cfg_hclk_occ_clk_gxcell
     freq: 148500000
   peri_cfg_hclk_div:
-    kind: div
+    kind: div_div
     source: peri_cfg_hclk_gate
     regs:
       rst: blk_peri_cfg_hclk_div.ctrl.rst
@@ -2433,7 +2433,7 @@ nodes:
       '1': peri_cfg_hclk_div
     reg: blk_peri_cfg_hclk_sel0.sel.sel
   pmu_cfg_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: pmu_cfg_gate0
     regs:
@@ -2495,7 +2495,7 @@ nodes:
       '1': rmii_from_pad_clk_sel1
     reg: blk_cmii_from_pad_clk_sel0.sel.sel
   rmii_from_pad_clk_sel1:
-    kind: inv
+    kind: inv_cell
     inv_kind: inv_cell
     source: rmii_pad
   rmii_from_pll_clk:
@@ -2503,7 +2503,7 @@ nodes:
     source: rmii_from_pll_clk_occ_clk_gxcell
     freq: 50000000
   rmii_from_pll_clk_div:
-    kind: div
+    kind: div_div
     source: rmii_from_pll_clk_gate
     regs:
       rst: blk_rmii_from_pll_clk_div.ctrl.rst
@@ -2532,11 +2532,11 @@ nodes:
       '1': rmii_from_pll_clk_sel1
     reg: blk_rmii_from_pll_clk_sel0.sel.sel
   rmii_from_pll_clk_sel1:
-    kind: inv
+    kind: inv_cell
     inv_kind: inv_cell
     source: rmii_from_pll_clk_div
   rmii_pad:
-    kind: source
+    kind: source_pad
     source_kind: pad
     freq: 50000000
   rmii_pad_clk_gate1:
@@ -2551,7 +2551,7 @@ nodes:
     source: sci_clk_occ_clk_gxcell
     freq: 297000000
   sci_clk_dto:
-    kind: div
+    kind: div_dto
     div_kind: dto_n
     source: sci_clk_gate0
     regs:
@@ -2604,7 +2604,7 @@ nodes:
     cell_kind: occ_clk_cell
     source: sdio_bus_clk_gate2
   sdio_bus_clk_div:
-    kind: div
+    kind: div_div
     source: sdio_bus_clk_gate
     regs:
       rst: blk_sdio_bus_clk_div.ctrl.rst
@@ -2633,7 +2633,7 @@ nodes:
     source: sdio_clk_gate2
     freq: 396000000
   sdio_clk_div:
-    kind: div
+    kind: div_div
     source: sdio_clk_gate2
     regs:
       rst: blk_sdio_clk_div.ctrl.rst
@@ -2696,7 +2696,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: secure_clk_occ_clk_gxcell
   secure_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: secure_clk_gate2
     regs:
@@ -2754,7 +2754,7 @@ nodes:
     source: secure_pka_clk_occ_clk_gxcell
     freq: 297000000
   secure_pka_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: secure_pka_clk_gate2
     regs:
@@ -2800,7 +2800,7 @@ nodes:
     source: spi_ssi_clk_occ_clk_gxcell
     freq: 396000000
   spi_ssi_clk_div:
-    kind: div
+    kind: div_div
     source: spi_ssi_clk_gate
     regs:
       rst: blk_spi_ssi_clk_div.ctrl.rst
@@ -2839,7 +2839,7 @@ nodes:
     source: stc_clk_occ_clk_gxcell
     freq: 168060060
   stc_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: stc_clk_gate2
     regs:
@@ -2894,7 +2894,7 @@ nodes:
     source: clk_ts_base_occ_clk_gxcell
     freq: 396000000
   ts_base_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: ts_base_clk_gate0
     regs:
@@ -2927,7 +2927,7 @@ nodes:
     source: tsio_pclk_occ_clk_gxcell
     freq: 148500000
   tsio_pclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: tsio_pclk_gate2
     regs:
@@ -2961,7 +2961,7 @@ nodes:
       '1': tsio_pclk_div
     reg: blk_tsio_pclk_sel0.sel.sel
   tsio_phy_2x_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: tsio_phy_2x_clk_gate2
     regs:
@@ -2970,7 +2970,7 @@ nodes:
       div: blk_tsio_phy_2x_clk_div.ctrl.div
   tsio_phy_2x_clk_div_r2:
     ratio: 2
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: tsio_phy_2x_clk_sel1
   tsio_phy_2x_clk_gate0:
@@ -3011,7 +3011,7 @@ nodes:
     source: tsio_phy_2x_clk_sel1
   tsio_pll:
     pll_kind: sc
-    kind: pll
+    kind: pll_sc
     source: clock_start_gxcell
     freq: 1593600000
     regs:
@@ -3034,7 +3034,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: tsio_sys_clk_gate2
   tsio_sys_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: tsio_sys_clk_gate2
     regs:
@@ -3068,7 +3068,7 @@ nodes:
     source: uart2_clk_occ_clk_gxcell
     freq: 99000000
   uart0_clk_div:
-    kind: div
+    kind: div_div
     source: uart6_clk_gate0
     regs:
       rst: blk_uart0_clk_div.ctrl.rst
@@ -3104,7 +3104,7 @@ nodes:
     source: uart1_clk_occ_clk_gxcell
     freq: 99000000
   uart1_clk_div:
-    kind: div
+    kind: div_div
     source: uart1_clk_gate
     regs:
       rst: blk_uart1_clk_div.ctrl.rst
@@ -3140,7 +3140,7 @@ nodes:
     source: uart2_clk_occ_clk_gxcell
     freq: 99000000
   uart2_clk_div:
-    kind: div
+    kind: div_div
     source: uart2_clk_gate
     regs:
       rst: blk_uart2_clk_div.ctrl.rst
@@ -3187,7 +3187,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: usb_mhclk_occ_clk_gxcell
   usb_mhclk_div:
-    kind: div
+    kind: div_div
     source: usb_mhclk_gate0
     regs:
       rst: blk_usb_mhclk_div.ctrl.rst
@@ -3216,7 +3216,7 @@ nodes:
       '1': usb_mhclk_div
     reg: blk_usb_mhclk_sel6.sel.sel
   usb_phy_refclk_div:
-    kind: div
+    kind: div_div
     source: usb_phy_refclk_gate3
     regs:
       rst: blk_usb_phy_refclk_div.ctrl.rst
@@ -3224,7 +3224,7 @@ nodes:
       div: blk_usb_phy_refclk_div.ctrl.div
   usb_phy_refclk_div_r99:
     ratio: 99
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: usb_phy_refclk_gate
   usb_phy_refclk_gate:
@@ -3260,7 +3260,7 @@ nodes:
     source: vdac_clk_inv_sel
     freq: 27000000
   vdac_clk_inv_sel:
-    kind: inv
+    kind: inv_mux
     inv_kind: inv_mux
     source: cvbs_pixel_double_clk_gate2
   vdec_cfg_clk_occ_clk_gxcell:
@@ -3272,7 +3272,7 @@ nodes:
     source: pclk_occ_clk_gxcell
     freq: 148500000
   vdec_cfg_pclk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: vdec_cfg_pclk_gate
     regs:
@@ -3302,7 +3302,7 @@ nodes:
     source: video_clk_bist_clk_gxcell
     freq: 396000000
   vdec_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: vdec_clk_gate
     regs:
@@ -3310,7 +3310,7 @@ nodes:
       load: blk_vdec_clk_div.ctrl.load
       div: blk_vdec_clk_div.ctrl.div
   vdec_clk_divi:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: vdec_clk_gate11_68
     regs:
@@ -3354,7 +3354,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: vdec_jdec_clk_occ_clk_gxcell
   vdec_jdec_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: vdec_jdec_clk_gate
     regs:
@@ -3396,7 +3396,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: vdec_pp_clk_occ_clk_gxcell
   vdec_pp_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: vdec_pp_clk_gate2
     regs:
@@ -3486,7 +3486,7 @@ nodes:
     cell_kind: bist_clk_cell
     source: vpu_pixel_clk_occ_clk_gxcell
   vpu_pixel_clk_div:
-    kind: div
+    kind: div_div
     div_kind: div_n
     source: vpu_pixel_clk_gate2
     regs:
@@ -3495,7 +3495,7 @@ nodes:
       div: blk_vpu_pixel_clk_div.ctrl.div
   vpu_pixel_clk_div_r2:
     ratio: 2
-    kind: div
+    kind: div_div_r
     div_kind: div_r
     source: vpu_pixel_clk_gate2
   vpu_pixel_clk_gate0:
@@ -3547,7 +3547,7 @@ nodes:
     source: wdt_clk_occ_clk_gxcell
     freq: 59400000
   wdt_clk_div:
-    kind: div
+    kind: div_div
     source: wdt_clk_gate2
     regs:
       rst: blk_wdt_clk_div.ctrl.rst

@@ -86,7 +86,8 @@ def check_divider_load(executable: str, family: Path, work: Path, data: dict) ->
     for load in ((), ("load",)):
         nodes = data["nodes"] | {
             name: {
-                "kind": "div", "div_kind": name, "source": "xtal", "init_ratio": 3,
+                "kind": "div_div" if name == "div" else "div_dto",
+                "source": "xtal", "init_ratio": 3,
                 "regs": {role: f"blk_{name}0.ctrl.{role}" for role in ("rst", *roles, *load)},
             }
             for name, roles in (("div", ("div",)), ("dto", ("bypass", "step")))
@@ -199,13 +200,87 @@ def check_node_input(executable: str, family: Path, work: Path, data: dict) -> i
     return len(cases)
 
 
+def check_clock_plugins(executable: str, family: Path, work: Path, data: dict) -> int:
+    nodes = {
+        "root": {"kind": "source", "freq": 32_000_000},
+        "divider": {"kind": "div32", "source": "root"},
+        "eth": {"kind": "eth_div", "source": "root", "ratio": 8},
+        "scan": {"kind": "eth_div", "source": "root", "scan_mode": True},
+        "pair": {"kind": "pll2", "pll_kind": "DW", "freq": 12_000_000,
+                 "output_config": {"r": {"freq": 24_000_000}}},
+        "route": {"kind": "clk_mux_3to3", "sel": 52,
+                  "source": {"0": "divider", "1": "eth", "2": "pair[p]"}},
+        "single": {"kind": "pll", "pll_kind": "TCI", "freq": 24_000_000},
+    }
+    outputs = {"route[a]": 1_000_000, "route[b]": 4_000_000, "route[c]": 12_000_000,
+               "pair[r]": 24_000_000, "scan": 32_000_000, "single": 24_000_000}
+    for i, (source, freq) in enumerate(outputs.items()):
+        nodes[f"out{i}"] = {"kind": "clk", "source": source, "freq": freq}
+    settings = {"period_tolerance": 0,
+                "plugin": {"pll_dw": {"outputs": ["p", "r"]},
+                           "clk_mux_3to3": {"outputs": ["a", "b", "c"]}}}
+
+    def produce(label, nodes, settings):
+        config = work / f"{label}.json"
+        config.write_text(json.dumps({"ralf": data["ralf"], "nodes": nodes, "settings": settings}), encoding="utf-8")
+        output = work / label
+        status, log = render(executable, family, config, output)
+        return status, log, output / "pll_mini.c"
+
+    status, log, source = produce("clock_plugin_routes", nodes, settings)
+    if status or "REG_BLK_" in source.read_text(encoding="utf-8"):
+        raise ValueError(f"static clock plugins emitted writes or failed: {log}")
+    failures = (
+        ("divider", {"kind": "clock", "exclude": True}, "unknown_kind"),
+        ("divider", {"kind": "div"}, "unknown_kind"),
+        ("divider", {"outputs": None}, "plugin_owned_outputs"),
+        ("divider", {"ratio": 32}, "DIV32_FIXED_RATIO"),
+        ("divider", {"ratio": None}, "DIV32_FIXED_RATIO"),
+        ("divider", {"regs": {"div": "blk_div0.ctrl.div"}}, "DIV32_BINDING"),
+        ("route", {"reg": "blk_div0.ctrl.div"}, "unsupported_startup"),
+        ("eth", {"external_ratio": "mode"}, "unsupported_startup"),
+        ("pair", {"regs": {"p": "blk_div0.ctrl.div"}}, "unsupported_startup"),
+        ("single", {"pll_kind": "INNO"}, "use pll2"),
+        ("out0", {"source": "route[0]"}, "unknown output"),
+        ("out0", {"freq": 1_100_000}, "[solve/unsat]"),
+    )
+    for i, (node, patch, reason) in enumerate(failures):
+        trial = nodes | {node: nodes[node] | patch}
+        status, log, source = produce(f"bad_clock_plugin_{i}", trial, settings)
+        if not status or reason not in log or source.exists():
+            raise ValueError(f"expected {node} to fail with {reason}: {log}")
+    status, log, source = produce("no_clock_kind", nodes | {"unused": {"exclude": True}}, settings)
+    if not status or "missing_kind" not in log or source.exists():
+        raise ValueError(f"missing kind in excluded node was accepted: {log}")
+
+    original = data["nodes"]["xtal"]
+    shared = {role: path for role, path in (
+        ("lock", "blk_pll_inno.lock.lock"), ("pd", "blk_pll_inno.pd.pd"),
+        ("refdiv", "blk_pll_inno.refdiv.refdiv"), ("fbdiv", "blk_pll_inno.fbdiv.fbdiv"),
+    )}
+    inno = {
+        "kind": "pll2", "pll_kind": "INNO", "source": "root", "regs": shared,
+        "output_config": {"0": {"freq": 48_000_000, "group_id": "p"},
+                          "1": {"freq": 24_000_000, "group_id": "r"}},
+        "output_regs": {str(i): {role: f"blk_pll_inno.{role}_{i}.{role}_{i}"
+                                 for role in ("postdiv1", "postdiv2")} for i in range(2)},
+    }
+    inno_nodes = {"root": original, "pair": inno,
+                  "out": {"kind": "clk", "source": "pair[1]", "freq": 24_000_000}}
+    status, log, source = produce("pll2_inno", inno_nodes, {})
+    if status or not all(f"REG_BLK_PLL_INNO_POSTDIV1_{i}_ADDR" in source.read_text(encoding="utf-8")
+                         for i in range(2)):
+        raise ValueError(f"INNO output configuration did not program both field groups: {log}")
+    return len(failures) + 3
+
+
 def check_unsat(executable: str, family: Path, work: Path, data: dict) -> None:
     config = work / "diagnostic.json"
     smt = work / "problem.smt2"
     output = work / "unsat"
     nodes = {
         "xtal": data["nodes"]["xtal"],
-        "div": {"kind": "div", "div_kind": "div", "source": "xtal",
+        "div": {"kind": "div_div", "source": "xtal",
                 "regs": {role: f"blk_div0.ctrl.{role}" for role in ("rst", "load", "div")}},
         "out": {"kind": "clk", "source": "div", "freq": 25000000},
     }
@@ -333,10 +408,12 @@ def main() -> None:
         rejected += check_node_input(executable, family, work, data)
         check_divider_load(executable, family, work, data)
         divider_width_cases = check_divider_width(executable, family, work)
+        clock_plugin_cases = check_clock_plugins(executable, family, work, data)
         check_unsat(executable, family, work, data)
         rejected += 1
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles,
-                      "rejected_controls": rejected, "divider_width_cases": divider_width_cases}))
+                      "rejected_controls": rejected, "divider_width_cases": divider_width_cases,
+                      "clock_plugin_cases": clock_plugin_cases}))
 
 
 if __name__ == "__main__":
