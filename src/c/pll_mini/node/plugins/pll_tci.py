@@ -32,8 +32,6 @@ class PllTciNode(SynthesizedNode):
     function_prefix = "pll_mini_config_pll_"
     configuration_key = "pll_cfg"
     ready_key = "lock"
-    poll_function = "pll_mini_wait_lock"
-    poll_parameter = "lock_mask"
     frequency_rule = "pll_freq"
     constraint_fields = {"pll_freq": ("freq",), "fixed_freq": ("freq",)}
     reg_keys = frozenset(

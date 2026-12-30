@@ -2,10 +2,6 @@
 #define {{ settings.source_guard }}
 
 #include "pll_mini.h"
-{%- if config_plan.code.after_calls %}
-
-#define PLL_MINI_LOCK_POLL_ATTEMPTS {{ settings.lock_poll_attempts }}U
-{%- endif %}
 
 {%- if config_plan.steps %}
 
@@ -28,12 +24,6 @@ int {{ settings.main_fn }}(void)
 {%- for statement in config_plan.code.calls %}
 {{ statement }}
 {%- endfor %}
-{%- if config_plan.code.after_calls %}
-
-{%- for statement in config_plan.code.after_calls %}
-{{ statement }}
-{%- endfor %}
-{%- endif %}
 {%- if config_plan.steps %}
 
     for (i = 0; i < sizeof(pll_mini_config_steps) / sizeof(pll_mini_config_steps[0]); i++) {

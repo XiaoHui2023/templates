@@ -55,7 +55,6 @@ settings:
 | `pll_sc_fbdiv_min` | `int` | `16` | 允许 PLL SC FBDIV 下限。 |
 | `pll_sc_fbdiv_max` | `int` | `84` | 允许 PLL SC FBDIV 上限。 |
 | `solve_timeout_ms` | `int` | | 定向搜索求解超时，毫秒。 |
-| `lock_poll_attempts` | `int` | `10000` | 每个 PLL 最多读取锁定位的次数。 |
 | `debug_consolver_smt_path` | `str` | | 调试用 SMT-LIB 输出路径；相对路径按输入 YAML 所在目录解析。 |
 | `period_tolerance` | `float` | `0.01` | 分频求解相对频率容差。 |
 | `reg_base_offset` | `int` | `0` | 寄存器整体偏移地址。 |
@@ -267,7 +266,7 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 
 ### 双输出 PLL 与端口命名
 
-`pll2` 的 `pll_kind` 取 `INNO` 或 `DW`，默认端口为 `0`、`1`。用 `output_config` 为每路填写 `freq`；共用频率时可只填节点级 `freq`。INNO 可通过 `regs` 与 `output_regs` 绑定公共字段和各路后分频字段，各路填写不同的 `group_id`。DW 双路支持已配置的固定频率，不生成编程序列。
+`pll2` 的 `pll_kind` 取 `INNO` 或 `DW`，默认端口为 `0`、`1`。用 `output_config` 为每路填写 `freq`；共用频率时可只填节点级 `freq`。INNO 可通过 `regs` 与 `output_regs` 绑定公共字段和各路后分频字段，各路填写不同的 `group_id`。DW 使用一套共享的 `regs` 和一个参考时钟，两路共用反馈分频值，分别写入 `p`、`r`。不绑定寄存器时，频率描述已配置的输出。
 
 节点体不填写 `output` 或 `outputs`。用 `settings.plugin.<插件名>.outputs` 按通道顺序改名，不改变通道数和分频关系。双路 PLL 的设置名为 `pll_inno` 或 `pll_dw`；三路节点使用各自的插件名。
 
@@ -284,3 +283,5 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 ### C 配置范围
 
 生成的 C 只包含 PLL 配置和普通寄存器数组。普通设备的配置值进入同一个数组；同一寄存器的字段合并后写一次。上游时钟由平台提前启动，普通节点不生成上游启停、切换等待或读回流程。
+
+`pll_mini_config()` 先写 PLL 寄存器，再写普通寄存器数组；返回 0 只表示已完成写入，不表示 PLL 已锁定。生成的 C 不包含固定延时或锁定轮询，旧的 `lock_poll_attempts` 不再生效。平台在使用输出时钟前统一确认 PLL 已锁定；如果下一级 PLL 只能在参考时钟锁定后配置，平台按依赖分组启动。

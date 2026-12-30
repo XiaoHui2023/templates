@@ -73,7 +73,6 @@ class CodeSections:
 
     definitions: tuple[str, ...] = ()
     calls: tuple[str, ...] = ()
-    after_calls: tuple[str, ...] = ()
     register_macros: tuple[str, ...] = ()
 
 

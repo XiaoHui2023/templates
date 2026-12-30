@@ -158,11 +158,7 @@ class InstancePlan:
     fn_name: str
     addr_args: tuple[str, ...]
     freq_hz: int
-    poll_ready: bool
-    ready_addr_macro: str
-    ready_mask_hex: str
-    poll_function: str
-    poll_parameter: str
+    status_addr_macro: str
 
     @property
     def c_call_args(self) -> str:
@@ -178,54 +174,15 @@ class ProgramBundle:
     def code(self):
         from .plan import CodeSections
 
-        definitions = []
-        after = []
-        polls = {}
-        for inst in self.instances:
-            if inst.poll_ready:
-                polls.setdefault(inst.poll_function, []).append(inst)
-        for name, instances in polls.items():
-            masks = {inst.ready_mask_hex for inst in instances}
-            mask = next(iter(masks)) if len(masks) == 1 else None
-            value = int(mask, 16) if mask else 0
-            fixed = mask if value and value & (value - 1) == 0 else None
-            mask_parameter = instances[0].poll_parameter
-            parameter = "" if fixed else f", unsigned int {mask_parameter}"
-            definitions.append(
-                "\n".join(
-                    (
-                        f"static int {name}(unsigned long addr{parameter})",
-                        "{",
-                        "    unsigned int data;",
-                        "    unsigned int attempt;",
-                        "",
-                        "    for (attempt = 0; attempt < PLL_MINI_LOCK_POLL_ATTEMPTS; attempt++) {",
-                        "        cpu_config_read(&data, addr);",
-                        f"        if ((data & {fixed or mask_parameter}) != 0)",
-                        "            return 0;",
-                        "    }",
-                        "    return -1;",
-                        "}",
-                    )
-                )
-            )
-            after.extend(
-                f"    if ({name}({inst.ready_addr_macro}"
-                + ("" if fixed else f", {inst.ready_mask_hex}")
-                + ") != 0)\n        return -1;"
-                for inst in instances
-            )
-        definitions.extend(fn.c_definition for fn in self.function_plans)
         return CodeSections(
-            definitions=tuple(definitions),
+            definitions=tuple(fn.c_definition for fn in self.function_plans),
             calls=tuple(
                 f"    {inst.fn_name}({inst.c_call_args});" for inst in self.instances
             ),
-            after_calls=tuple(after),
             register_macros=tuple(
                 macro
                 for inst in self.instances
-                for macro in (*inst.addr_args, inst.ready_addr_macro)
+                for macro in (*inst.addr_args, inst.status_addr_macro)
                 if macro
             ),
         )
@@ -551,7 +508,6 @@ def build_program(
             )
         )
         for node in nodes:
-            ready_addr_macro, ready_mask_hex = node.ready_view(index)
             node_slot_specs = unique_slot_specs_in_order(node.slot_specs(index))
             if node_slot_specs != slot_specs:
                 raise ValueError(
@@ -565,11 +521,7 @@ def build_program(
                         node, index, addr_param_slot_ids, slot_specs
                     ),
                     freq_hz=resolved.by_name[node.name].resolved_freq,
-                    poll_ready=True,
-                    poll_function=node.poll_function,
-                    poll_parameter=node.poll_parameter,
-                    ready_addr_macro=ready_addr_macro,
-                    ready_mask_hex=ready_mask_hex,
+                    status_addr_macro=node.status_register(index),
                 )
             )
 

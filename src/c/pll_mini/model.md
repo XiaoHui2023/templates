@@ -2,7 +2,7 @@
 
 ## 插件边界
 
-每个节点的输入字段、别名、设置、约束、公式和寄存器规则集中在 `node/plugins/` 中对应的一个 Python 文件。`node/discovery.py` 发现插件，`node/registry.py` 建立输入索引；新增插件不修改公共类型清单。
+每个节点的输入字段、设置、约束、公式和寄存器规则集中在 `node/plugins/` 中对应的一个 Python 文件。`node/discovery.py` 发现插件，`node/registry.py` 建立输入索引；新增插件不修改公共类型清单。
 
 `node/base.py` 定义接口，`node/behaviors.py` 提供透传和固定源能力，`node/ratio.py` 提供整数比值约束与回放，`node/synthesis.py` 提供参数拟合。公共层使用插件能力，不按节点类型分支。
 
@@ -11,14 +11,17 @@
 | cell | `node/plugins/cell.py` |
 | clk | `node/plugins/clk.py` |
 | clk_div_with_clken | `node/plugins/clk_div_with_clken.py` |
+| clk_mux_3to3 | `node/plugins/clk_mux_3to3.py` |
 | div_div | `node/plugins/div_div.py` |
 | div_dto | `node/plugins/div_dto.py` |
 | div_div_r | `node/plugins/div_div_r.py` |
+| eth_div | `node/plugins/eth_div.py` |
 | gate | `node/plugins/gate.py` |
 | inv | `node/plugins/inv.py` |
 | inv_cell | `node/plugins/inv_cell.py` |
 | inv_mux | `node/plugins/inv_mux.py` |
 | mux | `node/plugins/mux.py` |
+| pll2 | `node/plugins/pll2.py` |
 | pll_dw | `node/plugins/pll_dw.py` |
 | pll_inno | `node/plugins/pll_inno.py` |
 | pll_sc | `node/plugins/pll_sc.py` |
@@ -41,4 +44,4 @@
 
 `frequency_demand_from_config` 声明频率需求，`terminal_demand_from_config` 声明自身动作需求。归一化缓存需求并用工作队列清理空载上游；显式排除优先于独占控制的动作或初值，原本独立初始化由 `standalone_initialization` 声明。
 
-普通字段按地址从零合并，`extra_regs` 覆盖同字段，只有附加字段的地址排在前面。PLL 的阶段顺序、锁定轮询和字段编码由自己的插件声明，不套用普通数组的一次写入规则。
+普通字段按地址从零合并，`extra_regs` 覆盖同字段，只有附加字段的地址排在前面。PLL 插件声明字段编码及写入顺序，不使用普通数组的一次写入规则。生成的 C 不执行固定延时或锁定轮询。

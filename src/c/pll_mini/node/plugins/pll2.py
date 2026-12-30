@@ -49,8 +49,8 @@ class Pll2Node(NodeBase):
         regs = values.get("regs", {})
         if not isinstance(regs, dict):
             raise ValueError("regs must be a mapping of register roles")
-        if variant == "DW" and (regs or groups):
-            raise ValueError("unsupported_startup: programmable DW pll2 requires staged waits not provided by pll_mini")
+        if variant == "DW" and groups:
+            raise ValueError("DW_PLL2_BINDING: use one shared regs mapping instead of output_regs")
         if groups:
             output_regs = [regs | groups.get(port, {}) for port in cls.ports]
             shared = ("lock", "pd", "refdiv", "fbdiv")

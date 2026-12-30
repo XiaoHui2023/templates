@@ -1,4 +1,4 @@
-"""Verify the generated PLL lock limit and public failure return."""
+"""Verify pll_mini generation, register programming and diagnostics."""
 from __future__ import annotations
 
 import hashlib
@@ -249,7 +249,7 @@ def check_clock_plugins(executable: str, family: Path, work: Path, data: dict) -
         ("divider", {"regs": {"div": "blk_div0.ctrl.div"}}, "FIXED_DIVIDER_BINDING"),
         ("route", {"reg": "blk_div0.ctrl.div"}, "six-bit"),
         ("eth", {"external_ratio": "mode"}, "unsupported_startup"),
-        ("pair", {"regs": {"p": "blk_div0.ctrl.div"}}, "unsupported_startup"),
+        ("pair", {"regs": {"p": "blk_div0.ctrl.div"}}, ".source"),
         ("single", {"pll_kind": "INNO"}, "use pll2"),
         ("out0", {"source": "route[0]"}, "unknown output"),
         ("out0", {"freq": 1_100_000}, "[solve/unsat]"),
@@ -358,10 +358,6 @@ block startup {
     register selector @'h1008 { bytes 4; field drive @3 { bits 2; access rw; } }
 }
 """, encoding="utf-8")
-    dw_regs = {key: f"blk_pll_dw.{key}.{key}" for key in (
-        "lock", "fbdiv", "prediv", "reset", "pwron", "shift", "bypass",
-        "divvcor", "r", "p", "divvcop", "enr", "enp",
-    )}
     nodes = {
         "root": {"kind": "source", "freq": 24_000_000},
         "route": {"kind": "clk_mux_3to3", "source": {"0": "root", "1": "gate", "2": "dw[1]"},
@@ -375,7 +371,7 @@ block startup {
         "out1": {"kind": "clk", "source": "selector", "freq": 6_000_000},
         "out2": {"kind": "clk", "source": "route[2]", "freq": 72_000_000},
     }
-    settings = {"period_tolerance": 0, "gate_reg_high_means_open": True, "lock_poll_attempts": 2}
+    settings = {"period_tolerance": 0, "gate_reg_high_means_open": True}
 
     def produce(label, spec):
         config = work / f"{label}.json"
@@ -409,12 +405,71 @@ block startup {
     for label, name, patch, reason in (
         ("narrow_eth", "eth", {"regs": {"div": "startup.eth.drive[4:0]"}}, "six-bit"),
         ("narrow_route", "route", {"regs": {"reg": "startup.route.drive[4:0]"}}, "six-bit"),
-        ("unsupported_dw_sequence", "dw", {"regs": dw_regs}, "unsupported_startup"),
     ):
         status, log, bad = produce(label, nodes | {name: nodes[name] | patch})
         if not status or reason not in log or bad.exists():
             raise ValueError(f"{label}: expected {reason}: {log}")
-    return 5, bool(cc)
+    return 4, bool(cc)
+
+
+def check_dw_pairs(executable: str, family: Path, work: Path, data: dict) -> tuple[int, bool]:
+    roles = {
+        "lock": 1, "fbdiv": 10, "prediv": 5, "reset": 1, "pwron": 1, "shift": 8,
+        "bypass": 1, "divvcor": 4, "r": 3, "p": 3, "divvcop": 4, "enr": 1, "enp": 1,
+    }
+    ralf = work / "dw_pairs.ralf"
+    blocks = []
+    for block, base in (("first", 0x100), ("second", 0x200)):
+        declarations = " ".join(
+            f"register {role} @'h{base + 4 * slot:X} {{ bytes 4; "
+            f"field {role} @0 {{ bits {bits}; access rw; }} }}"
+            for slot, (role, bits) in enumerate(roles.items())
+        )
+        blocks.append(f"block {block} {{ bytes 4; {declarations} }}")
+    ralf.write_text("\n".join(blocks), encoding="ascii")
+    nodes = {"source": {"kind": "source", "freq": 24_000_000}}
+    for block, second_hz in (("first", 72_000_000), ("second", 96_000_000)):
+        nodes[block] = {"kind": "pll2", "pll_kind": "DW", "source": "source",
+                        "freq": {"0": 48_000_000, "1": second_hz},
+                        "regs": {role: f"{block}.{role}.{role}" for role in roles}}
+    nodes["out"] = {"kind": "clk", "source": "second[1]", "freq": 96_000_000}
+
+    def produce(label, spec):
+        config = work / f"{label}.json"
+        config.write_text(json.dumps({"ralf": str(ralf), "nodes": spec,
+                                      "settings": {"period_tolerance": 0}}), encoding="utf-8")
+        output = work / label
+        status, log = render(executable, family, config, output)
+        return status, log, output / "pll_mini.c"
+
+    status, log, source = produce("dw_pairs", nodes)
+    if status:
+        raise ValueError(log)
+    text = source.read_text(encoding="utf-8")
+    if ("pll_mini_config_pll_dw_2(" not in text
+            or "wait_lock" in text or "delay_ns" in text or "LOCK_POLL" in text):
+        raise ValueError("different R targets have to retain their own coefficients without wait code")
+    cc = os.environ.get("CC") or shutil.which("cc")
+    if cc:
+        probe = work / ("dw_pairs_probe.exe" if os.name == "nt" else "dw_pairs_probe")
+        subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-I", str(source.parent),
+                        str(source), str(ROOT / "tools/pll_mini_dw_probe.c"), "-o", str(probe)],
+                       check=True, timeout=20)
+        subprocess.run([str(probe)], check=True, timeout=5)
+    bindings = nodes["first"]["regs"]
+    for label, patch, expected in (
+        ("dw_r_too_narrow", {"freq": {"0": 72_000_000, "1": 48_000_000},
+                            "regs": bindings | {"r": "first.r.r[0]"}}, "[fit]"),
+        ("dw_fb_too_narrow", {"regs": bindings | {"fbdiv": "first.fbdiv.fbdiv[1:0]"}}, "[fit]"),
+        ("dw_zero_tolerance", {"freq": {"0": 3_428_571, "1": 24_000_000},
+                               "regs": bindings | {"fbdiv": "first.fbdiv.fbdiv[0]"}}, "[fit]"),
+        ("dw_overlapping_roles", {"regs": bindings | {"r": bindings["p"]}}, "overlaps"),
+        ("dw_output_regs", {"output_regs": {"0": {"p": bindings["p"]}}}, "DW_PLL2_BINDING"),
+    ):
+        status, log, rejected = produce(label, nodes | {"first": nodes["first"] | patch})
+        if not status or expected not in log or rejected.exists():
+            raise ValueError(f"{label}: expected {expected}: {log}")
+    return 6, bool(cc)
 
 
 def check_unsat(executable: str, family: Path, work: Path, data: dict) -> None:
@@ -527,26 +582,22 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="pll-mini-generation-", dir=workspace) as directory:
         work = Path(directory)
         config = work / "input.json"
-        for label, limit in (("default", None), ("explicit", 3), ("zero", 0), ("larger_than_int", 2**31)):
+        for label, limit in (("default", None), ("legacy_lock_setting", 3)):
             settings = {} if limit is None else {"lock_poll_attempts": limit}
             config.write_text(json.dumps(data | {"settings": settings}), encoding="utf-8")
             output = work / label
             status, log = render(executable, family, config, output)
-            if label in {"zero", "larger_than_int"}:
-                if not status or "ValidationError" not in log or "lock_poll_attempts" not in log:
-                    raise ValueError(f"expected bound error: {log}")
-                rejected += 1
-                continue
             if status:
                 raise ValueError(log)
             source = (output / "pll_mini.c").read_text(encoding="utf-8")
             header = (output / "pll_mini.h").read_text(encoding="utf-8")
-            if (f"#define PLL_MINI_LOCK_POLL_ATTEMPTS {limit or 10000}U" not in source
-                    or "attempt < PLL_MINI_LOCK_POLL_ATTEMPTS" not in source
-                    or 'if (pll_mini_wait_lock(REG_BLK_PLL_SC_STAT_ADDR) != 0)\n        return -1;' not in source
-                    or 'extern int pll_mini_config(void);' not in header):
-                raise ValueError("missing lock budget or public failure path")
-            profiles[label] = {"attempts": limit or 10000}
+            if (any(token in source for token in ("wait_lock", "LOCK_POLL", "delay_ns", "return -1;"))
+                    or "pll_mini_config_pll_sc(" not in source
+                    or "extern int pll_mini_config(void);" not in header):
+                raise ValueError("expected the existing PLL writer and no timing code")
+            if limit is not None and source != (work / "default" / "pll_mini.c").read_text(encoding="utf-8"):
+                raise ValueError("old lock budget changed register-only C output")
+            profiles[label] = {"register_only": True}
         # The suites use distinct inputs and output directories. Node metadata
         # compares against the default profile above, which is already complete.
         args = executable, family, work, data
@@ -555,6 +606,7 @@ def main() -> None:
             clocks = executor.submit(check_clock_plugins, *args)
             extended = executor.submit(check_extended_kinds, *args)
             array = executor.submit(check_startup_array, *args)
+            dw_pairs = executor.submit(check_dw_pairs, *args)
             imports = executor.submit(check_import, *args)
             metadata = executor.submit(check_node_input, *args)
             load = executor.submit(check_divider_load, *args)
@@ -563,6 +615,7 @@ def main() -> None:
             clock_plugin_cases = clocks.result()
             extended_kind_cases = extended.result()
             startup_array_cases, startup_array_runtime = array.result()
+            dw_pair_cases, dw_pair_runtime = dw_pairs.result()
             rejected += imports.result() + metadata.result()
             load.result()
             unsat.result()
@@ -570,7 +623,8 @@ def main() -> None:
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles,
                       "rejected_controls": rejected, "divider_width_cases": divider_width_cases,
                       "clock_plugin_cases": clock_plugin_cases, "extended_kind_cases": extended_kind_cases,
-                      "startup_array_cases": startup_array_cases, "startup_array_runtime": startup_array_runtime}))
+                      "startup_array_cases": startup_array_cases, "startup_array_runtime": startup_array_runtime,
+                      "dw_pair_cases": dw_pair_cases, "dw_pair_runtime": dw_pair_runtime}))
 
 
 if __name__ == "__main__":

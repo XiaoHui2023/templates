@@ -15,7 +15,7 @@ from .base import NodeBase, _coerce_optional_source_field, _validation_node_name
 
 
 class SynthesizedNode(NodeBase):
-    """Fixed output targets with plugin-owned fitting and staged programming."""
+    """Fixed output targets with plugin-owned fitting and register programming."""
 
     is_anchor = True
     independent_outputs = True
@@ -26,8 +26,6 @@ class SynthesizedNode(NodeBase):
     function_prefix: ClassVar[str]
     frequency_rule: ClassVar[str]
     ready_key: ClassVar[str]
-    poll_function: ClassVar[str]
-    poll_parameter: ClassVar[str]
     formula: ClassVar[str]
     source: str = Field("")
     freq: int | dict[str, int] | None = None
@@ -104,7 +102,7 @@ class SynthesizedNode(NodeBase):
                     f"(=> {act(name)} (= {freq(port)} {fixed}))",
                 )
 
-    def fit(self, tree, model, settings):
+    def fit(self, tree, model, settings, index=None):
         from model.arithmetic import freq_tolerance_bounds
         from model.freq_graph import Port, parent_port_for_child, static_port_hz
 
@@ -120,7 +118,7 @@ class SynthesizedNode(NodeBase):
             for group in self.output_groups or [""]
         }
         tolerance = freq_tolerance_bounds(settings.period_tolerance)
-        coefficients = self.search(ref, targets, settings, tolerance)
+        coefficients = self.search_bound(ref, targets, settings, tolerance, index)
         if coefficients is None:
             raise RuntimeError(
                 f"nodes[{self.name!r}] {self.kind}: "
@@ -130,6 +128,9 @@ class SynthesizedNode(NodeBase):
 
     def search(self, ref, targets, settings, tolerance):
         raise NotImplementedError
+
+    def search_bound(self, ref, targets, settings, tolerance, index):
+        return self.search(ref, targets, settings, tolerance)
 
     def diagnose(self, ref, targets, settings, tolerance):
         return (
@@ -194,11 +195,11 @@ class SynthesizedNode(NodeBase):
                 )
         return issues
 
-    def ready_view(self, index):
+    def status_register(self, index):
         ref = index.resolve(
             self.regs[self.ready_key], ctx=f"nodes[{self.name!r}].regs.{self.ready_key}"
         )
-        return ref.reg.addr_macro, f"0x{ref.effective_mask & 0xFFFFFFFF:X}"
+        return ref.reg.addr_macro
 
     def build_plan_group(self, nodes, index, resolved):
         from registers.program import build_program

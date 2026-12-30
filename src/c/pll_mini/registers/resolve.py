@@ -93,7 +93,7 @@ def resolve_tree(
 
     for node in tree.nodes_ordered:
         try:
-            node.fit(tree, model, plugin_settings)
+            node.fit(tree, model, plugin_settings, reg_index)
         except (ValueError, RuntimeError) as exc:
             artifact = failure_artifact("fit_error", exc, node=node.name)
             raise RuntimeError(

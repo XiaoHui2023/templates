@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from fractions import Fraction
 from functools import lru_cache
 
 from model.arithmetic import freq_within_tolerance
@@ -27,8 +28,6 @@ class PllDwNode(SynthesizedNode):
     function_prefix = "pll_mini_config_pll_"
     configuration_key = "pll_cfg"
     ready_key = "lock"
-    poll_function = "pll_mini_wait_lock"
-    poll_parameter = "lock_mask"
     frequency_rule = "pll_freq"
     constraint_fields = {"pll_freq": ("freq",), "fixed_freq": ("freq",)}
     reg_keys = frozenset(
@@ -48,7 +47,7 @@ class PllDwNode(SynthesizedNode):
             "shift",
         )
     )
-    formula = "f_out = f_ref * fbdiv // (p + 1)"
+    formula = "f_out = f_ref * fbdiv / (postdiv_code + 1)"
     """Concrete pll_dw node plugin."""
 
     kind: Literal["pll_dw"] = "pll_dw"
@@ -57,6 +56,21 @@ class PllDwNode(SynthesizedNode):
     def search(self, ref, targets, settings, tolerance):
         lo, hi, den = tolerance
         return search_pll_dw(ref, targets[""], tol_lo=lo, tol_hi=hi, tol_den=den)
+
+    def search_bound(self, ref, targets, settings, tolerance, index):
+        if not self.output_names:
+            return self.search(ref, targets, settings, tolerance)
+        fields = {}
+        used = {}
+        for role, path in self.regs.items():
+            binding = index.resolve(path, ctx=f"nodes[{self.name!r}].regs.{role}")
+            addr, mask = binding.reg.address, binding.effective_mask
+            if used.get(addr, 0) & mask:
+                raise ValueError(f"DW pll2 register role {role!r} overlaps another role")
+            used[addr] = used.get(addr, 0) | mask
+            fields[role] = (1 << binding.effective_width) - 1
+        bounds = (min(fields["fbdiv"], DW_FBDIV_MAX), min(fields["p"], 7), min(fields["r"], 7))
+        return search_dw_pair(ref, targets["0"], targets["1"], bounds, tolerance)
 
     def configuration(self, vars_map):
         return {
@@ -67,7 +81,7 @@ class PllDwNode(SynthesizedNode):
             "shift": 0,
             "bypass": 0,
             "divvcor": 0,
-            "r": 4,
+            "r": vars_map.get("r", 4),
             "p": vars_map["p"],
             "divvcop": 0,
             "enr": 1,
@@ -75,6 +89,9 @@ class PllDwNode(SynthesizedNode):
         }
 
     def actual_frequency(self, ref, values, group):
+        if self.output_names:
+            code = values["r" if group == "1" else "p"]
+            return Fraction(ref * values["fbdiv"], code + 1)
         return pll_dw_actual_hz(ref, values.get("fbdiv", 0), values.get("p", 0))
 
     def slot_specs(self, index):
@@ -162,6 +179,32 @@ def pll_dw_actual_hz(ref_hz: int, fbdiv: int, p: int) -> int:
     if ref_hz <= 0 or fbdiv < 1 or postdiv < 1:
         return 0
     return (ref_hz * fbdiv) // postdiv
+
+
+def search_dw_pair(ref, p_hz, r_hz, bounds, tolerance):
+    """Fit both outputs to one feedback value, without truncating output Hz."""
+    maximum, p_max, r_max = bounds
+    lo, hi, den = tolerance
+    best = None
+    for fbdiv in range(1, maximum + 1):
+        vco = ref * fbdiv
+        codes = []
+        for target, limit in ((p_hz, p_max), (r_hz, r_max)):
+            options = (
+                (Fraction(abs(vco - target * divisor), target * divisor), divisor - 1)
+                for divisor in range(1, limit + 2)
+                if lo * target * divisor <= den * vco <= hi * target * divisor
+            )
+            if (choice := min(options, default=None)) is None:
+                break
+            codes.append(choice)
+        if len(codes) == 2:
+            rank = max(codes[0][0], codes[1][0])
+            if best is None or rank < best[0]:
+                best = (rank, fbdiv, codes[0][1], codes[1][1])
+            if not rank:
+                break
+    return {"fbdiv": best[1], "p": best[2], "r": best[3]} if best is not None else None
 
 
 DW_FBDIV_MIN = 1
