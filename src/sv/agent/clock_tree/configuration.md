@@ -117,7 +117,7 @@ nodes:
 | `mux`、`inv_mux` | `max_sel`、`sel`、`unfix_sel`、`external_sel`、`external_scan`、`scan_sel` |
 | `div_div` | `ratio`、`unfix_ratio` |
 | `div_div_r`、`div_dto` | `ratio`、`unfix_ratio` |
-| `div32` | 固定 32 分频，只需提供 `source`，无需填写 `ratio` |
+| `div32` | 固定 32 分频，填写 `source`，不允许填写 `ratio` 或 `unfix_ratio` |
 | `clk_div_with_clken` | `ratio`、`unfix_ratio`，ratio 为 2、3、4 或 6 |
 | `inv`、`inv_cell` | `inverted`、`fix_inverted` |
 
@@ -159,7 +159,7 @@ nodes:
 | `pll` / `TCI` | `lock`、`bypass`、`pwrdn`、`reset`、`clkod`、`clkf`、`clkr`、`bwadj` | |
 | `pll` / `DW` | `lock`、`fbdiv`、`prediv`、`reset`、`pwron`、`shift`、`bypass`、`divvcor`、`r`、`p`、`divvcop`、`enr`、`enp` | |
 
-`div_div_r` 和 `div32` 不支持寄存器。硬件固定 32 分频时，直接写 `kind: div32` 和 `source: upstream`；`ratio` 省略或填写 `32`，不得设置 `unfix_ratio: true`。以前在 `kind_aliases` 中自行映射 `div32` 的项目需要删除该别名，改用内置类型。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
+`div_div_r` 和 `div32` 不支持寄存器。通用的 `div_div_r` 用 `ratio` 描述硬件的固定分频比。`div32` 的分频比由 `kind` 决定，只写 `kind: div32` 和 `source: upstream` 即可；即使是 `ratio: 32` 或 `unfix_ratio: false` 也不允许填写。以前在 `kind_aliases` 中自行映射 `div32` 的项目需要删除该别名，并删除节点上的 `ratio` 和 `unfix_ratio`。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
 
 ## 插件设置
 

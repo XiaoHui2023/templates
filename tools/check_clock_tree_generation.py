@@ -571,7 +571,7 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
     custom = nodes | {
         "mux": mux | {"out_paths": {"route_c": "dut.route_c"}},
         "divider": divider | {"out_paths": {"valid": "dut.valid"}},
-        "fixed32": nodes["fixed32"] | {"ratio": 32, "unfix_ratio": False},
+        "declared_divider": {"kind": "div_div_r", "source": "xtal", "ratio": 4},
         "sink": nodes["sink"] | {"source": "other[route_c]"},
         "enable": nodes["enable"] | {"source": "divider[valid]"},
     }
@@ -586,15 +586,16 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
                  'enable.set_source("", divider["valid"]);',
                  'divider["valid"].output_name = "hclken";',
                  'divider["valid"].set_output_peer("hclk", divider["bus"]);',
-                 'fixed32.ratio = 32;', "fixed32.unfix_ratio = 1'b0;"):
+                 'fixed32.ratio = 32;', "fixed32.unfix_ratio = 1'b0;",
+                 'declared_divider.ratio = 4;'):
         if line not in tree:
             raise ValueError(f"Project output override changed or lost {line}")
     if "mux_route_c_out_default" not in products["connect.sv"] or "divider_valid_out_default" not in products["connect.sv"]:
         raise ValueError("Project output names lost their observation paths")
 
     fixed_rejected = (
-        ({"ratio": 16}, "Input should be 32"),
-        ({"unfix_ratio": True}, "unfix_ratio"),
+        *(({"ratio": value}, "DIV32_FIXED_RATIO") for value in (32, 16, None)),
+        *(({"unfix_ratio": value}, "DIV32_FIXED_RATIO") for value in (False, True)),
         ({"regs": {"div": "ctrl.div"}}, "不支持寄存器字段"),
     )
     rejected = (
