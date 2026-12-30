@@ -680,13 +680,15 @@ def check_extended_kinds(executable: str, work: Path, uvm: Path | None) -> int:
                   "regs": {"rst": "dto.rst", "bypass": "dto.bypass", "step": "dto.step"}},
         "div": {"source": "refclk", "ratio": 8, "regs": {"rst": "narrow.rst", "div": "narrow.div"}},
         "div_n": {"source": "refclk", "ratio": 8, "regs": {"rst": "other.rst", "div": "other.div"}},
-        "div_n16": {"source": "refclk", "ratio": 65_536,
-                    "regs": {"rst": "wide.rst", "div": "wide.div[17:2]", "load": "wide.load"}},
+        "div_n16": {"source": "refclk", "ratio": 131_072,
+                    "regs": {"rst": "wide.rst", "div": "wide.div[18:2]", "load": "wide.load"}},
         **{kind: {"source": "refclk"} for kind in fixed},
     }
     names = ("endpoint", "pad", "occ", "sw", "single", "sparse", "dto_variant",
              "integer_a", "integer_b", "integer_16", "two", "three", "thirtytwo", "long_div")
     nodes = {name: {"kind": kind} | config for name, (kind, config) in zip(names, leaves.items(), strict=True)}
+    nodes["integer_slice"] = {"kind": "div_n16", "source": "refclk", "ratio": 128,
+                              "regs": {"rst": "byte_ctrl.rst", "div": "byte_ctrl.div[7:0]"}}
     settings = {"class_regmodel": "extended_ral", "direct_config": True}
     run = render(executable, work, "extended-kinds", {"settings": settings, "nodes": {"refclk": upstream} | nodes})
     if run.returncode:
@@ -709,17 +711,18 @@ def check_extended_kinds(executable: str, work: Path, uvm: Path | None) -> int:
         if statement not in fixed_base:
             raise ValueError(f"Fixed divider behavior lost {statement}")
     for statement in ('sparse.set_source("2", two);', 'sparse.set_source("3", three);',
-                      "integer_16.f_div.width = 16;", "integer_16.f_div.offset = 2;",
-                      "integer_16.ratio = 65536;"):
+                      "integer_16.f_div.width = 17;", "integer_16.f_div.offset = 2;",
+                      "integer_16.ratio = 131072;", "integer_slice.f_div.width = 8;",
+                      "integer_slice.ratio = 128;"):
         if statement not in tree:
             raise ValueError(f"Extended node contract lost {statement}")
     if 'sparse.set_source("1",' in tree:
         raise ValueError("Sparse mux inputs were renumbered")
-    width_hook = products["node/plugin/div_n16.sv"].partition("function void post_register_bind();")[2]
-    measured, checked, bound = (width_hook.find(statement) for statement in
-                                ("f_div.effective_width()", "width != DIV_WIDTH", "super.post_register_bind();"))
-    if not 0 <= measured < checked < bound:
-        raise ValueError("div_n16 must check the effective RAL width before the inherited bind hook")
+    for kind in ("div", "div_n", "div_n16"):
+        implementation = products[f"node/plugin/{kind}.sv"]
+        if ("extends clk_tree_div_div;" not in implementation
+                or "post_register_bind" in implementation or "constraint " in implementation):
+            raise ValueError(f"{kind} must inherit the shared dynamic-width behavior")
 
     if uvm is not None:
         ral = work / "extended_ral.sv"
@@ -728,7 +731,7 @@ class extended_div_controls;
     uvm_reg_field rst, div, load, bypass, step;
 endclass
 class extended_ral extends uvm_reg_block;
-    extended_div_controls narrow, other, wide, dto;
+    extended_div_controls narrow, other, wide, byte_ctrl, dto;
     function new();
         super.new("extended_ral");
     endfunction
@@ -745,8 +748,6 @@ endclass
         ("sparse", {"sel": 1}, "MUX_SEL_MISSING"),
         ("sparse", {"source": {"0": "refclk", "4": "refclk"}}, "MUX_SOURCE_KEYS"),
         ("pad", {"source": "refclk"}, "PAD_SOURCE_UPSTREAM"),
-        ("integer_16", {"ratio": 65_537}, "65536"),
-        ("integer_16", {"regs": {"rst": "wide.rst", "div": "wide.div[14:0]"}}, "DIV_N16_WIDTH"),
         ("two", {"ratio": 2}, "FIXED_DIVIDER_RATIO"),
         ("three", {"unfix_ratio": False}, "FIXED_DIVIDER_RATIO"),
         ("long_div", {"regs": {"div": "wide.div"}}, "不支持寄存器字段"),

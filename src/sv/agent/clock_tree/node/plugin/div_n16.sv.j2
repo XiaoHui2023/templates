@@ -4,27 +4,11 @@
 class {{ settings.class_prefix }}div_n16 extends {{ settings.class_prefix }}div_div;
     `uvm_object_utils({{ settings.class_prefix }}div_n16)
 
-    localparam int DIV_WIDTH = 16;
-    constraint cst_div_n16 { _resolved_ratio <= (1 << DIV_WIDTH); }
-
     function new(string name = "");
         super.new(name);
         kind = "div_n16";
     endfunction
 
-    virtual function void post_register_bind();
-        int width;
-        if (!_hardwired) begin
-            width = f_div.effective_width();
-            if (width != DIV_WIDTH) begin
-                `uvm_fatal("CLK_TREE", $sformatf(
-                    "%s: div_n16 requires a %0d-bit div field; got %0d",
-                    get_name(), DIV_WIDTH, width))
-                return;
-            end
-        end
-        super.post_register_bind();
-    endfunction
 endclass
 
 `endif

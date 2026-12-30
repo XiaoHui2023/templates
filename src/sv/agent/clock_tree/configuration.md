@@ -159,7 +159,7 @@ nodes:
 | `pll` / `TCI` | `lock`、`bypass`、`pwrdn`、`reset`、`clkod`、`clkf`、`clkr`、`bwadj` | |
 | `pll` / `DW` | `lock`、`fbdiv`、`prediv`、`reset`、`pwron`、`shift`、`bypass`、`divvcor`、`r`、`p`、`divvcop`、`enr`、`enp` | |
 
-`div` 和 `div_n` 按同一整数分频契约工作，向 `div` 字段写入分频比减一。普通整数分频器从绑定的字段或切片读取位宽；`div_n16` 支持分频比 1 到 65536，绑定寄存器时要求有效位宽恰好为 16 位。`dto_n` 使用 `div_dto` 的步进编码、旁路和可选 `load` 控制。两组分别沿用 `settings.plugin.div_div`、`settings.plugin.div_dto`。
+`div`、`div_n` 和 `div_n16` 都向 `div` 字段写入分频比减一。绑定寄存器时按实际字段或切片的有效位宽计算上限：宽度为 N 位时，最大分频比为 2 的 N 次方。公共整数分频实现支持 1 到 30 位，`div_n16` 的名称不要求字段是 16 位。`dto_n` 使用 `div_dto` 的步进编码、旁路和可选 `load` 控制。两组分别沿用 `settings.plugin.div_div`、`settings.plugin.div_dto`。
 
 `div_div_r` 不支持寄存器，用 `ratio` 描述硬件的固定分频比。`div2`、`div3`、`div32`、`div824` 的分频比由插件固定，连 `ratio` 和 `unfix_ratio` 都不填写。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
 
