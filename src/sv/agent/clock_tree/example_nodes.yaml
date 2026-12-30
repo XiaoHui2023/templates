@@ -180,7 +180,6 @@ clk_fixed:
   path: dut.clk_fixed
 
 pad_idle:
-  expected_activity: static
   kind: source_pad
   out_path: dut.pad_idle
 

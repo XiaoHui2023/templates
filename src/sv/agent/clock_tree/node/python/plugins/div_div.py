@@ -17,7 +17,7 @@ class DivDivConfig(DividerConfig):
         return f"({access}._resolved_ratio - 1)" if role == "div" else None
 
     def fixed_register_value(self, role: str) -> int | None:
-        if role == "div" and self.ratio is not None and self.ratio > 0 and not self.unfix_ratio:
+        if role == "div" and self.ratio is not None and self.ratio > 0:
             return self.ratio - 1
         return None
 

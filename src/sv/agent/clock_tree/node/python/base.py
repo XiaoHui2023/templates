@@ -3,14 +3,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, ValidationInfo, computed_field, field_validator, model_validator
 
 from schema_error import ERR
 
 from .config import NodePluginConfig
-from .registry import parse_plugin_config, plugin_for_kind
+from .registry import parse_plugin_config, plugin_for_kind, reject_retired_fields
 
 _SV_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 _PORT_KEY = re.compile(r"^[A-Za-z0-9_]+$")
@@ -111,9 +111,6 @@ class Node(BaseModel):
 
     kind: str = Field(..., min_length=1, description="对应的 SystemVerilog 节点插件名")
     exclude: bool = Field(default=False, description="排除该节点，不生成实例、接口和寄存器绑定")
-    expected_activity: Literal["auto", "static", "toggling"] = Field(
-        default="auto", description="连线检查时预期的原生输出活动"
-    )
     source: SourceValue = Field(default=None, description="默认或具名上游节点引用")
     output_aliases: Dict[str, str] = Field(default_factory=dict, description="上游输出引用别名到正式输出组")
     path: Optional[str] = Field(default=None, description="无功能端点的观测路径")
@@ -170,6 +167,7 @@ class Node(BaseModel):
             return handler(values)
         if {"outputs", "output"} & values.keys():
             raise ValueError("node 'outputs'/'output' are not allowed; use 'settings.plugin.<plugin>.outputs'")
+        reject_retired_fields(values)
         # Only plugin-owned structural fields may affect the topology.
         node = handler({key: value for key, value in values.items() if key != "output_config"})
         config_type = plugin_for_kind(node.kind).configuration_type(values)
@@ -178,6 +176,7 @@ class Node(BaseModel):
         if isinstance(raw_outputs, dict):
             for output, fields in raw_outputs.items():
                 if isinstance(fields, dict):
+                    reject_retired_fields(fields, f"output_config.{output}.")
                     structural = {key: fields[key] for key in config_type.topology_fields if key in fields}
                     if structural:
                         if not isinstance(output, str):
@@ -281,10 +280,6 @@ class Node(BaseModel):
         return {output: self.sv_access(output) for output in self.output_groups or [""]}
 
     @computed_field
-    @property
-    def has_expected_activity(self) -> bool:
-        return "expected_activity" in self.model_fields_set
-
     @computed_field
     @property
     def output_groups(self) -> List[str]:

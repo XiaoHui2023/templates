@@ -9,6 +9,7 @@ class {{ settings.class_prefix }}polarity_base extends {{ settings.class_prefix 
 
     rand bit inverted;
     bit fix_inverted;
+    int _configured_inverted = -1;
     bit _hardwired;
     bit _fixed_inverted;
     {{ settings.class_prefix }}reg f_reg;
@@ -29,6 +30,7 @@ class {{ settings.class_prefix }}polarity_base extends {{ settings.class_prefix 
 
     constraint cst_inv {
         fix_inverted -> inverted;
+        _configured_inverted >= 0 -> inverted == (_configured_inverted != 0);
         _hardwired -> inverted == _fixed_inverted;
     }
 

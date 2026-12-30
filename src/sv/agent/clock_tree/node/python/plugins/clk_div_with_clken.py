@@ -23,13 +23,12 @@ class ClkDivWithClkenConfig(DividerConfig):
     output_ports = OUTPUTS
     register_roles = ("div",)
     optional_register_roles = ("rst", "load")
-    profile_defaults = {"unfix_ratio": False}
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         targets = set()
         for output in node.outputs:
             config = cast(ClkDivWithClkenConfig, node.config_for_output(output))
-            if config.ratio is not None and not config.unfix_ratio:
+            if config.ratio is not None:
                 targets.add(config.ratio)
         if len(targets) > 1:
             raise ValueError("SHARED_DIV_TARGET: all outputs share one divider ratio")

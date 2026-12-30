@@ -20,11 +20,10 @@ class ClkMux3To3Settings(OutputSettings):
 class ClkMux3To3Config(NodePluginConfig):
     output_ports = OUTPUTS
     sel: int | None = Field(default=None, ge=0, le=63)
-    unfix_sel: bool | None = None
     scan_sel: int | None = Field(default=None, ge=0, le=63)
     external_sel: ExternalKey | None = None
     external_scan: ExternalKey | None = None
-    profile_defaults = {"sel": -1, "unfix_sel": False, "scan_sel": -1,
+    profile_defaults = {"sel": -1, "scan_sel": -1,
                         "external_sel": "", "external_scan": ""}
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
@@ -34,8 +33,8 @@ class ClkMux3To3Config(NodePluginConfig):
             raise ValueError("'clk_mux_3to3' selector and register are shared, not per-output")
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
-        if self.external_sel is not None and (registers or self.sel is not None or self.unfix_sel):
-            raise ValueError("'external_sel' cannot be combined with 'sel', 'unfix_sel' or a register")
+        if self.external_sel is not None and (registers or self.sel is not None):
+            raise ValueError("'external_sel' cannot be combined with 'sel' or a register")
         if self.external_scan is not None and self.scan_sel is None:
             raise ValueError("'external_scan' requires 'scan_sel'")
         scan_only = self.scan_sel is not None and self.external_scan is None
@@ -43,7 +42,7 @@ class ClkMux3To3Config(NodePluginConfig):
             require_registers(registers, ("reg",))
             if scan_only:
                 raise ValueError("'scan_sel' describes an external scan scenario; omit the programming binding")
-        elif (self.sel is None and self.external_sel is None and not scan_only) or self.unfix_sel:
+        elif self.sel is None and self.external_sel is None and not scan_only:
             raise ValueError("provide fixed 'sel' or 'scan_sel', or bind 'reg'")
         if scan_only and (self.sel is not None or self.external_sel is not None):
             raise ValueError("'sel' and 'scan_sel' describe different scenarios")

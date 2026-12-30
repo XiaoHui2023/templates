@@ -93,10 +93,9 @@ def input_with_configuration(data: dict) -> dict:
     """Convert compact single-case fixtures to the same public input as real projects."""
     if "configurations" in data or "nodes" not in data:
         return data
-    runtime = {"freq", "enabled", "low_power", "stable", "check_duty", "unfix_freq", "unfix_enabled",
-               "ratio", "unfix_ratio", "open", "unfix_open", "fix_open", "fix_close", "max_sel", "sel",
-               "unfix_sel", "external_sel", "external_scan", "scan_sel", "scan_mode", "external_ratio",
-               "inverted", "fix_inverted", "frequence", "unfix_frequence"}
+    runtime = {"freq", "enabled", "low_power", "stable", "check_duty", "ratio", "open", "max_sel", "sel",
+               "external_sel", "external_scan", "scan_sel", "scan_mode", "external_ratio", "inverted",
+               "frequence", "unfix_frequence"}
     topology, configuration = {}, {}
     for name, node in data["nodes"].items():
         topology[name] = {key: value for key, value in node.items() if key not in runtime | {"output_config"}}
@@ -175,7 +174,7 @@ def check_node_fields(executable: str, work: Path, data: dict, expected: dict[st
         (("freq", "integer"), {"freq": "invalid"}),
         (("'frequence'", "已停用", "'freq'"), {"frequence": 12_000_000}),
         (("'frequence'", "已停用", "'freq'"), {"freq": 12_000_000, "frequence": 12_000_000}),
-        (("'unfix_frequence'", "已停用", "'unfix_freq'"), {"unfix_frequence": True}),
+        (("'unfix_frequence'", "已停用", "'freq'"), {"unfix_frequence": True}),
         (("'frequence'", "已停用", "'freq'"),
          {"output_config": {"1": {"frequence": 12_000_000}}}),
         ((".path",), {"path": ["dut", "clk"]}),
@@ -242,7 +241,7 @@ def check_external_graph(executable: str, work: Path) -> int:
         ("source", nodes | {"cpu/leaf": sink | {"source": "ref/axi[missing]"}}),
         ("必须指定输出组", nodes | {"cpu/leaf": sink | {"source": "ref/axi"}}),
         ("'gate'", nodes | {"gate": {"kind": "gate", "control_connections": {"enable": "reg.x"}}}),
-        ("'sel'，且不能解除固定", nodes | {"selector": {"kind": "mux", "source": {"1": "ref/axi[0]"}}}),
+        ("'sel' 或 'external_sel'", nodes | {"selector": {"kind": "mux", "source": {"1": "ref/axi[0]"}}}),
     )
     for i, (field, candidate) in enumerate(invalid):
         result = render(executable, work, f"invalid-external-{i}", {"settings": settings, "nodes": candidate})
@@ -317,7 +316,8 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
         "fixed_div": {"kind": "eth_div", "source": "pick[1]", "ratio": 20},
         "scan_div": {"kind": "eth_div", "source": "pick[2]", "scan_mode": True},
         "prog_div": {"kind": "eth_div", "source": "a", "regs": {"div": "ctrl.div[5:0]"}},
-        "prog_pick": (selector | {"reg": "ctrl.select[5:0]", "unfix_sel": True, "out_paths": {}}),
+        "prog_pick": {key: value for key, value in selector.items() if key != "sel"}
+                     | {"reg": "ctrl.select[5:0]", "out_paths": {}},
         "single": {"kind": "pll", "pll_kind": "DW", "freq": 96_000_000},
         "sc": {"kind": "pll", "pll_kind": "SC", "freq": 96_000_000},
         "tci": {"kind": "pll", "pll_kind": "TCI", "freq": 96_000_000},
@@ -631,7 +631,7 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
 
     fixed_rejected = (
         *(({"ratio": value}, "DIV32_FIXED_RATIO") for value in (32, 16, None)),
-        *(({"unfix_ratio": value}, "DIV32_FIXED_RATIO") for value in (False, True)),
+        ({"unfix_ratio": False}, "RETIRED_CONFIG_FIELD"),
         ({"regs": {"div": "ctrl.div"}}, "不支持寄存器字段"),
     )
     rejected = (
@@ -780,7 +780,6 @@ endclass
         ("sparse", {"source": {"0": "refclk", "4": "refclk"}}, "MUX_SOURCE_KEYS"),
         ("pad", {"source": "refclk"}, "PAD_SOURCE_UPSTREAM"),
         ("two", {"ratio": 2}, "FIXED_DIVIDER_RATIO"),
-        ("three", {"unfix_ratio": False}, "FIXED_DIVIDER_RATIO"),
         ("long_div", {"regs": {"div": "wide.div"}}, "不支持寄存器字段"),
     )
     for index, (name, patch, diagnostic) in enumerate(rejected):
@@ -794,6 +793,8 @@ endclass
 
 
 def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) -> int:
+    from yaml import safe_dump
+
     topology = {
         "osc": {"kind": "source"},
         "pick": {"kind": "mux2", "source": {"0": "osc", "1": "pll[1]"}},
@@ -801,22 +802,28 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "cut": {"kind": "div", "source": "pick"},
         "pll": {"kind": "pll2", "pll_kind": "INNO"},
         "sink": {"kind": "clk", "source": "cut"},
+        "gate0": {"kind": "gate", "source": "osc", "reg": "ctrl.div[0:0]"},
+        "inv0": {"kind": "inv", "source": "osc", "reg": "ctrl.select[0:0]"},
+        "point": {"kind": "cell", "source": "osc"},
         "excluded": {"kind": "clk", "exclude": True},
     }
     default = {
         "osc": {"freq": 24_000_000}, "pick": {"sel": 0}, "sparse": {"sel": 2}, "cut": {"ratio": 2},
         "pll": {"freq": 96_000_000, "output_config": {"1": {"freq": 48_000_000}}},
         "sink": {"freq": 12_000_000},
+        "gate0": {"open": 0}, "inv0": {"inverted": False},
     }
     fast = {
         "osc": {"freq": 24_000_000}, "pick": {"sel": 1}, "sparse": {"sel": 5}, "cut": {"ratio": 4},
         "pll": {"freq": 192_000_000, "output_config": {"1": {"freq": 96_000_000}}},
         "sink": {"low_power": True},
     }
-    settings = {"direct_config": True}
+    settings = {"direct_config": True, "class_regmodel": "fixture_ral"}
     data = {"nodes": topology, "configurations": {"": default, "fast": fast}, "settings": settings}
     name = "configuration-profiles"
-    run = render(executable, work, name, data)
+    yaml_input = work / f"{name}.yaml"
+    yaml_input.write_text(safe_dump(data, sort_keys=False), encoding="utf-8")
+    run = render(executable, work, name, yaml_input)
     if run.returncode:
         raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
     output = work / name
@@ -824,11 +831,17 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
     if "clk_tree_apply_config(" in products["node/base/tree.sv"] or ".freq =" in products["node/base/tree.sv"]:
         raise ValueError("The topology constructor must not implicitly apply a profile")
     functions = products["configurations.sv"]
+    if any("expected_activity" in products[part] for part in ("node/base/tree.sv", "node/base/node_base.sv")):
+        raise ValueError("Route activity override survived in generated SV")
     expected = {
         "apply_config": ('tree.pll["1"].freq = 48000000;', "tree.pick.sel = 0;", "tree.cut.ratio = 2;",
-                         "tree.sink.enabled = 1;", "tree.sink.low_power = 1'b0;"),
+                         "tree.sink.enabled = 1;", "tree.sink.low_power = 1'b0;",
+                         "tree.gate0.open = 0;", "tree.gate0.unfix_open = 1'b0;",
+                         "tree.inv0._configured_inverted = 0;"),
         "apply_config_fast": ('tree.pll["1"].freq = 96000000;', "tree.pick.sel = 1;", "tree.cut.ratio = 4;",
-                              "tree.sink.enabled = -1;", "tree.sink.freq = -1;", "tree.sink.low_power = 1'b1;"),
+                              "tree.sink.enabled = -1;", "tree.sink.freq = -1;", "tree.sink.low_power = 1'b1;",
+                              "tree.gate0.open = -1;", "tree.gate0.unfix_open = 1'b1;",
+                              "tree.inv0._configured_inverted = -1;"),
     }
     for function, assignments in expected.items():
         body = functions.partition(f"void clk_tree_{function}(")[2].partition("endfunction")[0]
@@ -840,6 +853,7 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "osc": topology["osc"] | {"freq": "ignored legacy field"},
         "cut": topology["cut"] | {"ratio": [3]},
         "pll": topology["pll"] | {"output_config": {"1": {"freq": "ignored legacy output field"}}},
+        "point": topology["point"] | {"cell_kind": "ignored display metadata"},
     }}
     run = render(executable, work, "legacy-scenario-fields", annotated)
     if run.returncode or products != read_output(work / "legacy-scenario-fields"):
@@ -850,7 +864,7 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
 
     if uvm is not None:
         imports = work / "configuration_imports.sv"
-        imports.write_text("import uvm_pkg::*;\n", encoding="ascii")
+        imports.write_text(PROBE_RAL, encoding="ascii")
         probe = work / "configuration_smoke.sv"
         probe.write_text("""module configuration_smoke;
     clk_tree_tree tree;
@@ -890,6 +904,31 @@ endmodule
         message = (run.stdout + run.stderr).decode(errors="replace")
         if run.returncode == 0 or diagnostic not in message or (work / name / "configurations.sv").exists():
             raise ValueError(f"Invalid profile {suffix!r} was not rejected for {diagnostic!r}: {message}")
+    retired = [
+        data | {"nodes": topology | {"sink": topology["sink"] | {"expected_activity": "static"}}},
+        data | {"nodes": topology | {"pll": topology["pll"] |
+                {"output_config": {"1": {"expected_activity": "auto"}}}}},
+        data | {"configurations": {"": default | {"pll": default["pll"] |
+                {"output_config": {"1": {"expected_activity": "toggling"}}}}}},
+    ]
+    legacy_values = {
+        "sink": {"expected_activity": "auto", "unfix_enabled": True, "unfix_freq": False},
+        "gate0": {"fix_open": True, "fix_close": True, "unfix_open": True},
+        "inv0": {"fix_inverted": True},
+        "pick": {"unfix_sel": True},
+        "cut": {"unfix_ratio": True},
+    }
+    for node, fields in legacy_values.items():
+        for field, value in fields.items():
+            retired.append(data | {"configurations": {"": default |
+                           {node: default[node] | {field: value}}}})
+    for index, candidate in enumerate(retired):
+        name = f"retired-yaml-option-{index}"
+        path = work / f"{name}.yaml"
+        path.write_text(safe_dump(candidate, sort_keys=False), encoding="utf-8")
+        run = render(executable, work, name, path)
+        if run.returncode == 0 or b"RETIRED_CONFIG_FIELD" not in run.stdout + run.stderr:
+            raise ValueError(f"{name} did not reject a retired YAML option: {run.stderr!r}")
     shared_nodes = {
         "shared_out": {"kind": "clk_div_with_clken", "source": "osc"},
         "first": {"kind": "div", "source": "osc", "regs": {"div": "ctrl.div[3:0]", "rst": "ctrl.rst_a"}},
@@ -907,7 +946,7 @@ endmodule
         run = render(executable, work, name, candidate)
         if not run.returncode or diagnostic.encode() not in run.stdout + run.stderr:
             raise ValueError(f"Conflicting named profile was not rejected with {diagnostic}")
-    return len(invalid) + len(conflicts)
+    return len(invalid) + len(conflicts) + len(retired)
 
 
 def staged_clock_tree() -> bool:

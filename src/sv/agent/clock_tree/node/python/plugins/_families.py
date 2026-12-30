@@ -46,23 +46,18 @@ class DividerConfig(NodePluginConfig):
     """分频器的通用配置。"""
 
     ratio: int | None = Field(default=None, description="目标分频比")
-    unfix_ratio: bool | None = Field(default=None, description="解除分频比固定约束")
     profile_defaults = {"ratio": -1, "unfix_ratio": True}
     register_roles: ClassVar[tuple[str, ...]] = ()
     optional_register_roles: ClassVar[tuple[str, ...]] = ()
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查可编程分频字段或固定分频比。"""
-        values = []
         if registers:
             require_registers(registers, self.register_roles, self.optional_register_roles)
-        else:
-            if self.ratio is None or self.ratio <= 0 or self.unfix_ratio:
-                raise ValueError("缺少分频寄存器；固定分频需要正数 'ratio'，且不能解除固定")
-            values.append(("_hardwired", "1'b1"))
-        if self.ratio is not None and self.ratio > 0 and self.unfix_ratio is None:
-            values.append(("unfix_ratio", "1'b0"))
-        return values
+            return [("unfix_ratio", "1'b0")] if self.ratio is not None and self.ratio > 0 else []
+        if self.ratio is None or self.ratio <= 0:
+            raise ValueError("缺少分频寄存器；固定分频需要正数 'ratio'")
+        return [("_hardwired", "1'b1"), ("unfix_ratio", "1'b0")]
 
 
 class DividerSettings(NodePluginSettings):
@@ -75,16 +70,17 @@ class InverterConfig(NodePluginConfig):
     """反相器的通用配置。"""
 
     inverted: bool | None = Field(default=None, description="是否输出反相信号")
-    fix_inverted: bool | None = Field(default=None, description="固定为反相状态")
-    profile_defaults = {"inverted": True, "fix_inverted": False, "_fixed_inverted": False}
+    profile_defaults = {"_configured_inverted": -1, "_fixed_inverted": False}
+
+    def sv_assignments(self) -> list[tuple[str, str]]:
+        # Fixed and programmable polarities use different generated members.
+        return []
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查可编程极性或固定反相状态。"""
         if registers:
             require_registers(registers, ("reg",))
-            return []
-        if self.fix_inverted and self.inverted is False:
-            raise ValueError("'inverted' 与 'fix_inverted' 冲突")
+            return [] if self.inverted is None else [("_configured_inverted", str(int(self.inverted)))]
         return [("_hardwired", "1'b1"), ("_fixed_inverted", "1'b0" if self.inverted is False else "1'b1")]
 
 

@@ -93,7 +93,7 @@ configurations:
 
 参见[外部节点接入](node/imports.md)：如何登记同名插件、连接多输出，以及如何声明固定选择与分频。
 
-频率字段为 `freq`，单位 Hz。迁移时使用 `freq`、`unfix_freq`；在配置字典中填写旧拼写 `frequence`、`unfix_frequence` 会报错。
+频率字段为 `freq`，单位 Hz。旧拼写 `frequence`、`unfix_frequence` 在配置字典中会报错。
 
 未注册的 `kind` 报 `unknown_node_kind`，已注册但缺同名 SV 模板报 `missing_sv_plugin`，缺少 `kind` 则报必填字段错误。错误定位包含节点键，生成不会继续。自定义 SV 成员需要通过同名插件声明，不能靠附加字段透传。
 
@@ -103,7 +103,6 @@ configurations:
 | --- | --- | --- | --- |
 | `kind` | `str` | | 节点插件名。 |
 | `exclude` | `bool` | `false` | 排除该节点，不生成实例、接口和寄存器绑定。 |
-| `expected_activity` | `auto` / `static` / `toggling` | 由插件决定 | 覆盖低功耗配置后的 route 输出活动预期；同一节点的各展开实例共用。 |
 | `source` | `str` / `dict[str, str]` | | 前级引用；前级声明输出组时写 `节点[输出组]`。 |
 | `output_aliases` | `dict[str, str]` | `{}` | 下游 `source` 引用别名到正式输出组，不新增输出或 owner。 |
 | `path` | `str` | | 信号测量路径。 |
@@ -116,23 +115,25 @@ configurations:
 
 #### 运行参数
 
-下表字段直接写在每套配置的节点名下。逐输出值写入该节点的 `output_config`，覆盖本套的节点级值。设备型号 `pll_kind`、INNO `group_id` 和显示属性 `cell_kind` 仍写在 `nodes`。
+下表字段直接写在每套配置的节点名下。逐输出值写入该节点的 `output_config`，覆盖本套的节点级值。设备型号 `pll_kind` 和 INNO `group_id` 仍写在 `nodes`。原显示字段 `cell_kind` 仅按普通元数据忽略。
 
 | `kind` | 字段 |
 | --- | --- |
 | `source`、`source_pad`、`pad_source` | `freq`；`pad_source` 不填上游 `source` 或寄存器 |
 | `pll`、`pll2` | `freq`、`enabled` |
-| `clk_mux_3to3` | `sel`、`unfix_sel`、`scan_sel`、`external_sel`、`external_scan`，共享打包选择字段 |
-| `eth_div` | `ratio`、`unfix_ratio`、`scan_mode`、`external_ratio`、`external_scan` |
-| `clk`、`clock` | `freq`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_freq`、`unfix_enabled` |
+| `clk_mux_3to3` | `sel`、`scan_sel`、`external_sel`、`external_scan`，共享打包选择字段 |
+| `eth_div` | `ratio`、`scan_mode`、`external_ratio`、`external_scan` |
+| `clk`、`clock` | `freq`、`enabled`、`low_power`、`stable`、`check_duty` |
 | `cell`、`occ_clk_cell` | `freq`、`enabled`；`occ_clk_cell` 仅作直通观测 |
-| `gate` | `open`、`unfix_open`、`fix_open`、`fix_close` |
-| `mux`、`inv_mux`、`clockmux`、`mux2`、`mux4` | `max_sel`、`sel`、`unfix_sel`、`external_sel`、`external_scan`、`scan_sel` |
-| `div_div`、`div`、`div_n`、`div_n16` | `ratio`、`unfix_ratio` |
-| `div_div_r`、`div_dto`、`dto_n` | `ratio`、`unfix_ratio` |
+| `gate` | `open` |
+| `mux`、`inv_mux`、`clockmux`、`mux2`、`mux4` | `max_sel`、`sel`、`external_sel`、`external_scan`、`scan_sel` |
+| `div_div`、`div`、`div_n`、`div_n16` | `ratio` |
+| `div_div_r`、`div_dto`、`dto_n` | `ratio` |
 | `div2`、`div3`、`div32`、`div824` | 分别固定为 2、3、32、824 分频，只指定一个上游 `source`，不配置寄存器或分频比 |
-| `clk_div_with_clken` | `ratio`、`unfix_ratio`，ratio 为 2、3、4 或 6 |
-| `inv`、`inv_cell` | `inverted`、`fix_inverted` |
+| `clk_div_with_clken` | `ratio`，可取 2、3、4 或 6 |
+| `inv`、`inv_cell` | `inverted`，显式填写时固定极性 |
+
+迁移 YAML 时，删除 `expected_activity`，不填替代字段。不能确认活动的输入会先观察，再决定是否探测。`fix_open: true` 改用 `open: 1`，`fix_close: true` 改用 `open: 0`，`fix_inverted: true` 改用 `inverted: true`。原来通过 `unfix_*` 放开的目标应省略，原来固定的目标应保留。例如，原先设置正频率再用 `unfix_freq: true` 允许任意频率但要求开启时，写 `enabled: 1`，不填 `freq`。
 
 `stable: true` 且省略 enabled 时补 1；显式 enabled 小于等于 0 会报错。`exclude: true` 不等于关闭时钟；引用该节点的 source 连接会被忽略，其他节点和连接保留。
 
@@ -179,7 +180,7 @@ configurations:
 
 `div`、`div_n` 和 `div_n16` 都向 `div` 字段写入分频比减一。绑定寄存器时按实际字段或切片的有效位宽计算上限：宽度为 N 位时，最大分频比为 2 的 N 次方。公共整数分频实现支持 1 到 30 位，`div_n16` 的名称不要求字段是 16 位。`dto_n` 使用 `div_dto` 的步进编码、旁路和可选 `load` 控制。两组分别沿用 `settings.plugin.div_div`、`settings.plugin.div_dto`。
 
-`div_div_r` 不支持寄存器，用 `ratio` 描述硬件的固定分频比。`div2`、`div3`、`div32`、`div824` 的分频比由插件固定，连 `ratio` 和 `unfix_ratio` 都不填写。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
+`div_div_r` 不支持寄存器，用 `ratio` 描述硬件的固定分频比。`div2`、`div3`、`div32`、`div824` 的分频比由插件固定，不填写 `ratio`。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
 
 ## 插件设置
 

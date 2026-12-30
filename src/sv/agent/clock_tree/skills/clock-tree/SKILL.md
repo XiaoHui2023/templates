@@ -19,5 +19,5 @@ description: Maintain the clock_tree generator, including node ownership, scenar
 
 ## Choosing configuration fields
 
-- Leave `expected_activity` unset for normal use. It changes how [route checking](../../sequence/operation/route_check/README.md) observes or probes a connection; it does not stop hardware or change the activity assertion in measurement. Use the plugin's default inference rather than adding another user-facing activity flag.
-- Prefer one field per control: use `open: 0` or `open: 1` rather than combining the gate's `fix_open` and `fix_close` flags. Start mux selection from the actual `source` keys; use `max_sel` only for an additional restriction that cannot be expressed by the wiring. Do not mix a fixed target with an `unfix_*` flag unless the solver is intentionally allowed to override that target.
+- Do not expose `expected_activity` in YAML. [Route checking](../../sequence/operation/route_check/README.md) chooses how to observe or probe a connection based on plugin behavior and applied state. A scenario that requires an inactive clock must express that requirement on the hardware path, not override the route check.
+- YAML specifies control targets, not solver flags: use `open` and `inverted` rather than `fix_*`, and omit a programmable target to leave it unconstrained rather than passing `unfix_*`. Keep SV-internal controls out of the YAML schema. Start mux selection from the actual `source` keys; use `max_sel` only to restrict otherwise connected inputs.

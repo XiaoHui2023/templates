@@ -89,8 +89,19 @@ PLUGIN_SETTINGS: dict[str, PluginSettingsType] = {
     **_pll_family.PLUGIN_SETTINGS,
 }
 
-_RETIRED_FIELDS = {"frequence": "freq", "unfix_frequence": "unfix_freq"}
+_RETIRED_FIELDS = {
+    "expected_activity": "route checking determines activity from the plugin and observed state",
+    "fix_open": "use 'open: 1'",
+    "fix_close": "use 'open: 0'",
+    "fix_inverted": "use 'inverted: true'",
+    **{f"unfix_{field}": f"omit '{field}' to leave it unconstrained"
+       for field in ("freq", "enabled", "open", "ratio", "sel")},
+}
 _SV_PLUGINS = Path(__file__).resolve().parents[1] / "plugin"
+
+def reject_retired_fields(values: dict[str, object], location: str = "") -> None:
+    for field in sorted(values.keys() & _RETIRED_FIELDS.keys()):
+        raise ValueError(f"RETIRED_CONFIG_FIELD: {location}{field!r}: {_RETIRED_FIELDS[field]}")
 
 def plugin_for_kind(kind: str) -> PluginConfigType:
     plugin = PLUGIN_CONFIGS.get(kind)
@@ -107,10 +118,12 @@ def parse_plugin_config(
 ) -> NodePluginConfig:
     """Parse declared plugin fields from the flat node and optional output overrides."""
     fields = overrides if overrides is not None else values
-    for previous, current in _RETIRED_FIELDS.items():
-        if previous in fields:
-            location = "'output_config' 中的 " if overrides is not None else ""
-            raise ValueError(f"{location}{previous!r} 已停用，请使用 {current!r}")
+    location = "'output_config' 中的 " if overrides is not None else ""
+    reject_retired_fields(fields, location)
+    if "frequence" in fields:
+        raise ValueError(f"{location}'frequence' 已停用，请使用 'freq'")
+    if "unfix_frequence" in fields:
+        raise ValueError(f"{location}'unfix_frequence' 已停用；省略 'freq' 可不约束目标频率")
     return config_type.model_validate(values | overrides if overrides else values, strict=strict)
 
 

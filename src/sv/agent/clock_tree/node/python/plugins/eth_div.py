@@ -29,12 +29,12 @@ class EthDivConfig(DividerConfig):
         if self.scan_mode is not None and self.external_scan is not None:
             raise ValueError("'scan_mode' and 'external_scan' cannot be combined")
         if self.external_ratio is not None:
-            if registers or self.ratio is not None or self.unfix_ratio or self.scan_mode:
+            if registers or self.ratio is not None or self.scan_mode:
                 raise ValueError("'external_ratio' cannot be combined with fixed ratio, fixed scan bypass or a register")
             return [("_hardwired", "1'b1")]
         if self.scan_mode and registers:
             raise ValueError("'eth_div' scan bypass is an external scenario; omit the programming binding")
-        if self.scan_mode and self.ratio is None and not self.unfix_ratio:
+        if self.scan_mode and self.ratio is None:
             return [("ratio", "1"), ("_hardwired", "1'b1")]
         return super().binding_assignments(registers)
 

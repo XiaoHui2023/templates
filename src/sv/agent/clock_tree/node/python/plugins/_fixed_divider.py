@@ -16,10 +16,8 @@ class FixedDividerConfig(NodePluginConfig):
     @model_validator(mode="before")
     @classmethod
     def _reject_ratio_options(cls, values: Any) -> Any:
-        if isinstance(values, dict):
-            for field in ("ratio", "unfix_ratio"):
-                if field in values:
-                    raise ValueError(f"{cls.ratio_error_code}: remove {field!r}; the ratio is built into the plugin")
+        if isinstance(values, dict) and "ratio" in values:
+            raise ValueError(f"{cls.ratio_error_code}: remove 'ratio'; the ratio is built into the plugin")
         return values
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
