@@ -4,6 +4,17 @@ from pydantic import TypeAdapter
 _BOOL = TypeAdapter(bool)
 
 
+def single_binding(values, role):
+    bindings = values.get("regs")
+    if bindings is not None and (not isinstance(bindings, dict) or bindings.keys() - {role}):
+        raise ValueError(f"regs accepts only the {role!r} role")
+    explicit = values.get("reg")
+    named = (bindings or {}).get(role)
+    if explicit and named and explicit != named:
+        raise ValueError(f"reg and regs.{role} must refer to the same field")
+    return explicit or named or ""
+
+
 def apply_startup_value(values, field, binding):
     """Treat a configured value on a bound field as a required startup write."""
     if not isinstance(values, dict):

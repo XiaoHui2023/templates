@@ -1,9 +1,9 @@
 from typing import Literal
 
-from ._mux import BoundedMux
+from ._mux import StartupMux
 
 
-class ClockMuxNode(BoundedMux):
+class ClockMuxNode(StartupMux):
     kind: Literal["clockmux"] = "clockmux"
     channels = 2
     minimum_sources = 2

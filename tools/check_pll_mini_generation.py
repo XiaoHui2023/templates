@@ -7,6 +7,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -246,7 +247,7 @@ def check_clock_plugins(executable: str, family: Path, work: Path, data: dict) -
         ("divider", {"ratio": 32}, "FIXED_DIVIDER_RATIO"),
         ("divider", {"ratio": None}, "FIXED_DIVIDER_RATIO"),
         ("divider", {"regs": {"div": "blk_div0.ctrl.div"}}, "FIXED_DIVIDER_BINDING"),
-        ("route", {"reg": "blk_div0.ctrl.div"}, "unsupported_startup"),
+        ("route", {"reg": "blk_div0.ctrl.div"}, "six-bit"),
         ("eth", {"external_ratio": "mode"}, "unsupported_startup"),
         ("pair", {"regs": {"p": "blk_div0.ctrl.div"}}, "unsupported_startup"),
         ("single", {"pll_kind": "INNO"}, "use pll2"),
@@ -343,6 +344,77 @@ def check_extended_kinds(executable: str, family: Path, work: Path, data: dict) 
         if not status or node not in log or reason not in log or source.exists():
             raise ValueError(f"{node}: expected {reason}: {log}")
     return 9
+
+
+def check_startup_array(executable: str, family: Path, work: Path, data: dict) -> tuple[int, bool]:
+    ralf = work / "startup-array.ralf"
+    ralf.write_text(Path(data["ralf"]).read_text(encoding="utf-8") + """
+block startup {
+    bytes 4;
+    register route @'h1000 { bytes 4; field drive @5 { bits 6; access rw; } }
+    register eth @'h1004 {
+        bytes 4; field drive @8 { bits 6; access rw; } field gate @4 { bits 1; access rw; }
+    }
+    register selector @'h1008 { bytes 4; field drive @3 { bits 2; access rw; } }
+}
+""", encoding="utf-8")
+    dw_regs = {key: f"blk_pll_dw.{key}.{key}" for key in (
+        "lock", "fbdiv", "prediv", "reset", "pwron", "shift", "bypass",
+        "divvcor", "r", "p", "divvcop", "enr", "enp",
+    )}
+    nodes = {
+        "root": {"kind": "source", "freq": 24_000_000},
+        "route": {"kind": "clk_mux_3to3", "source": {"0": "root", "1": "gate", "2": "dw[1]"},
+                  "sel": 52, "regs": {"reg": "startup.route.drive"}},
+        "gate": {"kind": "gate", "source": "eth", "reg": "startup.eth.gate", "open": False},
+        "eth": {"kind": "eth_div", "source": "dw[0]", "ratio": 8, "regs": {"div": "startup.eth.drive"}},
+        "dw": {"kind": "pll2", "pll_kind": "DW", "source": "root", "freq": {"0": 48_000_000, "1": 72_000_000}},
+        "selector": {"kind": "inv_mux", "source": {"0": "root", "1": "route[1]"}, "sel": 1,
+                     "regs": {"reg": "startup.selector.drive"}},
+        "out0": {"kind": "clk", "source": "route[0]", "freq": 24_000_000},
+        "out1": {"kind": "clk", "source": "selector", "freq": 6_000_000},
+        "out2": {"kind": "clk", "source": "route[2]", "freq": 72_000_000},
+    }
+    settings = {"period_tolerance": 0, "gate_reg_high_means_open": True, "lock_poll_attempts": 2}
+
+    def produce(label, spec):
+        config = work / f"{label}.json"
+        output = work / label
+        config.write_text(json.dumps({"ralf": str(ralf), "nodes": spec, "settings": settings}),
+                          encoding="utf-8")
+        status, log = render(executable, family, config, output)
+        return status, log, output / "pll_mini.c"
+
+    status, log, source = produce("startup_array", nodes)
+    if status:
+        raise ValueError(log)
+    text = source.read_text(encoding="utf-8")
+    if (not all(part in text for part in ("route mux sel=52", "eth ratio=8", "gate gate open", "selector mux sel=1"))
+            or text.count("REG_STARTUP_ETH_ADDR") != 1
+            or re.findall(r"^(?:static )?(?:int|void) (\w+)\(", text, re.M) != ["pll_mini_config"]
+            or text.count("cpu_config_write(") != 1 or "cpu_config_read(" in text
+            or "cpu_config_delay" in source.with_suffix(".h").read_text(encoding="utf-8")):
+        raise ValueError("ordinary nodes must use the existing merged array and no separate phases")
+    cc = os.environ.get("CC") or shutil.which("cc")
+    if cc:
+        probe = work / ("array_probe.exe" if os.name == "nt" else "array_probe")
+        subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-I", str(source.parent),
+                        str(source), str(ROOT / "tools/pll_mini_array_probe.c"), "-o", str(probe)],
+                       check=True, timeout=20)
+        subprocess.run([str(probe)], check=True, timeout=5)
+    free_route = {key: value for key, value in nodes["route"].items() if key != "sel"}
+    status, log, solved = produce("array_solved_route", nodes | {"route": free_route})
+    if status or not re.search(r"route mux sel=(36|52)\b", solved.read_text(encoding="utf-8")):
+        raise ValueError(f"solver did not preserve the requested three routes: {log}")
+    for label, name, patch, reason in (
+        ("narrow_eth", "eth", {"regs": {"div": "startup.eth.drive[4:0]"}}, "six-bit"),
+        ("narrow_route", "route", {"regs": {"reg": "startup.route.drive[4:0]"}}, "six-bit"),
+        ("unsupported_dw_sequence", "dw", {"regs": dw_regs}, "unsupported_startup"),
+    ):
+        status, log, bad = produce(label, nodes | {name: nodes[name] | patch})
+        if not status or reason not in log or bad.exists():
+            raise ValueError(f"{label}: expected {reason}: {log}")
+    return 5, bool(cc)
 
 
 def check_unsat(executable: str, family: Path, work: Path, data: dict) -> None:
@@ -482,6 +554,7 @@ def main() -> None:
             widths = executor.submit(check_divider_width, *args[:3])
             clocks = executor.submit(check_clock_plugins, *args)
             extended = executor.submit(check_extended_kinds, *args)
+            array = executor.submit(check_startup_array, *args)
             imports = executor.submit(check_import, *args)
             metadata = executor.submit(check_node_input, *args)
             load = executor.submit(check_divider_load, *args)
@@ -489,13 +562,15 @@ def main() -> None:
             divider_width_cases = widths.result()
             clock_plugin_cases = clocks.result()
             extended_kind_cases = extended.result()
+            startup_array_cases, startup_array_runtime = array.result()
             rejected += imports.result() + metadata.result()
             load.result()
             unsat.result()
         rejected += 1
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles,
                       "rejected_controls": rejected, "divider_width_cases": divider_width_cases,
-                      "clock_plugin_cases": clock_plugin_cases, "extended_kind_cases": extended_kind_cases}))
+                      "clock_plugin_cases": clock_plugin_cases, "extended_kind_cases": extended_kind_cases,
+                      "startup_array_cases": startup_array_cases, "startup_array_runtime": startup_array_runtime}))
 
 
 if __name__ == "__main__":

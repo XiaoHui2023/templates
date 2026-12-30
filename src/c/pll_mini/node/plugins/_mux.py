@@ -15,6 +15,7 @@ from pydantic import (
 from reg_paths import validate_optional_reg
 
 from node.base import NodeBase, _validation_node_name
+from ._startup import apply_startup_value, single_binding
 
 
 class MuxBehavior(NodeBase):
@@ -189,9 +190,10 @@ class MuxBehavior(NodeBase):
         return self
 
 
-class BoundedMux(MuxBehavior):
-    channels: ClassVar[int]
-    minimum_sources: ClassVar[int]
+class StartupMux(MuxBehavior):
+    channels: ClassVar[int | None] = None
+    minimum_sources: ClassVar[int] = 1
+    implicit_single: ClassVar[bool] = False
     max_sel: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="before")
@@ -199,26 +201,21 @@ class BoundedMux(MuxBehavior):
     def _physical_input(cls, values):
         if not isinstance(values, dict):
             return values
-        from ._startup import apply_startup_value
-
         values = dict(values)
         if isinstance(values.get("source"), str):
             values["source"] = {"0": values["source"]}
-        bindings = values.get("regs")
-        if bindings is not None:
-            if not isinstance(bindings, dict) or bindings.keys() - {"reg"}:
-                raise ValueError("MUX_BINDING: regs owns only the 'reg' role")
-            if bindings:
-                if values.get("reg") and values["reg"] != bindings["reg"]:
-                    raise ValueError("MUX_BINDING: conflicting reg and regs.reg")
-                values["reg"] = bindings["reg"]
+        values["reg"] = single_binding(values, "reg")
+        if (cls.implicit_single and not values["reg"] and values.get("sel") is None and isinstance(values.get("source"), dict)
+                and len(values["source"]) == 1):
+            values["sel"] = next(iter(values["source"]))
         return apply_startup_value(values, "sel", "reg")
 
     @model_validator(mode="after")
     def _validate_channels(self):
         keys = {int(key) for key in self.source}
-        if (len(keys) < self.minimum_sources or any(key >= self.channels for key in keys)
-                or (len(keys) == 1 and keys != {0})):
+        if (len(keys) < self.minimum_sources or
+                (self.channels is not None and
+                 (any(key >= self.channels for key in keys) or (len(keys) == 1 and keys != {0})))):
             raise ValueError(f"MUX_SOURCE_KEYS: invalid {self.kind} source keys {sorted(keys)!r}")
         if not self.reg and self.sel is None:
             raise ValueError("MUX_SEL_MISSING: provide a fixed sel or register binding")

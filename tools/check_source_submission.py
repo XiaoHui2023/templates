@@ -123,6 +123,9 @@ def validate_source(*, staged: bool = False) -> None:
         run(sys.executable, "tools/check_dw_usb_sequence_layers.py", *(["--staged"] if staged else []))
     if any(path.startswith(b"src/c/pll_mini/") for path in changed.splitlines()):
         run(sys.executable, "src/c/pll_mini/tools/check_plugin_ownership.py")
+    if any(path.startswith((b"src/c/pll_mini/node/", b"src/sv/agent/clock_tree/node/"))
+           or path == b"tools/check_clock_node_coverage.py" for path in changed.splitlines()):
+        run(sys.executable, "tools/check_clock_node_coverage.py")
     dw_emmc_gate = {b"tools/check_dw_emmc_read.py", b"tools/run_dw_emmc_read_probe.py",
                     b"tools/dw_emmc_read_probe.sv", b"tools/dw_emmc_hot_path_probe.sv",
                     b"tools/dw_emmc_ral_readback_probe.sv",

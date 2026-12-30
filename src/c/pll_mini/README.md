@@ -232,14 +232,14 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `kind` | `str` | | `inv`、`inv_mux` 或 `inv_cell`。 |
+| `kind` | `str` | | `inv` 或 `inv_cell`。 |
 | `source` | `str` | | 前级引用。 |
 
 ### Node - mux
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `kind` | `str` | `mux` | |
+| `kind` | `str` | `mux` | `mux` 或 `inv_mux`。 |
 | `source` | `dict[str, str]` | `{}` | 非负整数输入编号到前级引用的映射。 |
 | `sel` | `int` | | 固定输入编号，不配置选择寄存器。 |
 | `init_sel` | `int` | | 可编程初始输入编号，不与 `sel` 共用；同时填写 `reg`。 |
@@ -261,13 +261,13 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 
 ### 固定分频与三路选择
 
-`div2`、`div3`、`div32`、`div824` 分别固定除以 2、3、32、824，只需填写 `source`；不能填写 `ratio`、`init_ratio`、`unfix_ratio` 或绑定寄存器。`eth_div` 接受固定 `ratio: 1..64`；`scan_mode: true` 时直通输入。
+`div2`、`div3`、`div32`、`div824` 分别固定除以 2、3、32、824，只需填写 `source`；不能填写 `ratio`、`init_ratio`、`unfix_ratio` 或绑定寄存器。`eth_div` 的分频比为 1 到 64；`scan_mode: true` 时直通输入。绑定六位 `regs.div` 后，普通寄存器数组写入分频比减一。
 
-`clk_mux_3to3` 接收三个编号输入，输出为 `0`、`1`、`2`。固定 `sel` 或 `scan_sel` 的低到高三组两位分别选择对应输出，编码 0、1、2/3 分别选择输入 0、1、2。不填写寄存器；动态采样和依赖切换等待的配置会报 `unsupported_startup`。
+`clk_mux_3to3` 接收三个编号输入，输出为 `0`、`1`、`2`。`sel` 或 `scan_sel` 的低到高三组两位分别选择对应输出，编码 0、1、2/3 分别选择输入 0、1、2。绑定六位 `reg` 或 `regs.reg` 时，使用 `sel` 指定数组写值，也可省略让求解器选择；`scan_sel` 只用于无寄存器的固定场景。
 
 ### 双输出 PLL 与端口命名
 
-`pll2` 的 `pll_kind` 取 `INNO` 或 `DW`，默认端口为 `0`、`1`。用 `output_config` 为每路填写 `freq`；共用频率时可只填节点级 `freq`。INNO 可通过 `regs` 与 `output_regs` 绑定公共字段和各路后分频字段，各路填写不同的 `group_id`。DW 双路只接受已配置的固定频率，不生成编程序列。
+`pll2` 的 `pll_kind` 取 `INNO` 或 `DW`，默认端口为 `0`、`1`。用 `output_config` 为每路填写 `freq`；共用频率时可只填节点级 `freq`。INNO 可通过 `regs` 与 `output_regs` 绑定公共字段和各路后分频字段，各路填写不同的 `group_id`。DW 双路支持已配置的固定频率，不生成编程序列。
 
 节点体不填写 `output` 或 `outputs`。用 `settings.plugin.<插件名>.outputs` 按通道顺序改名，不改变通道数和分频关系。双路 PLL 的设置名为 `pll_inno` 或 `pll_dw`；三路节点使用各自的插件名。
 
@@ -278,3 +278,9 @@ gate 固定开启，`open` 不改变门控状态；寄存器开启极性由 `gat
 `clockmux` 接收输入 0 和 1；`mux2` 可以只接输入 0。`mux4` 至少接两路，保留 0 到 3 中实际连接的编号，不重新编号。无寄存器时 `sel` 表示固定选择；绑定 `reg` 或 `regs.reg` 后，`sel` 表示启动时必须写入的编号。
 
 `clock` 是目标时钟，`pad_source` 是无上游的 PAD 时钟源，`occ_clk_cell` 只传递频率，不配置 OCC 模式。
+
+`inv_mux` 是选择器。只给一个字符串 `source` 时沿用固定输入 0；有多个输入时按编号选择，绑定 `reg` 或 `regs.reg` 后生成写入。
+
+### C 配置范围
+
+生成的 C 只包含 PLL 配置和普通寄存器数组。普通设备的配置值进入同一个数组；同一寄存器的字段合并后写一次。上游时钟由平台提前启动，普通节点不生成上游启停、切换等待或读回流程。
