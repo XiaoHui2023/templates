@@ -8,7 +8,7 @@ clk_agt.sqr.test_measure(.check_freq(1), .check_duty(0));
 
 ## 请求与步骤
 
-req包含tree，以及check_observation、check_freq、check_duty，三个检查选项默认均为1。check_observation为0时报错；关闭频率和占空比仍检查活动。
+请求包含 `tree`、`check_freq` 和 `check_duty`，两个检查选项默认均为 1。即使关闭频率和占空比，仍会检查活动状态。快捷 task 的旧位置参数迁移见 [sequencer 测量选项](../../../component/README.md#测量选项)。
 
 1. 检查请求、tree与build状态。
 2. 调用tree.configure，按当前目标随机化并配置。

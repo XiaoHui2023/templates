@@ -933,6 +933,32 @@ endmodule
                 raise ValueError(f"{name}: configuration functions must follow the tree declaration")
             elaborate(output, uvm, probe, ("configuration_smoke",), imports, filelist_name=name)
 
+        probe.write_text("""module measurement_calls;
+    task automatic call_measure(clk_tree_kit_sequencer kit, clk_tree_tree tree);
+        kit.check_measure();
+        kit.test_measure();
+        kit.check_measure(.tree(tree), .check_freq(0), .check_duty(0));
+        kit.test_measure(.tree(tree), .check_freq(0), .check_duty(1));
+    endtask
+endmodule
+""", encoding="ascii")
+        elaborate(output, uvm, probe, ("measurement_calls",), imports, filelist_name="all.f")
+        probe.write_text("""module legacy_measurement_calls;
+    task automatic call_measure(clk_tree_kit_sequencer kit, clk_tree_tree tree);
+        kit.check_measure(.check_observation(1));
+        kit.test_measure(tree, 1, 0, 1);
+    endtask
+endmodule
+""", encoding="ascii")
+        try:
+            elaborate(output, uvm, probe, ("legacy_measurement_calls",), imports, filelist_name="all.f")
+        except ValueError as exc:
+            diagnostic = str(exc)
+            if "check_observation" not in diagnostic or "too many arguments" not in diagnostic:
+                raise
+        else:
+            raise ValueError("Legacy measurement calls must reject the removed argument")
+
     invalid = (
         ("bad-name", fast, "CONFIG_SUFFIX"),
         ("fast", fast | {"absent": {"freq": 1}}, "CONFIG_NODE"),

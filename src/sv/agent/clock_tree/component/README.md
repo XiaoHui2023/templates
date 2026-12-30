@@ -26,17 +26,18 @@ check_measure 和 test_measure 都接收以下参数，默认值均为 1。
 
 | 参数 | 作用 |
 | --- | --- |
-| `check_observation` | 启用节点测量；置 0 会终止检查 |
 | `check_freq` | 比较频率 |
 | `check_duty` | 检查节点允许测量的占空比 |
 
-只检查有没有时钟：
+只检查活动状态是否符合预期：
 
 ```systemverilog
 clk_agt.sqr.check_measure(.check_freq(0), .check_duty(0));
 ```
 
 频率和占空比都关闭时，活动检查仍执行。需要临时跳过节点或修改最低测量频率时，直接创建 operation 请求。
+
+旧版的 `check_observation` 已删除。两个 task 的参数顺序现在都是 `tree, check_freq, check_duty`。请改用具名参数：例如旧的 `check_measure(tree, 1, 0)` 要改为 `check_measure(.tree(tree), .check_freq(0))`，否则虽然仍能编译，却会从关闭频率检查变成关闭占空比检查。`test_measure` 同理。原先用 `test_measure` 只配置而不测量的场景应改用 `config_reg()`。
 
 ## 日志与失败
 
