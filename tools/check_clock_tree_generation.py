@@ -93,7 +93,7 @@ def input_with_configuration(data: dict) -> dict:
     """Convert compact single-case fixtures to the same public input as real projects."""
     if "configurations" in data or "nodes" not in data:
         return data
-    runtime = {"freq", "enabled", "low_power", "stable", "ratio", "open", "sel",
+    runtime = {"freq", "enabled", "stable", "ratio", "open", "sel",
                "external_sel", "external_scan", "scan_sel", "scan_mode", "external_ratio", "inverted",
                "frequence", "unfix_frequence"}
     topology, configuration = {}, {}
@@ -802,6 +802,7 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "cut": {"kind": "div", "source": "pick"},
         "pll": {"kind": "pll2", "pll_kind": "INNO"},
         "sink": {"kind": "clk", "source": "cut"},
+        "protected_sink": {"kind": "clk", "source": "pick"},
         "gate0": {"kind": "gate", "source": "osc", "reg": "ctrl.div[0:0]"},
         "inv0": {"kind": "inv", "source": "osc", "reg": "ctrl.select[0:0]"},
         "point": {"kind": "cell", "source": "osc"},
@@ -816,13 +817,13 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "osc": {"freq": 24_000_000}, "pick": {"sel": 0}, "sparse": {"sel": 2}, "cut": {"ratio": 2},
         "pll": {"freq": 96_000_000, "output_config": {"1": {"freq": 48_000_000}}},
         "sink": {"freq": 12_000_000},
+        "protected_sink": {"stable": True},
         "gate0": {"open": 0}, "inv0": {"inverted": False},
         "dto_probe": {"ratio": 3}, "enable_probe": {"ratio": 2}, "duty_mux": {"sel": 5},
     }
     fast = {
         "osc": {"freq": 24_000_000}, "pick": {"sel": 1}, "sparse": {"sel": 5}, "cut": {"ratio": 4},
         "pll": {"freq": 192_000_000, "output_config": {"1": {"freq": 96_000_000}}},
-        "sink": {"low_power": True},
         "dto_probe": {"ratio": 1}, "enable_probe": {"ratio": 2}, "duty_mux": {"sel": 2},
     }
     settings = {"direct_config": True, "class_regmodel": "fixture_ral"}
@@ -838,6 +839,8 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
     if "clk_tree_apply_config(" in products["node/base/tree.sv"] or ".freq =" in products["node/base/tree.sv"]:
         raise ValueError("The topology constructor must not implicitly apply a profile")
     functions = products["configurations.sv"]
+    if ".low_power =" in functions:
+        raise ValueError("Profiles must not assign the internal low_power preference")
     if any("expected_activity" in products[part] for part in ("node/base/tree.sv", "node/base/node_base.sv")):
         raise ValueError("Route activity override survived in generated SV")
     if ("max_sel" in products["node/plugin/mux.sv"] or "check_duty" in products["node/plugin/clk.sv"]
@@ -845,11 +848,13 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         raise ValueError("Retired YAML duty or selector field survived in generated SV")
     expected = {
         "apply_config": ('tree.pll["1"].freq = 48000000;', "tree.pick.sel = 0;", "tree.cut.ratio = 2;",
-                         "tree.sink.enabled = 1;", "tree.sink.low_power = 1'b0;",
+                         "tree.sink.enabled = 1;", "tree.protected_sink.enabled = 1;",
+                         "tree.protected_sink.stable = 1'b1;",
                          "tree.gate0.open = 0;", "tree.gate0.unfix_open = 1'b0;",
                          "tree.inv0._configured_inverted = 0;"),
         "apply_config_fast": ('tree.pll["1"].freq = 96000000;', "tree.pick.sel = 1;", "tree.cut.ratio = 4;",
-                              "tree.sink.enabled = -1;", "tree.sink.freq = -1;", "tree.sink.low_power = 1'b1;",
+                              "tree.sink.enabled = -1;", "tree.sink.freq = -1;",
+                              "tree.protected_sink.stable = 1'b0;",
                               "tree.gate0.open = -1;", "tree.gate0.unfix_open = 1'b1;",
                               "tree.inv0._configured_inverted = -1;"),
     }
@@ -882,6 +887,9 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         tree = new();
         clk_tree_apply_config(tree);
         if (tree.cut.ratio != 2 || tree.sink.enabled != 1) $fatal(1, "default");
+        tree.low_power();
+        if (!tree.sink.low_power || !tree.protected_sink.is_stability_anchor()
+                || tree.protected_sink.enabled != 1) $fatal(1, "low power and stable anchor");
         tree.dto_probe._resolved_ratio = tree.dto_probe.ratio;
         tree.duty_mux._resolved_sel = tree.duty_mux.sel;
         tree.duty_mux.post_randomize();
@@ -897,7 +905,7 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         tree.duty_mux.post_randomize();
         if (!tree.duty_tap.supports_duty_observation()) $fatal(1, "DTO bypass waveform");
         clk_tree_apply_config(tree);
-        if (tree.cut.ratio != 2 || tree.sink.low_power) $fatal(1, "switch back");
+        if (tree.cut.ratio != 2 || !tree.sink.low_power) $fatal(1, "switch back");
     end
 endmodule
 """, encoding="ascii")
@@ -928,6 +936,7 @@ endmodule
     retired = [
         data | {"nodes": topology | {"sink": topology["sink"] | {"expected_activity": "static"}}},
         data | {"nodes": topology | {"sink": topology["sink"] | {"check_duty": False}}},
+        data | {"nodes": topology | {"sink": topology["sink"] | {"low_power": False}}},
         data | {"nodes": topology | {"sparse": topology["sparse"] | {"max_sel": 5}}},
         data | {"nodes": topology | {"pll": topology["pll"] |
                 {"output_config": {"1": {"expected_activity": "auto"}}}}},
@@ -939,7 +948,8 @@ endmodule
                 {"output_config": {"1": {"max_sel": 5}}}}}},
     ]
     legacy_values = {
-        "sink": {"expected_activity": "auto", "unfix_enabled": True, "unfix_freq": False, "check_duty": False},
+        "sink": {"expected_activity": "auto", "unfix_enabled": True, "unfix_freq": False,
+                 "check_duty": False, "low_power": True},
         "gate0": {"fix_open": True, "fix_close": True, "unfix_open": True},
         "inv0": {"fix_inverted": True},
         "pick": {"unfix_sel": True},

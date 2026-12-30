@@ -12,9 +12,8 @@ class ClkConfig(NodePluginConfig):
 
     freq: int | None = Field(default=None, description="打开时的目标频率，单位为 Hz")
     enabled: int | None = Field(default=None, description="正数打开，零关闭，负数由约束决定")
-    low_power: bool | None = Field(default=None, description="低功耗时优先关闭")
     stable: bool | None = Field(default=None, description="标记为稳定时钟")
-    profile_defaults = {"freq": -1, "enabled": -1, "low_power": False, "stable": False}
+    profile_defaults = {"freq": -1, "enabled": -1, "stable": False}
 
     @model_validator(mode="after")
     def _normalize_enabled(self) -> "ClkConfig":

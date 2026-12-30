@@ -16,6 +16,7 @@ description: Maintain the clock_tree generator, including node ownership, scenar
 - In `configurations.<suffix>`, set `enabled: 0` on a `clk` or `clock` endpoint to require no transitions. Keep its target `freq` if another configuration will enable it. `freq: 0` alone does not disable an endpoint.
 - An endpoint only observes its input. Stop the signal through its actual upstream control, such as `open: 0` on a gate or `enabled: 0` on a PLL. A disabled endpoint connected to a still-active source can make the constraints unsatisfiable. For `source`, `source_pad`, or `pad_source`, use `freq: 0` to model an absent input and stop the external stimulus separately.
 - Do not use `exclude: true` to model a stopped clock: it removes the node from the generated topology instead of checking that its signal stays inactive.
+- Do not use a node-level `low_power` field in YAML. `tree.low_power()` is an SV solver preference, not a hardware target. A profile suffix named `low_power` is only a name. Keep `stable: true` on required running paths that flip tests must not disturb.
 
 ## Choosing configuration fields
 

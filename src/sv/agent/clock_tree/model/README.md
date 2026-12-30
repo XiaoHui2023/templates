@@ -26,7 +26,7 @@ tree.configure();
 
 clk 和 cell 的 enabled、freq 构造默认值均为 -1，表示没有显式要求。clk 输入正频率后，Python 会在未指定 enabled 时补 1；显式 enabled 优先。关闭时保留 freq，再开启可继续使用它。
 
-有前级且未指定开关的 clk 默认软开启；low_power 为 1 时软关闭。显式开启和 stable 不受软偏好覆盖。stable 必须开启；输入 stable 为 true 且未填 enabled 时初始化为 1，显式关闭会在输入阶段报错。
+有前级且未指定开关的 clk 默认软开启；SV 的 `tree.low_power()` 将偏好改为软关闭，不直接写寄存器。显式开启和 stable 不受软偏好覆盖。stable 必须开启；输入 stable 为 true 且未填 enabled 时初始化为 1，显式关闭会在输入阶段报错。
 
 PLL 可通过 SV 的 enabled 指定开关；-1 保持默认求解。关闭 PLL 前要让依赖它的时钟满足关闭或改选输入的要求。low_power 不主动关闭 PLL。
 

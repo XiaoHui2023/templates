@@ -4,16 +4,3 @@ configurations: !include example_configurations.yaml
 settings:
   class_regmodel: regmodel_t
   direct_config: true # 生成 config.f 和 config.md
-  plugin:
-    mux:
-      switch_cycles: 8
-      switch_timeout_ns: 1000000
-    divider:
-      freq_tolerance: 0.01
-    inverter:
-      settle_ns: 100
-    div_div:
-      settle_ns: 200
-    div_dto:
-      settle_ns: 200
-      sync_wait_ns: 200

@@ -65,7 +65,7 @@ configurations:
 | `duty_tolerance_pct` | `float` | `0.05` | 占空比容差。 |
 | `plugin` | `dict[str, dict]` | `{}` | 节点插件的全局选项。 |
 
-`settings.plugin.<作用域>` 由注册插件校验；例如 `settings.plugin.pll_sc.fbdiv_max`。
+`settings` 下的通用字段对整棵树生效；`settings.plugin.<作用域>` 下的字段只由使用该作用域的插件读取。例如 `pll_sc.fbdiv_max` 只影响 SC PLL，`pll.lock_timeout_us` 由各 PLL 共用，`mux` 的切换预算也供三路 MUX 使用。作用域不一定等于节点的 `kind`，默认值无需重复填写。
 
 ### 前级引用
 
@@ -123,7 +123,7 @@ configurations:
 | `pll`、`pll2` | `freq`、`enabled` |
 | `clk_mux_3to3` | `sel`、`scan_sel`、`external_sel`、`external_scan`，共享打包选择字段 |
 | `eth_div` | `ratio`、`scan_mode`、`external_ratio`、`external_scan` |
-| `clk`、`clock` | `freq`、`enabled`、`low_power`、`stable` |
+| `clk`、`clock` | `freq`、`enabled`、`stable` |
 | `cell`、`occ_clk_cell` | `freq`、`enabled`；`occ_clk_cell` 仅作直通观测 |
 | `gate` | `open` |
 | `mux`、`inv_mux`、`clockmux`、`mux2`、`mux4` | `sel`、`external_sel`、`external_scan`、`scan_sel` |
@@ -136,6 +136,8 @@ configurations:
 迁移 YAML 时，删除 `expected_activity`，不填替代字段。不能确认活动的输入会先观察，再决定是否探测。`fix_open: true` 改用 `open: 1`，`fix_close: true` 改用 `open: 0`，`fix_inverted: true` 改用 `inverted: true`。原来通过 `unfix_*` 放开的目标应省略，原来固定的目标应保留。例如，原先设置正频率再用 `unfix_freq: true` 允许任意频率但要求开启时，写 `enabled: 1`，不填 `freq`。
 
 `stable: true` 且省略 enabled 时补 1；显式 enabled 小于等于 0 会报错。`exclude: true` 不等于关闭时钟；引用该节点的 source 连接会被忽略，其他节点和连接保留。
+
+删除节点和场景里的字段 `low_power`。需要停钟时，给可控上游和端点分别配置目标，例如 gate 的 `open: 0` 与 clk 的 `enabled: 0`。名为 `low_power` 的整套配置仍可使用，名字不会触发 SV 的 `tree.low_power()`。
 
 MUX 的合法选择来自 `source` 的实际键集合。例如只有 `"2"`、`"5"` 时，只能选 2 或 5。迁移时删除 `max_sel`；需要固定某一路时用 `sel`。
 
