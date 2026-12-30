@@ -1,0 +1,13 @@
+`ifndef {{ (settings.class_prefix ~ "div_n") | upper }}
+`define {{ (settings.class_prefix ~ "div_n") | upper }}
+
+class {{ settings.class_prefix }}div_n extends {{ settings.class_prefix }}div_div;
+    `uvm_object_utils({{ settings.class_prefix }}div_n)
+
+    function new(string name = "");
+        super.new(name);
+        kind = "div_n";
+    endfunction
+endclass
+
+`endif

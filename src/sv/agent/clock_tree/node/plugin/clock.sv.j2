@@ -1,0 +1,13 @@
+`ifndef {{ (settings.class_prefix ~ "clock") | upper }}
+`define {{ (settings.class_prefix ~ "clock") | upper }}
+
+class {{ settings.class_prefix }}clock extends {{ settings.class_prefix }}clk;
+    `uvm_object_utils({{ settings.class_prefix }}clock)
+
+    function new(string name = "");
+        super.new(name);
+        kind = "clock";
+    endfunction
+endclass
+
+`endif

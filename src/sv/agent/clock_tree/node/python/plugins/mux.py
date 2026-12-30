@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from pydantic import Field
 
@@ -50,3 +50,21 @@ class MuxConfig(NodePluginConfig):
         if self.sel is not None and self.unfix_sel is None:
             values.append(("unfix_sel", "1'b0"))
         return values
+
+
+class BoundedMuxConfig(MuxConfig):
+    """Validate physical selector codes before using the generic mux implementation."""
+
+    channel_count: ClassVar[int]
+    minimum_sources: ClassVar[int]
+
+    def validate_node(self, node: Node, input_keys: set[str]) -> None:
+        keys = {"0" if key == "" else key for key in input_keys}
+        legal = {str(key) for key in range(self.channel_count)}
+        if (len(keys) < self.minimum_sources or not keys <= legal
+                or (len(keys) == 1 and keys != {"0"})):
+            raise ValueError(f"MUX_SOURCE_KEYS: {node.kind!r} has invalid source keys {sorted(keys)!r}")
+        available = {key for key in keys if self.max_sel is None or int(key) <= self.max_sel}
+        if not available or (self.sel is not None and str(self.sel) not in available):
+            raise ValueError(f"MUX_SEL_MISSING: {node.kind!r} has no selectable source for 'sel' {self.sel!r}")
+        super().validate_node(node, input_keys)

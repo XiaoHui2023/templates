@@ -105,17 +105,17 @@ nodes:
 
 | `kind` | 字段 |
 | --- | --- |
-| `source`、`source_pad` | `freq` |
+| `source`、`source_pad`、`pad_source` | `freq`；`pad_source` 不填上游 `source` 或寄存器 |
 | `pll`、`pll2` | `pll_kind` 选择实现；`freq`、`enabled`；INNO 还支持 `group_id` |
 | `clk_mux_3to3` | `sel`、`unfix_sel`、`scan_sel`、`external_sel`、`external_scan`，共享打包选择字段 |
 | `eth_div` | `ratio`、`unfix_ratio`、`scan_mode`、`external_ratio`、`external_scan` |
-| `clk` | `freq`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_freq`、`unfix_enabled` |
-| `cell` | `cell_kind`、`freq`、`enabled` |
+| `clk`、`clock` | `freq`、`enabled`、`low_power`、`stable`、`check_duty`、`unfix_freq`、`unfix_enabled` |
+| `cell`、`occ_clk_cell` | `cell_kind`、`freq`、`enabled`；`occ_clk_cell` 仅作直通观测 |
 | `gate` | `open`、`unfix_open`、`fix_open`、`fix_close` |
-| `mux`、`inv_mux` | `max_sel`、`sel`、`unfix_sel`、`external_sel`、`external_scan`、`scan_sel` |
-| `div_div` | `ratio`、`unfix_ratio` |
-| `div_div_r`、`div_dto` | `ratio`、`unfix_ratio` |
-| `div32` | 固定 32 分频，填写 `source`，不允许填写 `ratio` 或 `unfix_ratio` |
+| `mux`、`inv_mux`、`clockmux`、`mux2`、`mux4` | `max_sel`、`sel`、`unfix_sel`、`external_sel`、`external_scan`、`scan_sel` |
+| `div_div`、`div`、`div_n`、`div_n16` | `ratio`、`unfix_ratio` |
+| `div_div_r`、`div_dto`、`dto_n` | `ratio`、`unfix_ratio` |
+| `div2`、`div3`、`div32`、`div824` | 分别固定为 2、3、32、824 分频，只指定一个上游 `source`，不配置寄存器或分频比 |
 | `clk_div_with_clken` | `ratio`、`unfix_ratio`，ratio 为 2、3、4 或 6 |
 | `inv`、`inv_cell` | `inverted`、`fix_inverted` |
 
@@ -124,6 +124,8 @@ nodes:
 mux 的选择值来自 source 的实际键集合。键使用非负整数的十进制字符串；例如只有 `"2"`、`"5"` 时，只允许选择 2 或 5。省略 max_sel 不增加上限，填写后只缩小该集合。
 
 `inv_mux` 与 `mux` 使用相同的选择配置和检查，不执行反相检查；切换等待使用 `settings.plugin.mux`。
+
+`clockmux` 必须提供选择号 0 和 1；`mux2` 也允许只接 0。`mux4` 从 0 到 3 中接入两到四路，保留原选择号，例如接入 0、2、3 时不能选择 1。这三个插件也使用 `settings.plugin.mux` 的切换等待设置。
 
 ## 固定节点与可编程节点
 
@@ -147,9 +149,9 @@ nodes:
 
 | 节点 | 启用寄存器配置时必须绑定 | 可选寄存器 |
 | --- | --- | --- |
-| mux、inv_mux、gate、可编程反相器 | `reg` | |
-| div_div | `rst`、`div` | `load` |
-| div_dto | `rst`、`bypass`、`step` | `load` |
+| mux、inv_mux、clockmux、mux2、mux4、gate、可编程反相器 | `reg` | |
+| div_div、div、div_n、div_n16 | `rst`、`div` | `load` |
+| div_dto、dto_n | `rst`、`bypass`、`step` | `load` |
 | clk_div_with_clken | `div` 或 `reg` | `rst`、`load` |
 | `pll` / `SC` | `lock`、`vocpd`、`postdivpd`、`dsmpd`、`pd`、`bypass`、`refdiv`、`postdiv2`、`postdiv1`、`fbdiv` | |
 | `pll2` / `INNO` | `lock`、`pd`、`postdiv1`、`refdiv`、`postdiv2`、`fbdiv` | |
@@ -157,7 +159,9 @@ nodes:
 | `pll` / `TCI` | `lock`、`bypass`、`pwrdn`、`reset`、`clkod`、`clkf`、`clkr`、`bwadj` | |
 | `pll` / `DW` | `lock`、`fbdiv`、`prediv`、`reset`、`pwron`、`shift`、`bypass`、`divvcor`、`r`、`p`、`divvcop`、`enr`、`enp` | |
 
-`div_div_r` 和 `div32` 不支持寄存器。通用的 `div_div_r` 用 `ratio` 描述硬件的固定分频比。`div32` 只写 `kind: div32` 和 `source: upstream` 即可；不允许填写 `ratio` 或 `unfix_ratio`。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
+`div` 和 `div_n` 按同一整数分频契约工作，向 `div` 字段写入分频比减一。普通整数分频器从绑定的字段或切片读取位宽；`div_n16` 支持分频比 1 到 65536，绑定寄存器时要求有效位宽恰好为 16 位。`dto_n` 使用 `div_dto` 的步进编码、旁路和可选 `load` 控制。两组分别沿用 `settings.plugin.div_div`、`settings.plugin.div_dto`。
+
+`div_div_r` 不支持寄存器，用 `ratio` 描述硬件的固定分频比。`div2`、`div3`、`div32`、`div824` 的分频比由插件固定，连 `ratio` 和 `unfix_ratio` 都不填写。反相器不填寄存器时按 `inverted` 固定，省略为反相。PLL 不填寄存器时表示外部固定时钟，填写正频率或明确关闭；填写寄存器则必须提供对应型号的完整字段。全部节点均无需寄存器时，可以省略 `class_regmodel`。
 
 ## 插件设置
 

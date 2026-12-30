@@ -554,12 +554,6 @@ def check_output_contract(executable: str, work: Path, *, basic_uvm: Path | None
             raise ValueError(f"Default output contract lost {line}")
     if "fixed32.f_" in tree:
         raise ValueError("Hardwired div32 emitted a register binding")
-    fixed_plugin = default_products["node/plugin/div32.sv"]
-    for line in ("FIXED_RATIO = 32;", "_resolved_ratio == FIXED_RATIO;", "ratio = FIXED_RATIO;",
-                 "_hardwired = 1'b1;", "unfix_ratio = 1'b0;"):
-        if line not in fixed_plugin:
-            raise ValueError(f"div32 must own its hardware ratio: {line}")
-
     settings = {"plugin": {"clk_mux_3to3": {"outputs": ["route_a", "route_b", "route_c"]},
                            "clk_div_with_clken": {"outputs": ["core", "bus", "valid"]}}}
     custom = nodes | {
@@ -672,6 +666,101 @@ endmodule
     return len(rejected) + 1
 
 
+def check_extended_kinds(executable: str, work: Path, uvm: Path | None) -> int:
+    upstream = {"kind": "source", "freq": 240_000_000}
+    fixed = {"div2": 2, "div3": 3, "div32": 32, "div824": 824}
+    leaves = {
+        "clock": {"source": "sparse"},
+        "pad_source": {"freq": 240_000_000},
+        "occ_clk_cell": {"source": "endpoint"},
+        "clockmux": {"source": {"0": "refclk", "1": "pad"}, "sel": 1},
+        "mux2": {"source": {"0": "refclk"}, "sel": 0},
+        "mux4": {"source": {"0": "refclk", "2": "two", "3": "three"}, "sel": 3},
+        "dto_n": {"source": "refclk", "ratio": 4,
+                  "regs": {"rst": "dto.rst", "bypass": "dto.bypass", "step": "dto.step"}},
+        "div": {"source": "refclk", "ratio": 8, "regs": {"rst": "narrow.rst", "div": "narrow.div"}},
+        "div_n": {"source": "refclk", "ratio": 8, "regs": {"rst": "other.rst", "div": "other.div"}},
+        "div_n16": {"source": "refclk", "ratio": 65_536,
+                    "regs": {"rst": "wide.rst", "div": "wide.div[17:2]", "load": "wide.load"}},
+        **{kind: {"source": "refclk"} for kind in fixed},
+    }
+    names = ("endpoint", "pad", "occ", "sw", "single", "sparse", "dto_variant",
+             "integer_a", "integer_b", "integer_16", "two", "three", "thirtytwo", "long_div")
+    nodes = {name: {"kind": kind} | config for name, (kind, config) in zip(names, leaves.items(), strict=True)}
+    settings = {"class_regmodel": "extended_ral", "direct_config": True}
+    run = render(executable, work, "extended-kinds", {"settings": settings, "nodes": {"refclk": upstream} | nodes})
+    if run.returncode:
+        raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+    output = work / "extended-kinds"
+    products = read_output(output)
+    tree = products["node/base/tree.sv"]
+    for name, config in nodes.items():
+        kind = config["kind"]
+        if (f'{name} = clk_tree_{kind}::type_id::create("{name}");' not in tree
+                or f'{name}.kind = "{kind}";' not in tree):
+            raise ValueError(f"{name}: kind {kind!r} was not instantiated by its own type")
+        if kind in fixed:
+            if (f"extends clk_tree_fixed_divider_base#({fixed[kind]});" not in products[f"node/plugin/{kind}.sv"]
+                    or f"{name}.f_" in tree or f"{name}.ratio =" in tree):
+                raise ValueError(f"{kind}: lost the built-in ratio or emitted a register binding")
+    fixed_base = products["node/plugin/support/fixed_divider_base.sv"]
+    for statement in ("_resolved_ratio == FIXED_RATIO;", "ratio = FIXED_RATIO;",
+                      "_hardwired = 1'b1;", "unfix_ratio = 1'b0;"):
+        if statement not in fixed_base:
+            raise ValueError(f"Fixed divider behavior lost {statement}")
+    for statement in ('sparse.set_source("2", two);', 'sparse.set_source("3", three);',
+                      "integer_16.f_div.width = 16;", "integer_16.f_div.offset = 2;",
+                      "integer_16.ratio = 65536;"):
+        if statement not in tree:
+            raise ValueError(f"Extended node contract lost {statement}")
+    if 'sparse.set_source("1",' in tree:
+        raise ValueError("Sparse mux inputs were renumbered")
+    width_hook = products["node/plugin/div_n16.sv"].partition("function void post_register_bind();")[2]
+    measured, checked, bound = (width_hook.find(statement) for statement in
+                                ("f_div.effective_width()", "width != DIV_WIDTH", "super.post_register_bind();"))
+    if not 0 <= measured < checked < bound:
+        raise ValueError("div_n16 must check the effective RAL width before the inherited bind hook")
+
+    if uvm is not None:
+        ral = work / "extended_ral.sv"
+        ral.write_text("""import uvm_pkg::*;
+class extended_div_controls;
+    uvm_reg_field rst, div, load, bypass, step;
+endclass
+class extended_ral extends uvm_reg_block;
+    extended_div_controls narrow, other, wide, dto;
+    function new();
+        super.new("extended_ral");
+    endfunction
+endclass
+""", encoding="ascii")
+        probe = work / "extended_smoke.sv"
+        probe.write_text("module extended_smoke; clk_tree_tree tree; endmodule\n", encoding="ascii")
+        for name in ("all.f", "config.f"):
+            elaborate(output, uvm, probe, ("extended_smoke",), ral, filelist_name=name)
+
+    rejected = (
+        ("sw", {"source": {"0": "refclk"}}, "MUX_SOURCE_KEYS"),
+        ("single", {"sel": 1}, "MUX_SEL_MISSING"),
+        ("sparse", {"sel": 1}, "MUX_SEL_MISSING"),
+        ("sparse", {"source": {"0": "refclk", "4": "refclk"}}, "MUX_SOURCE_KEYS"),
+        ("pad", {"source": "refclk"}, "PAD_SOURCE_UPSTREAM"),
+        ("integer_16", {"ratio": 65_537}, "65536"),
+        ("integer_16", {"regs": {"rst": "wide.rst", "div": "wide.div[14:0]"}}, "DIV_N16_WIDTH"),
+        ("two", {"ratio": 2}, "FIXED_DIVIDER_RATIO"),
+        ("three", {"unfix_ratio": False}, "FIXED_DIVIDER_RATIO"),
+        ("long_div", {"regs": {"div": "wide.div"}}, "不支持寄存器字段"),
+    )
+    for index, (name, patch, diagnostic) in enumerate(rejected):
+        fixture = f"bad-extended-kind-{index}"
+        run = render(executable, work, fixture, {"settings": settings, "nodes":
+                     {"refclk": upstream} | nodes | {name: nodes[name] | patch}})
+        message = (run.stdout + run.stderr).decode(errors="replace")
+        if run.returncode == 0 or diagnostic not in message or (work / fixture / "node/base/tree.sv").exists():
+            raise ValueError(f"{name}: expected {diagnostic!r}, got {message}")
+    return len(rejected)
+
+
 def staged_clock_tree() -> bool:
     def paths(*args: str) -> set[str]:
         raw = subprocess.check_output(["git", *args, "-z"], cwd=ROOT)
@@ -699,7 +788,7 @@ def basic_toolchain() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--basic", action="store_true", help="generate and elaborate two small fixtures; no simulation")
+    parser.add_argument("--basic", action="store_true", help="generate and elaborate small fixtures; no simulation")
     parser.add_argument("--staged", action="store_true", help="only run when clock-tree changes are staged")
     args = parser.parse_args()
     if args.staged and not staged_clock_tree():
@@ -709,9 +798,12 @@ def main() -> None:
     workspace.mkdir(exist_ok=True)
     if args.basic:
         with tempfile.TemporaryDirectory(prefix="clock-tree-basic-", dir=workspace) as directory:
-            rejected = check_output_contract(executable, Path(directory), basic_uvm=basic_toolchain())
+            work = Path(directory)
+            uvm = basic_toolchain()
+            rejected = check_output_contract(executable, work, basic_uvm=uvm)
+            rejected += check_extended_kinds(executable, work, uvm)
         print(json.dumps({"passed": True, "profile": "basic", "sv_elaborated": True,
-                          "fixtures": 2, "rejected_controls": rejected}))
+                          "fixtures": 3, "rejected_controls": rejected}))
         return
     results = {}
     with tempfile.TemporaryDirectory(prefix="clock-tree-generation-", dir=workspace) as directory:
@@ -757,6 +849,8 @@ def main() -> None:
         rejected_routing = check_pll_and_routing(executable, work)
         rejected_controls = check_external_controls(executable, work)
         rejected_outputs = check_output_contract(executable, work)
+        uvm = os.environ.get("CLOCK_TREE_UVM_SRC")
+        rejected_kinds = check_extended_kinds(executable, work, Path(uvm).resolve() if uvm else None)
         probe_output = os.environ.get("CLOCK_TREE_PROBE_OUTPUT")
         if probe_output:
             destination = Path(probe_output)
@@ -768,7 +862,8 @@ def main() -> None:
                       "sv_elaborated": bool(os.environ.get("CLOCK_TREE_UVM_SRC")),
                       "profiles": {name: len(products) for name, products in results.items()},
                       "rejected_controls": check_controls(disabled, enabled) + rejected_node_fields
-                      + rejected_external + rejected_graph + rejected_routing + rejected_controls + rejected_outputs}))
+                      + rejected_external + rejected_graph + rejected_routing + rejected_controls + rejected_outputs
+                      + rejected_kinds}))
 
 
 if __name__ == "__main__":

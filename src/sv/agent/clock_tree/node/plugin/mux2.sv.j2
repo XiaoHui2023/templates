@@ -1,0 +1,13 @@
+`ifndef {{ (settings.class_prefix ~ "mux2") | upper }}
+`define {{ (settings.class_prefix ~ "mux2") | upper }}
+
+class {{ settings.class_prefix }}mux2 extends {{ settings.class_prefix }}mux;
+    `uvm_object_utils({{ settings.class_prefix }}mux2)
+
+    function new(string name = "");
+        super.new(name);
+        kind = "mux2";
+    endfunction
+endclass
+
+`endif

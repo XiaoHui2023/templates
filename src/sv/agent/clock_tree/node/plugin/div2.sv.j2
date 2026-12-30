@@ -1,0 +1,13 @@
+`ifndef {{ (settings.class_prefix ~ "div2") | upper }}
+`define {{ (settings.class_prefix ~ "div2") | upper }}
+
+class {{ settings.class_prefix }}div2 extends {{ settings.class_prefix }}fixed_divider_base#(2);
+    `uvm_object_utils({{ settings.class_prefix }}div2)
+
+    function new(string name = "");
+        super.new(name);
+        kind = "div2";
+    endfunction
+endclass
+
+`endif

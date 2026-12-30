@@ -1,0 +1,13 @@
+`ifndef {{ (settings.class_prefix ~ "pad_source") | upper }}
+`define {{ (settings.class_prefix ~ "pad_source") | upper }}
+
+class {{ settings.class_prefix }}pad_source extends {{ settings.class_prefix }}source_pad;
+    `uvm_object_utils({{ settings.class_prefix }}pad_source)
+
+    function new(string name = "");
+        super.new(name);
+        kind = "pad_source";
+    endfunction
+endclass
+
+`endif

@@ -1,0 +1,16 @@
+`ifndef {{ (settings.class_prefix ~ "fixed_divider_base") | upper }}
+`define {{ (settings.class_prefix ~ "fixed_divider_base") | upper }}
+
+virtual class {{ settings.class_prefix }}fixed_divider_base #(int FIXED_RATIO = 1)
+        extends {{ settings.class_prefix }}ratio_base;
+    constraint cst_fixed_ratio { _resolved_ratio == FIXED_RATIO; }
+
+    function new(string name = "");
+        super.new(name);
+        ratio = FIXED_RATIO;
+        _hardwired = 1'b1;
+        unfix_ratio = 1'b0;
+    endfunction
+endclass
+
+`endif

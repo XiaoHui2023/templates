@@ -1,0 +1,13 @@
+`ifndef {{ (settings.class_prefix ~ "occ_clk_cell") | upper }}
+`define {{ (settings.class_prefix ~ "occ_clk_cell") | upper }}
+
+class {{ settings.class_prefix }}occ_clk_cell extends {{ settings.class_prefix }}cell;
+    `uvm_object_utils({{ settings.class_prefix }}occ_clk_cell)
+
+    function new(string name = "");
+        super.new(name);
+        kind = "occ_clk_cell";
+    endfunction
+endclass
+
+`endif

@@ -25,12 +25,38 @@ from .plugins.pll2 import Pll2NodeConfig
 from .plugins import _pll_family
 from .plugins.source import SourceNodeConfig
 from .plugins.source_pad import SourcePadConfig
+from .plugins.clock import ClockConfig
+from .plugins.clockmux import ClockMuxConfig
+from .plugins.div import DivConfig
+from .plugins.div_n import DivNConfig
+from .plugins.div_n16 import DivN16Config
+from .plugins.div2 import Div2Config
+from .plugins.div3 import Div3Config
+from .plugins.div824 import Div824Config
+from .plugins.dto_n import DtoNConfig
+from .plugins.mux2 import Mux2Config
+from .plugins.mux4 import Mux4Config
+from .plugins.occ_clk_cell import OccClkCellConfig
+from .plugins.pad_source import PadSourceConfig
 from .plugins._families import DividerSettings, InverterSettings
 
 PluginConfigType: TypeAlias = type[NodePluginConfig]
 PluginSettingsType: TypeAlias = type[NodePluginSettings]
 
 PLUGIN_CONFIGS: dict[str, PluginConfigType] = {
+    "clock": ClockConfig,
+    "clockmux": ClockMuxConfig,
+    "div": DivConfig,
+    "div_n": DivNConfig,
+    "div_n16": DivN16Config,
+    "div2": Div2Config,
+    "div3": Div3Config,
+    "div824": Div824Config,
+    "dto_n": DtoNConfig,
+    "mux2": Mux2Config,
+    "mux4": Mux4Config,
+    "occ_clk_cell": OccClkCellConfig,
+    "pad_source": PadSourceConfig,
     "cell": CellConfig,
     "clk": ClkConfig,
     "clk_mux_3to3": ClkMux3To3Config,

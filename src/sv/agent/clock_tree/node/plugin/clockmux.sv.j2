@@ -1,0 +1,13 @@
+`ifndef {{ (settings.class_prefix ~ "clockmux") | upper }}
+`define {{ (settings.class_prefix ~ "clockmux") | upper }}
+
+class {{ settings.class_prefix }}clockmux extends {{ settings.class_prefix }}mux;
+    `uvm_object_utils({{ settings.class_prefix }}clockmux)
+
+    function new(string name = "");
+        super.new(name);
+        kind = "clockmux";
+    endfunction
+endclass
+
+`endif

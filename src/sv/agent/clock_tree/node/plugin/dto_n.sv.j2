@@ -1,0 +1,13 @@
+`ifndef {{ (settings.class_prefix ~ "dto_n") | upper }}
+`define {{ (settings.class_prefix ~ "dto_n") | upper }}
+
+class {{ settings.class_prefix }}dto_n extends {{ settings.class_prefix }}div_dto;
+    `uvm_object_utils({{ settings.class_prefix }}dto_n)
+
+    function new(string name = "");
+        super.new(name);
+        kind = "dto_n";
+    endfunction
+endclass
+
+`endif
