@@ -10,6 +10,7 @@ class {{ settings.class_prefix }}config_context;
         string role;
         sharing_e policy;
         int value;
+        string merge_group;
     } field_claim;
     typedef field_claim claim_queue[$];
     typedef {{ settings.class_prefix }}reg reg_queue[$];
@@ -178,7 +179,8 @@ class {{ settings.class_prefix }}config_context;
     // Validate effective bindings, including different paths resolving to the same physical bits.
     function void declare_field(
             {{ settings.class_prefix }}node_base node_h, string device, string role,
-            {{ settings.class_prefix }}reg field_h, sharing_e policy, int value, bit active = 1'b1);
+            {{ settings.class_prefix }}reg field_h, sharing_e policy, int value, bit active = 1'b1,
+            string merge_group = "");
         field_claim other;
         int register_id;
         int offered_value;
@@ -214,7 +216,8 @@ class {{ settings.class_prefix }}config_context;
                 if (write_key(other.field_h) == key && policy == other.policy) begin
                     if (policy == OWNER && device == other.device && role == other.role)
                         continue;
-                    if ((policy == MERGE || policy == ORDERED) && value == other.value) begin
+                    if ((policy == MERGE || policy == ORDERED) && value == other.value
+                            && merge_group == other.merge_group) begin
                         if (policy == MERGE || device == other.device)
                             continue;
                         if (!{{ settings.class_prefix }}node_depends_on(node_h, other.node_h)
@@ -222,13 +225,13 @@ class {{ settings.class_prefix }}config_context;
                             continue;
                     end
                 end
-                fail($sformatf("REG_SHARE: %s conflicts with %s.%s (%s/%s, codes %0d/%0d); use separate slices or one supported writer",
+                fail($sformatf("REG_SHARE: %s conflicts with %s.%s (%s/%s, codes %0d/%0d, merge groups '%s'/'%s'); use separate slices or one supported writer",
                     detail, other.node_h.get_name(), other.role, policy.name(), other.policy.name(),
-                    value, other.value));
+                    value, other.value, merge_group, other.merge_group));
                 return;
             end
         end
-        field_claims[register_id].push_back('{node_h, field_h, device, role, policy, value});
+        field_claims[register_id].push_back('{node_h, field_h, device, role, policy, value, merge_group});
         if (policy != READ) active_fields[node_h.get_inst_id()].push_back(field_h);
     endfunction
 
@@ -263,6 +266,24 @@ class {{ settings.class_prefix }}config_context;
         if (node_writes.exists(node_h.get_inst_id()))
             return node_writes[node_h.get_inst_id()];
         return null;
+    endfunction
+
+    // 仅对不会被临时改写的共享字段记录读回。
+    function void observe_shared_write({{ settings.class_prefix }}node_base node_h, int value);
+        {{ settings.class_prefix }}config_action write_h;
+        if (!require_open()) return;
+        write_h = shared_write(node_h);
+        if (write_h == null) begin
+            fail({node_h.get_name(), ": no planned shared write for readback"});
+            return;
+        end
+        if (write_h.has_readback && write_h.readback_value != value) begin
+            fail($sformatf("REG_SHARE: %s and %s read different values of one shared field (%0d/%0d)",
+                write_h.owner.get_name(), node_h.get_name(), write_h.readback_value, value));
+            return;
+        end
+        write_h.has_readback = 1'b1;
+        write_h.readback_value = value;
     endfunction
 
     // A directly cascaded peer may supply its output as part of the same write or lease.
@@ -494,6 +515,8 @@ class {{ settings.class_prefix }}config_context;
                     continue;
                 end
                 if (action_h.deferred) begin
+                    if (action_h.delay_ns > 0.0)
+                        action_h.next_poll_tick = {{ settings.class_prefix }}time_domain::after_ns(action_h.delay_ns);
                     pending.push_back(action_h);
                     continue;
                 end
@@ -501,7 +524,9 @@ class {{ settings.class_prefix }}config_context;
                     {{ settings.class_prefix }}config_action::EXECUTE: action_h.owner.execute_configuration(this, action_h.token);
                     {{ settings.class_prefix }}config_action::ACQUIRE: action_h.owner.acquire_requirement(this, leases[action_h.lease_key]);
                     {{ settings.class_prefix }}config_action::RELEASE: action_h.owner.release_requirement(this, leases[action_h.lease_key]);
-                    {{ settings.class_prefix }}config_action::WRITE_FIELD: io.write_reg(action_h.write_field, action_h.write_value);
+                    {{ settings.class_prefix }}config_action::WRITE_FIELD:
+                        if (!action_h.has_readback || action_h.readback_value != action_h.write_value)
+                            io.write_reg(action_h.write_field, action_h.write_value);
                     default: fail("invalid configuration action kind");
                 endcase
                 if (has_failed()) return;

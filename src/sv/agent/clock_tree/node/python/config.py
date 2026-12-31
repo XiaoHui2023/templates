@@ -22,8 +22,11 @@ class RegisterRole:
     sharing: RegisterSharing
     encoding: str | None = None
     when: str | None = None
+    merge_group: str = ""
 
     def __post_init__(self) -> None:
+        if self.merge_group and self.sharing != "merge":
+            raise ValueError("only merge writers can declare a merge group")
         if self.mode not in {"steady", "status", "trigger", "sequence"}:
             raise ValueError(f"unknown register role mode: {self.mode!r}")
         if self.mode == "steady":

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -926,9 +927,14 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
             raise ValueError(f"Missing shared register constraint: {condition}")
     declaration_sv = " ".join(products["node/base/tree.sv"].split())
     for mux in ("shared_mux_a", "shared_mux_b", "shared_mux_c"):
-        if (f"clk_tree_config_context::OWNER, {mux}._resolved_sel, !{mux}.sampled_scan);" not in
-                declaration_sv or f"{mux}._resolved_sel" in constraints):
-            raise ValueError(f"{mux}: a scan-bypassable owner must declare only its active register claim")
+        if (f'clk_tree_config_context::MERGE, {mux}._resolved_sel, !{mux}.sampled_scan, "stable_readback");'
+                not in declaration_sv):
+            raise ValueError(f"{mux}: missing guarded shared write declaration")
+    for lhs, rhs in (("a", "b"), ("a", "c"), ("b", "c")):
+        first, second = f"shared_mux_{lhs}", f"shared_mux_{rhs}"
+        if (f"((!{first}.sampled_scan) && (!{second}.sampled_scan)) -> "
+                f"{first}._resolved_sel == {second}._resolved_sel;") not in constraints:
+            raise ValueError(f"Missing guarded encoding equality for {first} and {second}")
 
     role_conflicts = (
         (topology | {"point": topology["point"] | {"reg": "ctrl.unused"}}, "UNDECLARED_REG_ROLE"),
@@ -1035,6 +1041,8 @@ endmodule
             if entries.index("configurations.sv") <= entries.index("node/base/tree.sv"):
                 raise ValueError(f"{name}: configuration functions must follow the tree declaration")
             elaborate(output, uvm, probe, ("configuration_smoke",), imports, filelist_name=name)
+        elaborate(output, uvm, ROOT / "tools/clock_tree_shared_write_probe.sv",
+                  ("clock_tree_shared_write_probe",), imports, filelist_name="config.f")
 
         probe.write_text("""module measurement_calls;
     task automatic call_measure(clk_tree_kit_sequencer kit, clk_tree_tree tree);
@@ -1191,8 +1199,12 @@ def main() -> None:
                           "fixtures": 5, "rejected_controls": rejected}))
         return
     results = {}
-    with tempfile.TemporaryDirectory(prefix="clock-tree-generation-", dir=workspace) as directory:
+    with (tempfile.TemporaryDirectory(prefix="clock-tree-generation-", dir=workspace) as directory,
+          ThreadPoolExecutor(max_workers=2) as workers):
         work = Path(directory)
+        outputs_work = work / "output-checks"
+        outputs_work.mkdir()
+        outputs_check = workers.submit(check_output_contract, executable, outputs_work)
         for suffix, implementation in (("yaml", "sc"), ("json", "tci")):
             name = f"example-{suffix}"
             run = render(executable, work, name, ROOT / FAMILY / f"example.{suffix}")
@@ -1226,22 +1238,30 @@ def main() -> None:
             if any("frequence" in content for file, content in results[name].items()
                    if file.endswith(".sv")):
                 raise ValueError(f"{name} generated a retired SV frequency identifier")
-        rejected_node_fields = check_node_fields(executable, work, data, results["direct_config"])
+        fields_work = work / "node-field-checks"
+        fields_work.mkdir()
+        fields_check = workers.submit(check_node_fields, executable, fields_work, data, results["direct_config"])
         rejected_external = check_external_graph(executable, work)
         check_optional_load(executable, work)
         check_divider_width(executable, work)
         rejected_graph = check_graph(executable, work)
         rejected_routing = check_pll_and_routing(executable, work)
         rejected_controls = check_external_controls(executable, work)
-        rejected_outputs = check_output_contract(executable, work)
+        rejected_outputs = outputs_check.result()
         uvm = os.environ.get("CLOCK_TREE_UVM_SRC")
         rejected_kinds = check_extended_kinds(executable, work, Path(uvm).resolve() if uvm else None)
         rejected_profiles = check_configuration_profiles(executable, work, Path(uvm).resolve() if uvm else None)
         check_register_policy_coverage(executable, work)
+        rejected_node_fields = fields_check.result()
         probe_output = os.environ.get("CLOCK_TREE_PROBE_OUTPUT")
         if probe_output:
             destination = Path(probe_output)
             shutil.copytree(work / "pll-routing", destination)
+            (destination / "fixture_ral.sv").write_text(PROBE_RAL, encoding="ascii")
+        shared_output = os.environ.get("CLOCK_TREE_SHARED_WRITE_PROBE_OUTPUT")
+        if shared_output:
+            destination = Path(shared_output)
+            shutil.copytree(work / "configuration-profiles", destination)
             (destination / "fixture_ral.sv").write_text(PROBE_RAL, encoding="ascii")
     disabled, enabled = results["normal"], results["direct_config"]
     compare(disabled, enabled)

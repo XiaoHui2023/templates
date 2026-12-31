@@ -16,3 +16,9 @@ The command without `--basic` remains the broader generation regression for inte
 changes to graph validation, controls, and plugin semantics. Run behavioral route or UVM
 fixtures only when that behavior is under test; they are not prerequisites for routine
 template commits.
+
+For shared-selector changes, set `CLOCK_TREE_SHARED_WRITE_PROBE_OUTPUT` to a new directory
+and run the broad check (without `--basic`). Simulate `clock_tree_shared_write_probe`
+with UVM, the exported `fixture_ral.sv` and `config.f`, and
+[`clock_tree_shared_write_probe.sv`](clock_tree_shared_write_probe.sv). The probe drives
+resolved selector values directly; the generation check verifies the guarded constraint.

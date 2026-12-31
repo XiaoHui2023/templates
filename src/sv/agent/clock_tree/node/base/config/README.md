@@ -5,8 +5,8 @@
 ## mux 切换
 
 1. 读取旧sel，与目标相同则省略切换。
-2. 创建select动作，请求旧、新输入保持可用，直到切换完成。
-3. 两个输入就绪后，等待一个最慢输入周期，再写sel。
+2. 每个参与节点请求自己的旧、新输入，保持到该节点切换完成。
+3. 各节点的两路输入就绪后，分别等一个最慢输入周期。全部满足后，共享动作写一次选择位。
 4. 等待 `switch_cycles` 个最慢输入周期，期间执行其他就绪动作。
 5. 切换完成后释放输入需求；旧输入没有其他使用者时才允许关闭。
 
@@ -25,26 +25,13 @@ context_h.after_action(use_action, lease.ready);
 
 第一行只声明需求，不立即打开时钟，也不自动让use_action等待ready。第二行不能省略。资源的release会自动等待completion。
 
-mux将写sel和切换完成拆成两个动作；target原本就是该节点的最终动作，select_action由插件添加：
-
-```systemverilog
-select_action = context_h.add_action(this, 1, {get_name(), ".select"});
-old_input = context_h.require_available(to_source[current_sel], target);
-new_input = context_h.require_available(to_source[_resolved_sel], target);
-context_h.after_action(select_action, old_input.ready);
-context_h.after_action(select_action, new_input.ready);
-context_h.after_action(target, select_action);
-context_h.defer_action(target);
-```
-
 | 动作 | 等待谁 | 完成意味着什么 |
 | --- | --- | --- |
-| old_input.ready、new_input.ready | 各自的上游需求和必要配置 | 旧、新输入可以使用 |
-| select_action | 两个ready | 已写sel，并记录切换完成时刻 |
-| target | select_action及完成等待 | 最慢输入的switch_cycles已过 |
-| 两个release_action | target及同资源其他消费者 | 不再为本次切换保留输入 |
+| 各节点的 `input_ready` | 自己的旧、新输入及写前周期 | 该节点可以切换 |
+| 共享写入动作 | 所有参与节点的 `input_ready` | 选择位已配置 |
+| 各节点的 `target` | 共享写入，以及该节点的切换预算 | 该节点可以释放输入 |
 
-这里的completion传target，不能传select_action：寄存器写完不等于内部切换完成。示例省略失败分支；实际插件在每次require_available后检查规划结果。
+申请输入时把本节点的 `target` 作为使用结束点，不能传共享写入动作：寄存器写完不等于内部切换完成。共用选择位不等于共用输入或可用状态。
 
 最终目标仍能提供资源时，目标动作排在ready之前；最终目标会关闭资源时，排在release之后。释放不等于关闭：没有最终目标才恢复临时快照；已有开启目标则保持开启。
 
@@ -85,6 +72,8 @@ PLL编程在寄存器总线上依次完成，硬件锁定可以重叠。每个PL
 等式只约束稳态写入值，不代表写入动作可以合并。复位、触发和多步编程仍由各插件安排。
 
 可合并的动作由插件通过 `shared_configuration_write()` 声明。上下文按实际 RAL 字段和切片合并同值动作，保留各节点的完成动作。共用字段的节点即使没有测点，也在该字段被选中配置时加入计划，校验自己的目标并更新节点状态。
+
+允许依据规划读回跳过写入时，各参与节点必须观察到同一个值；若读回互相矛盾，执行前报错。这种用法不能与会在临时需求中改写该字段的控制混用。两份绑定若使用不同路径，生成器不会凭路径猜测等价关系；实际 RAL 对象上的冲突在规划入口检查。
 
 串联 gate 共用同一个开关位时，共享写仍等待第一个独立上游。只有插件明确允许由同一次写入开启、且直接上游确属这次写入，才省去内部的写前等待；不会绕过其他控制器件。临时借用仅在两端使用同一资源时省去内部等待。关闭写等待外部使用者全部释放；开启后的使用者仍要等相关节点完成。每次配置最多发出一次该字段的最终写，临时借用的开启与恢复另计。真正的依赖环仍在执行前报错。
 

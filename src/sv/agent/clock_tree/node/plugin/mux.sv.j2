@@ -102,6 +102,15 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
     // Provides a selectable final input.
     virtual function bit has_configuration(); return f_reg.is_bound() && !sampled_scan; endfunction
 
+    virtual function {{ settings.class_prefix }}reg shared_configuration_write(output int value);
+        value = _resolved_sel;
+        return has_configuration() ? f_reg : null;
+    endfunction
+
+    virtual function void shared_configuration_completed();
+        applied_sel = _resolved_sel;
+    endfunction
+
     virtual function bit sample_external_controls(const ref int values[string]);
         int selected;
         sampled_scan = 0;
@@ -121,15 +130,6 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
         end
         return 1'b1;
     endfunction
-
-    // Shares a selector field while preserving all logical input requirements.
-    virtual function string availability_key();
-        if (!has_configuration()) return super.availability_key();
-        return $sformatf("mux-control:%0d:%0d:%0d", f_reg.field.get_inst_id(), f_reg.offset, f_reg.width);
-    endfunction
-
-    // Compares the encoded selector across register aliases.
-    virtual function string configuration_signature(); return $sformatf("%0d", _resolved_sel); endfunction
 
     // Skip only a branch which cannot reach an observable endpoint.
     virtual function bit requires_observed_descendant();
@@ -195,7 +195,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
     virtual function void plan_configuration(
             {{ settings.class_prefix }}config_context context_h,
             {{ settings.class_prefix }}config_action target);
-        {{ settings.class_prefix }}config_action select_action;
+        {{ settings.class_prefix }}config_action write_h;
         {{ settings.class_prefix }}config_action input_ready;
         {{ settings.class_prefix }}config_lease old_input;
         {{ settings.class_prefix }}config_lease new_input;
@@ -203,6 +203,9 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
         if (!has_configuration())
             return;
         current_sel = observed_sel(context_h);
+        if (context_h.has_failed()) return;
+        context_h.observe_shared_write(this, current_sel);
+        if (context_h.has_failed()) return;
         if (current_sel == _resolved_sel)
             return;
         if (!to_source.exists(current_sel) || to_source[current_sel] == null
@@ -212,7 +215,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
                 get_name(), current_sel, _resolved_sel));
             return;
         end
-        select_action = context_h.add_action(this, 1, {get_name(), ".select"});
+        write_h = context_h.shared_write(this);
         input_ready = context_h.add_action(this, 2, {get_name(), ".input_ready"});
         context_h.defer_action(input_ready);
         old_input = context_h.require_available(to_source[current_sel], target);
@@ -221,8 +224,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
         if (context_h.has_failed()) return;
         context_h.after_action(input_ready, old_input.ready);
         context_h.after_action(input_ready, new_input.ready);
-        context_h.after_action(select_action, input_ready);
-        context_h.after_action(target, select_action);
+        context_h.after_action(write_h, input_ready);
         context_h.defer_action(target);
     endfunction
 
@@ -248,52 +250,25 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
             `uvm_fatal("CLK_TREE", $sformatf("mux %s missing selector register", get_name()))
     endtask
 
-    // Writes selection and records when its completion can be confirmed.
-    virtual task execute_configuration(
-            input {{ settings.class_prefix }}config_context context_h,
-            input int token);
-        int current_sel;
-        uvm_queue#(real) timing;
-        if (!f_reg.is_bound())
-            return;
-        current_sel = observed_sel(context_h);
-        if (current_sel == _resolved_sel) begin
-            applied_sel = current_sel;
-            `uvm_info("CLK_TREE", $sformatf(
-                "config_reg: mux %s skip reg sel %0d", get_name(), _resolved_sel), UVM_HIGH)
-            return;
-        end
-        case (token)
-            1: begin
-                if (!$cast(timing, context_h.runtime_state(this)) || timing == null) begin
-                    context_h.fail("mux selection has no switch budget");
-                    return;
-                end
-                context_h.io.write_reg(f_reg, _resolved_sel);
-                context_h.target(this).next_poll_tick = {{ settings.class_prefix }}time_domain::after_ns(timing.get(0));
-            end
-            0: context_h.fail("mux completion action was not deferred");
-            default: `uvm_fatal("CLK_TREE", "unknown mux configuration action")
-        endcase
-    endtask
     // Confirms the switch budget after the scheduler's wake-up time.
     virtual task poll_configuration(
             input {{ settings.class_prefix }}config_context context_h,
             input int token,
             output bit complete,
             output real retry_ns);
-        uvm_queue#(real) timing;
         complete = 1'b0;
         retry_ns = 0.0;
         case (token)
             0: begin
-                applied_sel = _resolved_sel;
+                shared_configuration_completed();
                 complete = 1'b1;
             end
             2: begin
                 int current_sel;
                 real old_hz, new_hz, slow_hz, settle_ns;
-                if (context_h.runtime_state(this) != null) begin
+                {{ settings.class_prefix }}config_action target;
+                target = context_h.target(this);
+                if (target.delay_ns > 0.0) begin
                     complete = 1'b1;
                     return;
                 end
@@ -308,9 +283,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
                     context_h.fail("mux has no valid switch budget");
                     return;
                 end
-                timing = new();
-                timing.push_back(settle_ns);
-                context_h.set_runtime_state(this, timing);
+                target.delay_ns = settle_ns;
             end
             default: context_h.fail("unknown mux completion action");
         endcase

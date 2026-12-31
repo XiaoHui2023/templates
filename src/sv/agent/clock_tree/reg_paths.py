@@ -160,13 +160,19 @@ def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[str]]:
                 continue
             if lhs.write_owner == rhs.write_owner and lhs.role == rhs.role:
                 continue
-            if lhs.contract.sharing != rhs.contract.sharing or lhs.contract.sharing == "owner":
+            if (lhs.contract.sharing != rhs.contract.sharing or lhs.contract.sharing == "owner"
+                    or lhs.contract.merge_group != rhs.contract.merge_group):
                 raise ValueError(f"REG_SHARE: {lhs.identity!r}: {lhs.sv_access}.{lhs.role} and "
                                  f"{rhs.sv_access}.{rhs.role} need one supported writer")
         if modes != {"steady"}:
             continue
-        for policy in ("merge", "ordered"):
-            contracts = list(dict.fromkeys(row.contract for row in group if row.contract.sharing == policy))
+        compatible: dict[tuple[str, str], list[RegisterRole]] = {}
+        for row in group:
+            contract = row.contract
+            if contract.sharing in ("merge", "ordered"):
+                compatible.setdefault((contract.sharing, contract.merge_group), []).append(contract)
+        for matching in compatible.values():
+            contracts = list(dict.fromkeys(matching))
             anchor = next((contract for contract in contracts if contract.when is None), None)
             # A bypassable writer cannot stand in for other active writers.
             pairs = combinations(contracts, 2) if anchor is None else (
