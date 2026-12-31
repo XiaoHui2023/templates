@@ -78,7 +78,8 @@ class {{ settings.class_prefix }}gate extends {{ settings.class_prefix }}node_ba
     virtual function string availability_key();
         if (!f_reg.is_bound())
             return super.availability_key();
-        return $sformatf("gate-control:%0d:%0d:%0d", f_reg.field.get_inst_id(), f_reg.offset, f_reg.width);
+        return $sformatf("gate-control:%0d:%0d:%0d", f_reg.physical_register_id(),
+            f_reg.physical_offset(), f_reg.effective_width());
     endfunction
 
     // Compares the physical target bit across register aliases.

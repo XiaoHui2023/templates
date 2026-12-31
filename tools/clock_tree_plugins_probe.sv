@@ -88,15 +88,19 @@ endclass
 class clock_tree_plan_rejection extends uvm_report_catcher;
     int caught;
     string message;
+    bit prefix_match;
 
-    function new(string message);
+    function new(string message, bit prefix_match = 0);
         super.new();
         this.message = message;
+        this.prefix_match = prefix_match;
     endfunction
 
     virtual function action_e catch();
+        string actual;
+        actual = get_message();
         if (get_severity() == UVM_FATAL && get_id() == "CLK_TREE"
-                && get_message() == message) begin
+                && (actual == message || (prefix_match && actual.substr(0, message.len() - 1) == message))) begin
             caught++;
             return CAUGHT;
         end
@@ -275,6 +279,62 @@ module clock_tree_register_probe;
             if (applied_source != a) $fatal(1, "downstream alias did not complete");
             void'(peer.default_output_activity(applied_source));
             if (applied_source != root) $fatal(1, "unobserved alias did not complete");
+        end
+    endtask
+
+    task automatic check_register_policy(int mode);
+        clock_tree_shared_gate_io io;
+        clk_tree_config_context ctx;
+        clk_tree_gate a;
+        clk_tree_inv b;
+        clock_tree_plan_rejection rejection;
+        fixture_ral regs;
+        int encoded_open;
+        clk_tree_config_context::sharing_e policy;
+        bit invalid;
+
+        regs = new();
+        a = new("policy_gate");
+        b = new("policy_inv");
+        io = new(tools_h);
+        ctx = new(io);
+        a.f_reg.field = regs.ctrl.select;
+        b.f_reg.field = regs.ctrl.select;
+        a.f_reg.width = 1;
+        b.f_reg.width = mode == 4 ? 2 : 1;
+        io.control = a.f_reg;
+        a._resolved_open = 1;
+        encoded_open = int'(a.REG_HIGH_MEANS_OPEN);
+        b.inverted = bit'(encoded_open) ^ !b.REG_HIGH_MEANS_INVERTED;
+        io.code = !encoded_open;
+        io.open_code = encoded_open;
+        io.input_ready = 1;
+
+        case (mode)
+            0, 4: policy = clk_tree_config_context::MERGE;
+            1, 2: policy = clk_tree_config_context::OWNER;
+            default: policy = clk_tree_config_context::ORDERED;
+        endcase
+        if (mode == 3) b.set_source("", a);
+        invalid = mode inside {2, 3, 4};
+        if (invalid) begin
+            rejection = new("REG_SHARE:", 1);
+            uvm_report_cb::add(null, rejection);
+        end
+        ctx.declare_field(a, "a", "reg", a.f_reg, policy, encoded_open);
+        ctx.declare_field(b, "b", "reg", b.f_reg, policy, encoded_open, mode != 1);
+        if (invalid) begin
+            uvm_report_cb::delete(null, rejection);
+            if (rejection.caught != 1 || !ctx.has_failed() || io.codes.size() != 0)
+                $fatal(1, "register policy mode %0d accepted an unsafe alias", mode);
+        end else if (ctx.has_failed()) begin
+            $fatal(1, "register policy mode %0d rejected a supported claim", mode);
+        end else if (mode == 0) begin
+            ctx.enlist(a);
+            ctx.enlist(b);
+            ctx.execute();
+            if (ctx.has_failed() || io.codes.size() != 1 || io.code != encoded_open)
+                $fatal(1, "gate and inverter did not merge by physical encoded target");
         end
     endtask
 
@@ -566,6 +626,7 @@ module clock_tree_register_probe;
         expect_program(57, 64, 2, 3);
         check_dw();
         for (int mode = 0; mode < 4; mode++) check_shared_gates(mode);
+        for (int mode = 0; mode < 6; mode++) check_register_policy(mode);
         check_configure_chain();
         check_dw_pair();
         check_inno_pair();

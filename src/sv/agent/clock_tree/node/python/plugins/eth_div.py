@@ -40,5 +40,5 @@ class EthDivConfig(DividerConfig):
 
     def register_role(self, role: str, access: str) -> RegisterRole | None:
         if role == "div":
-            return RegisterRole("steady", f"({access}._resolved_ratio - 1)", f"!{access}.sampled_scan")
+            return RegisterRole("steady", "owner", f"({access}._resolved_ratio - 1)", f"!{access}.sampled_scan")
         return super().register_role(role, access)

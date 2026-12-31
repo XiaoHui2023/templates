@@ -32,6 +32,7 @@ class RegBindingRow:
     node_name: str
     role: str
     contract: RegisterRole
+    write_owner: str
     alias_count: int = 1
 
     @property
@@ -121,8 +122,9 @@ def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[str]]:
                     raise ValueError(f"UNDECLARED_REG_ROLE: {access}.{key} ({node.kind}) binds {raw_path!r}")
                 if key in roles:
                     identity[key] = spec
+                owner = node.sv_name if key in config.internal_shared_writer_roles else access
                 rows.append(RegBindingRow(access, f"f_{key}", spec.path, spec.offset, spec.width,
-                    node.name, key, contract))
+                    node.name, key, contract, owner))
             if roles and len(identity) == len(roles):
                 signature = tuple((key, identity[key]) for key in sorted(identity))
                 other = owners.setdefault(signature, node.name)
@@ -153,18 +155,27 @@ def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[str]]:
         if len(modes) > 1:
             names = ", ".join(f"{row.sv_access}.{row.role} ({row.contract.mode})" for row in group)
             raise ValueError(f"REG_ROLE_CONFLICT: {group[0].identity!r}: {names}")
+        for lhs, rhs in combinations(group, 2):
+            if lhs.contract.when or rhs.contract.when or lhs.contract.sharing == "read":
+                continue
+            if lhs.write_owner == rhs.write_owner and lhs.role == rhs.role:
+                continue
+            if lhs.contract.sharing != rhs.contract.sharing or lhs.contract.sharing == "owner":
+                raise ValueError(f"REG_SHARE: {lhs.identity!r}: {lhs.sv_access}.{lhs.role} and "
+                                 f"{rhs.sv_access}.{rhs.role} need one supported writer")
         if modes != {"steady"}:
             continue
-        contracts = list(dict.fromkeys(row.contract for row in group))
-        anchor = next((contract for contract in contracts if contract.when is None), None)
-        # A bypassable writer cannot stand in for other active writers.
-        pairs = combinations(contracts, 2) if anchor is None else (
-            (anchor, contract) for contract in contracts if contract != anchor
-        )
-        for lhs, rhs in pairs:
-            if lhs.encoding == rhs.encoding:
-                continue
-            guards = " && ".join(f"({guard})" for guard in (lhs.when, rhs.when) if guard)
-            equality = f"{lhs.encoding} == {rhs.encoding}"
-            constraints.append(f"({guards}) -> {equality}" if guards else equality)
+        for policy in ("merge", "ordered"):
+            contracts = list(dict.fromkeys(row.contract for row in group if row.contract.sharing == policy))
+            anchor = next((contract for contract in contracts if contract.when is None), None)
+            # A bypassable writer cannot stand in for other active writers.
+            pairs = combinations(contracts, 2) if anchor is None else (
+                (anchor, contract) for contract in contracts if contract != anchor
+            )
+            for lhs, rhs in pairs:
+                if lhs.encoding == rhs.encoding:
+                    continue
+                guards = " && ".join(f"({guard})" for guard in (lhs.when, rhs.when) if guard)
+                equality = f"{lhs.encoding} == {rhs.encoding}"
+                constraints.append(f"({guards}) -> {equality}" if guards else equality)
     return [replace(row, alias_count=len(groups[row.identity])) for row in rows], constraints

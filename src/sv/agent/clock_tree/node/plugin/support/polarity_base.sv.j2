@@ -50,6 +50,18 @@ class {{ settings.class_prefix }}polarity_base extends {{ settings.class_prefix 
         return invert_output ^ !REG_HIGH_MEANS_INVERTED;
     endfunction
 
+    virtual function {{ settings.class_prefix }}reg shared_configuration_write(output int value);
+        value = int'(encode_polarity(inverted));
+        return has_configuration() ? f_reg : null;
+    endfunction
+
+    virtual function bit shared_write_supplies_input(); return 1'b1; endfunction
+
+    virtual function void shared_configuration_completed();
+        `uvm_info("CLK_TREE", $sformatf(
+            "config_reg: %s inverted %0b", get_name(), inverted), UVM_LOW)
+    endfunction
+
     // Writes the selected polarity when its register is bound.
     virtual task apply_configuration(
             input {{ settings.class_prefix }}node_config_api cfg,
@@ -57,9 +69,8 @@ class {{ settings.class_prefix }}polarity_base extends {{ settings.class_prefix 
         configured = f_reg.is_bound();
         if (!configured)
             return;
-        `uvm_info("CLK_TREE", $sformatf(
-            "config_reg: %s inverted %0b", get_name(), inverted), UVM_LOW)
         cfg.write_reg(f_reg, encode_polarity(inverted));
+        shared_configuration_completed();
     endtask
 `ifdef {{ (settings.class_prefix ~ "interface") | upper }}
     // Allows the restored polarity control to propagate before input release.

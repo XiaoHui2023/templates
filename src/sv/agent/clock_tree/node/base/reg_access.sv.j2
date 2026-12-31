@@ -27,11 +27,11 @@ function automatic bit {{ settings.class_prefix }}reg_bindings_overlap(
     int rhs_hi;
     if (lhs == null || rhs == null || !lhs.is_bound() || !rhs.is_bound())
         return 1'b0;
-    if (lhs.field != rhs.field)
+    if (lhs.physical_register_id() != rhs.physical_register_id())
         return 1'b0;
-    lhs_hi = lhs.offset + {{ settings.class_prefix }}reg_bound_width(lhs) - 1;
-    rhs_hi = rhs.offset + {{ settings.class_prefix }}reg_bound_width(rhs) - 1;
-    return lhs.offset <= rhs_hi && rhs.offset <= lhs_hi;
+    lhs_hi = lhs.physical_offset() + {{ settings.class_prefix }}reg_bound_width(lhs) - 1;
+    rhs_hi = rhs.physical_offset() + {{ settings.class_prefix }}reg_bound_width(rhs) - 1;
+    return lhs.physical_offset() <= rhs_hi && rhs.physical_offset() <= lhs_hi;
 endfunction
 
 class {{ settings.class_prefix }}reg_rw extends {{ settings.class_prefix }}base_object;

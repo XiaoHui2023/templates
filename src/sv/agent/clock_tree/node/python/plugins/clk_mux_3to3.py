@@ -50,7 +50,7 @@ class ClkMux3To3Config(NodePluginConfig):
 
     def register_role(self, role: str, access: str) -> RegisterRole | None:
         if role == "reg":
-            return RegisterRole("steady", f"{access}._resolved_sel", f"!{access}.sampled_scan")
+            return RegisterRole("steady", "owner", f"{access}._resolved_sel", f"!{access}.sampled_scan")
         return super().register_role(role, access)
 
     def owns_register_bindings(self, output: str) -> bool:

@@ -74,7 +74,7 @@ class InverterConfig(NodePluginConfig):
 
     def register_role(self, role: str, access: str) -> RegisterRole | None:
         if role == "reg":
-            return RegisterRole("steady", f"({access}.inverted ^ !{access}.REG_HIGH_MEANS_INVERTED)")
+            return RegisterRole("steady", "merge", f"({access}.inverted ^ !{access}.REG_HIGH_MEANS_INVERTED)")
         return super().register_role(role, access)
 
     def sv_assignments(self) -> list[tuple[str, str]]:

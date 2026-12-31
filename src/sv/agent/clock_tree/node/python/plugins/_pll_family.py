@@ -43,6 +43,7 @@ class DualOutputs:
 
 class DualInnoConfig(DualOutputs, PllInnoConfig):
     output_settings_scope = "pll_inno"
+    internal_shared_writer_roles = frozenset({"pd", "refdiv", "fbdiv"})
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         super().validate_node(node, input_keys)

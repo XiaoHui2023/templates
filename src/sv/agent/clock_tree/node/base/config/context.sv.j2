@@ -2,7 +2,22 @@
 `define {{ (settings.class_prefix ~ "config_context") | upper }}
 
 class {{ settings.class_prefix }}config_context;
+    typedef enum { READ, MERGE, ORDERED, OWNER } sharing_e;
+    typedef struct {
+        {{ settings.class_prefix }}node_base node_h;
+        {{ settings.class_prefix }}reg field_h;
+        string device;
+        string role;
+        sharing_e policy;
+        int value;
+    } field_claim;
+    typedef field_claim claim_queue[$];
+    typedef {{ settings.class_prefix }}reg reg_queue[$];
     {{ settings.class_prefix }}node_config_api io;
+    local claim_queue field_claims[int];
+    local reg_queue active_fields[int];
+    local bit declared_nodes[int];
+    local bit verified_merges[int];
     local {{ settings.class_prefix }}config_action actions[$];
     local {{ settings.class_prefix }}config_action targets[int];
     local {{ settings.class_prefix }}config_action field_writes[string];
@@ -127,6 +142,10 @@ class {{ settings.class_prefix }}config_context;
         targets[key] = add_action(node_h, 0, {node_h.get_name(), ".target"});
         field_h = node_h.shared_configuration_write(value);
         if (field_h == null) return;
+        if (declared_nodes.exists(key) && !verified_merges.exists(key)) begin
+            fail({node_h.get_name(), ": REG_SHARE: shared-write hook has no active merge declaration"});
+            return;
+        end
         field_key = write_key(field_h);
         if (field_key == "") begin
             fail({node_h.get_name(), ": invalid shared configuration field"});
@@ -152,7 +171,87 @@ class {{ settings.class_prefix }}config_context;
 
     local function string write_key({{ settings.class_prefix }}reg field_h);
         if (field_h == null || field_h.effective_width() == 0) return "";
-        return $sformatf("%0d:%0d:%0d", field_h.field.get_inst_id(), field_h.offset, field_h.effective_width());
+        return $sformatf("%0d:%0d:%0d", field_h.physical_register_id(),
+            field_h.physical_offset(), field_h.effective_width());
+    endfunction
+
+    // Validate effective bindings, including different paths resolving to the same physical bits.
+    function void declare_field(
+            {{ settings.class_prefix }}node_base node_h, string device, string role,
+            {{ settings.class_prefix }}reg field_h, sharing_e policy, int value, bit active = 1'b1);
+        field_claim other;
+        int register_id;
+        int offered_value;
+        {{ settings.class_prefix }}reg offered_field;
+        string key;
+        string detail;
+        if (!require_open()) return;
+        declared_nodes[node_h.get_inst_id()] = 1'b1;
+        if (!active || field_h == null || !field_h.is_bound()) return;
+        key = write_key(field_h);
+        detail = $sformatf("%s.%s at %s [offset %0d, width %0d]", node_h.get_name(), role,
+            field_h.field.get_full_name(), field_h.physical_offset(), field_h.effective_width());
+        if (key == "") begin
+            fail({"REG_SHARE: invalid slice for ", detail});
+            return;
+        end
+        if (policy == MERGE) begin
+            offered_field = node_h.shared_configuration_write(offered_value);
+            if (write_key(offered_field) != key || offered_value != value) begin
+                fail({"REG_SHARE: missing or inconsistent shared-write hook for ", detail});
+                return;
+            end
+            verified_merges[node_h.get_inst_id()] = 1'b1;
+        end
+        register_id = field_h.physical_register_id();
+        if (field_claims.exists(register_id)) begin
+            foreach (field_claims[register_id][i]) begin
+                other = field_claims[register_id][i];
+                if (!{{ settings.class_prefix }}reg_bindings_overlap(field_h, other.field_h))
+                    continue;
+                if (policy == READ && other.policy == READ)
+                    continue;
+                if (write_key(other.field_h) == key && policy == other.policy) begin
+                    if (policy == OWNER && device == other.device && role == other.role)
+                        continue;
+                    if ((policy == MERGE || policy == ORDERED) && value == other.value) begin
+                        if (policy == MERGE || device == other.device)
+                            continue;
+                        if (!{{ settings.class_prefix }}node_depends_on(node_h, other.node_h)
+                                && !{{ settings.class_prefix }}node_depends_on(other.node_h, node_h))
+                            continue;
+                    end
+                end
+                fail($sformatf("REG_SHARE: %s conflicts with %s.%s (%s/%s, codes %0d/%0d); use separate slices or one supported writer",
+                    detail, other.node_h.get_name(), other.role, policy.name(), other.policy.name(),
+                    value, other.value));
+                return;
+            end
+        end
+        field_claims[register_id].push_back('{node_h, field_h, device, role, policy, value});
+        if (policy != READ) active_fields[node_h.get_inst_id()].push_back(field_h);
+    endfunction
+
+    // A read-only or bypassed binding must not fence an unrelated writer.
+    local function bit writes_overlap(
+            {{ settings.class_prefix }}node_base lhs, {{ settings.class_prefix }}node_base rhs);
+        reg_queue lhs_fields;
+        reg_queue rhs_fields;
+        if (declared_nodes.exists(lhs.get_inst_id())) begin
+            if (active_fields.exists(lhs.get_inst_id()))
+                lhs_fields = active_fields[lhs.get_inst_id()];
+        end else
+            lhs.collect_control_regs(lhs_fields);
+        if (declared_nodes.exists(rhs.get_inst_id())) begin
+            if (active_fields.exists(rhs.get_inst_id()))
+                rhs_fields = active_fields[rhs.get_inst_id()];
+        end else
+            rhs.collect_control_regs(rhs_fields);
+        foreach (lhs_fields[i])
+            foreach (rhs_fields[j])
+                if ({{ settings.class_prefix }}reg_bindings_overlap(lhs_fields[i], rhs_fields[j]))
+                    return 1'b1;
+        return 1'b0;
     endfunction
 
     function bit shared_field_enlisted({{ settings.class_prefix }}node_base node_h);
@@ -305,8 +404,7 @@ class {{ settings.class_prefix }}config_context;
         foreach (leases[key]) begin
             foreach (targets[node_id]) begin
                 if (leases[key].provider != targets[node_id].owner
-                        && !{{ settings.class_prefix }}nodes_share_control_reg(
-                            leases[key].provider, targets[node_id].owner))
+                        && !writes_overlap(leases[key].provider, targets[node_id].owner))
                     continue;
                 leases[key].has_target = 1'b1;
                 if (targets[node_id].owner.configuration_preserves_availability())

@@ -19,6 +19,8 @@ task {{ settings.class_prefix }}config_reg_core::configure_tree(input {{ setting
     if (tree == null)
         `uvm_fatal("CLK_TREE", "config_reg: tree is null")
     context_h = new(this);
+    tree.declare_configuration_fields(context_h);
+    if (context_h.has_failed()) return;
     foreach (tree.nodes[i]) begin
         node_h = tree.nodes[i];
         if (node_h == null || !node_h.has_configuration())

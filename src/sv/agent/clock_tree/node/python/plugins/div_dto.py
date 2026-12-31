@@ -17,9 +17,9 @@ class DivDtoConfig(DividerConfig):
         """返回 step 或 bypass 的实际写入编码。"""
         ratio = f"{access}._resolved_ratio"
         if role == "step":
-            return RegisterRole("steady", f"({ratio} == 1 ? 0 : (33554432 / {ratio}))")
+            return RegisterRole("steady", "ordered", f"({ratio} == 1 ? 0 : (33554432 / {ratio}))")
         if role == "bypass":
-            return RegisterRole("steady", f"({ratio} == 1)")
+            return RegisterRole("steady", "ordered", f"({ratio} == 1)")
         return super().register_role(role, access)
 
 

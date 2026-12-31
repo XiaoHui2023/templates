@@ -90,6 +90,22 @@ function automatic bit {{ settings.class_prefix }}node_has_observed_descendant(
     return 1'b0;
 endfunction
 
+function automatic bit {{ settings.class_prefix }}node_depends_on(
+        input {{ settings.class_prefix }}node_base consumer,
+        input {{ settings.class_prefix }}node_base provider);
+    {{ settings.class_prefix }}node_base wave[$];
+    {{ settings.class_prefix }}node_base peers[$];
+    wave.push_back(consumer);
+    for (int i = 0; i < wave.size(); i++) begin
+        {{ settings.class_prefix }}tree_upstream_peers(wave[i], peers);
+        foreach (peers[j]) begin
+            if (peers[j] == provider) return 1'b1;
+            {{ settings.class_prefix }}append_unique_node(wave, peers[j]);
+        end
+    end
+    return 1'b0;
+endfunction
+
 function automatic bit {{ settings.class_prefix }}nodes_share_control_reg(
         input {{ settings.class_prefix }}node_base lhs,
         input {{ settings.class_prefix }}node_base rhs);

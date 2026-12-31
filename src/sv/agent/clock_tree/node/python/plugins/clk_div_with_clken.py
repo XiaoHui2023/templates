@@ -24,6 +24,7 @@ class ClkDivWithClkenConfig(DividerConfig):
     register_roles = ("div",)
     optional_register_roles = ("rst", "load")
     register_role_modes = {"rst": "sequence", "load": "trigger"}
+    internal_shared_writer_roles = frozenset({"reg", "div", "rst", "load"})
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         targets = set()
@@ -48,7 +49,7 @@ class ClkDivWithClkenConfig(DividerConfig):
         if role not in {"reg", "div"}:
             return super().register_role(role, access)
         ratio = f"{access}._resolved_ratio"
-        return RegisterRole("steady", f"({ratio} == 2 ? 0 : {ratio} == 3 ? 2 : {ratio} == 4 ? 4 : 8)")
+        return RegisterRole("steady", "ordered", f"({ratio} == 2 ? 0 : {ratio} == 3 ? 2 : {ratio} == 4 ? 4 : 8)")
 
     def port_paths_for_output(
             self, output: str, ports: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:

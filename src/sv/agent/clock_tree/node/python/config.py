@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 ExternalKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 
 RegisterRoleMode = Literal["steady", "status", "trigger", "sequence"]
+RegisterSharing = Literal["read", "merge", "ordered", "owner"]
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,7 @@ class RegisterRole:
     """Plugin-owned field semantics and optional solve-time write condition."""
 
     mode: RegisterRoleMode
+    sharing: RegisterSharing
     encoding: str | None = None
     when: str | None = None
 
@@ -25,10 +27,14 @@ class RegisterRole:
         if self.mode not in {"steady", "status", "trigger", "sequence"}:
             raise ValueError(f"unknown register role mode: {self.mode!r}")
         if self.mode == "steady":
+            if self.sharing not in {"merge", "ordered", "owner"}:
+                raise ValueError("steady register role requires an explicit write-sharing policy")
             if not self.encoding or not self.encoding.strip() or self.when is not None and not self.when.strip():
                 raise ValueError("steady register role requires an encoding and a nonempty condition if supplied")
         elif self.encoding is not None or self.when is not None:
             raise ValueError("only steady register roles can supply a solve-time encoding or condition")
+        elif self.sharing != ("read" if self.mode == "status" else "owner"):
+            raise ValueError("status is read-only; triggers and sequences require one owner")
 
 
 def require_registers(registers: dict[str, str], required: tuple[str, ...], optional: tuple[str, ...] = ()) -> None:
@@ -82,6 +88,7 @@ class NodePluginConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
     exclusive_control_roles: ClassVar[tuple[str, ...]] = ()
     register_role_modes: ClassVar[dict[str, RegisterRoleMode]] = {}
+    internal_shared_writer_roles: ClassVar[frozenset[str]] = frozenset()
     output_ports: ClassVar[tuple[str, ...]] = ()
     output_settings_scope: ClassVar[str | None] = None
     sv_type_parameters: ClassVar[tuple[str, ...]] = ()
@@ -142,7 +149,7 @@ class NodePluginConfig(BaseModel):
     def register_role(self, role: str, access: str) -> RegisterRole | None:
         """Classify a bound field. None means the plugin has not declared the role."""
         mode = self.register_role_modes.get(role)
-        return RegisterRole(mode) if mode is not None else None
+        return RegisterRole(mode, "read" if mode == "status" else "owner") if mode is not None else None
 
     def fixed_register_value(self, role: str) -> int | None:
         """Return a field encoding only when it is independent of SV solving."""

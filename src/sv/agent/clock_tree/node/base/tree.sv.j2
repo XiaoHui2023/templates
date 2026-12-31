@@ -75,6 +75,8 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 
     // Binds registers and resolves the initial graph state.
     extern function void build({{ settings.class_regmodel or 'uvm_reg_block' }} regmodel = null);
+    extern virtual function void declare_configuration_fields(
+        {{ settings.class_prefix }}config_context context_h);
     // Resolves requested state and applies node configuration.
     extern virtual task configure();
 
@@ -94,6 +96,16 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
         return randomize();
     endfunction
 endclass
+
+function void {{ settings.class_prefix }}tree::declare_configuration_fields(
+        {{ settings.class_prefix }}config_context context_h);
+{%- for binding in reg_bindings %}
+    context_h.declare_field({{ binding.sv_access }}, {{ binding.write_owner | tojson }}, "{{ binding.role }}",
+        {{ binding.sv_access }}.{{ binding.member }},
+        {{ settings.class_prefix }}config_context::{{ binding.contract.sharing | upper }},
+        {{ binding.contract.encoding or '0' }}, {{ binding.contract.when or "1'b1" }});
+{%- endfor %}
+endfunction
 
 function void {{ settings.class_prefix }}tree::build({{ settings.class_regmodel or 'uvm_reg_block' }} regmodel);
     built = 1'b0;

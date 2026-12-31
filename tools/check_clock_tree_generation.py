@@ -480,8 +480,8 @@ def check_pll_and_routing(executable: str, work: Path) -> int:
         candidate = data | {"nodes": nodes | {"single": first, "another_dw": first if duplicate else second}}
         run = render(executable, work, f"dw-owners-{duplicate}", candidate)
         message = (run.stdout + run.stderr).decode(errors="replace")
-        if (not duplicate and run.returncode) or (
-                duplicate and (not run.returncode or "CONTROL_OWNER_CONFLICT" not in message)):
+        expected = "CONTROL_OWNER_CONFLICT" if duplicate else "REG_SHARE"
+        if not run.returncode or expected not in message:
             raise ValueError(f"incorrect DW ownership decision: {message}")
     return len(rejected) + len(rejected_dw) + len(retired) + len(bad_profiles) + 3
 
@@ -793,6 +793,75 @@ endclass
     return len(rejected)
 
 
+def check_register_policy_coverage(executable: str, work: Path) -> None:
+    from check_clock_node_coverage import registered
+
+    nodes = {kind: {"kind": kind, "source": "source"} for kind in (
+        "clock", "clk", "cell", "occ_clk_cell", "div2", "div3", "div32", "div824")}
+    nodes |= {kind: {"kind": kind, "freq": 24_000_000} for kind in ("source", "source_pad", "pad_source")}
+    nodes["div_div_r"] = {"kind": "div_div_r", "source": "source", "ratio": 4}
+    for kind in ("gate", "inv", "inv_cell"):
+        nodes[kind] = {"kind": kind, "source": "source", "reg": f"ctrl.{kind}"}
+    for kind in ("mux", "inv_mux", "clockmux", "mux2", "mux4", "clk_mux_3to3"):
+        sources = {"0": "source", "1": "source_pad"}
+        if kind == "clk_mux_3to3":
+            sources["2"] = "pad_source"
+        nodes[kind] = {"kind": kind, "source": sources, "reg": f"ctrl.{kind}[5:0]"}
+    for kind in ("div", "div_div", "div_n", "div_n16", "div_dto", "dto_n", "eth_div", "clk_div_with_clken"):
+        if kind in ("div_dto", "dto_n"):
+            roles = ("rst", "load", "step", "bypass")
+        elif kind == "eth_div":
+            roles = ("div",)
+        else:
+            roles = ("rst", "load", "div")
+        nodes[kind] = {"kind": kind, "source": "source", "ratio": 4,
+                       "regs": {role: f"ctrl.{kind}_{role}[5:0]" for role in roles}}
+        if kind == "clk_div_with_clken":
+            nodes[kind]["regs"]["div"] = f"ctrl.{kind}_div[3:0]"
+    pll_roles = {
+        "DW": "lock fbdiv prediv reset pwron shift bypass divvcor r p divvcop enr enp",
+        "SC": "lock vocpd postdivpd dsmpd pd bypass refdiv postdiv2 postdiv1 fbdiv",
+        "TCI": "lock bypass pwrdn reset clkod clkf clkr bwadj",
+        "INNO": "lock pd refdiv fbdiv",
+    }
+    for kind, variants in (("pll", ("DW", "SC", "TCI")), ("pll2", ("DW", "INNO"))):
+        for variant in variants:
+            name = f"{kind}_{variant.lower()}"
+            node = {"kind": kind, "pll_kind": variant, "source": "source", "freq": 96_000_000,
+                    "regs": {role: f"ctrl.{name}_{role}" for role in pll_roles[variant].split()}}
+            if kind == "pll2":
+                node["output_config"] = {"1": {"freq": 48_000_000}}
+            if variant == "INNO":
+                node["output_config"]["0"] = {"group_id": "0"}
+                node["output_config"]["1"]["group_id"] = "1"
+                node["output_regs"] = {str(i): {role: f"ctrl.{name}_{i}_{role}"
+                                                for role in ("postdiv1", "postdiv2")} for i in range(2)}
+            nodes[name] = node
+    covered = {node["kind"] for node in nodes.values()}
+    kinds = registered(FAMILY, "from node.python.registry import PLUGIN_CONFIGS as plugins")
+    if kinds != covered:
+        raise ValueError(f"Register policy fixtures differ from the registry: {sorted(kinds ^ covered)}")
+    result = render(executable, work, "register-policy-kinds",
+                    {"nodes": nodes, "settings": {"class_regmodel": "fixture_ral"}})
+    if result.returncode:
+        raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
+    tree = read_output(work / "register-policy-kinds")["node/base/tree.sv"]
+    claims = {}
+    for declaration in tree.split("context_h.declare_field(")[1:]:
+        access, _, role, _ = (part.strip() for part in declaration.split(",", 3))
+        claims.setdefault(access.partition("[")[0], set()).add(json.loads(role))
+    for name, node in nodes.items():
+        if not node.get("reg") and not node.get("regs"):
+            if name in claims:
+                raise ValueError(f"{name}: no-register device emitted a write claim")
+            continue
+        expected = set(node.get("regs", ("reg",)))
+        for overrides in node.get("output_regs", {}).values():
+            expected.update(overrides)
+        if missing := expected - claims.get(name, set()):
+            raise ValueError(f"{name}: no register policy emitted for {sorted(missing)}")
+
+
 def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) -> int:
     from yaml import safe_dump
 
@@ -852,13 +921,14 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "(gate_peer._resolved_open ^ !gate_peer.REG_HIGH_MEANS_OPEN)",
         "(gate0._resolved_open ^ !gate0.REG_HIGH_MEANS_OPEN) == "
         "(shared_inv.inverted ^ !shared_inv.REG_HIGH_MEANS_INVERTED)",
-        "((!shared_mux_a.sampled_scan) && (!shared_mux_b.sampled_scan)) -> "
-        "shared_mux_a._resolved_sel == shared_mux_b._resolved_sel",
-        "((!shared_mux_b.sampled_scan) && (!shared_mux_c.sampled_scan)) -> "
-        "shared_mux_b._resolved_sel == shared_mux_c._resolved_sel",
     ):
         if f"{condition};" not in constraints:
             raise ValueError(f"Missing shared register constraint: {condition}")
+    declaration_sv = " ".join(products["node/base/tree.sv"].split())
+    for mux in ("shared_mux_a", "shared_mux_b", "shared_mux_c"):
+        if (f"clk_tree_config_context::OWNER, {mux}._resolved_sel, !{mux}.sampled_scan);" not in
+                declaration_sv or f"{mux}._resolved_sel" in constraints):
+            raise ValueError(f"{mux}: a scan-bypassable owner must declare only its active register claim")
 
     role_conflicts = (
         (topology | {"point": topology["point"] | {"reg": "ctrl.unused"}}, "UNDECLARED_REG_ROLE"),
@@ -1050,6 +1120,15 @@ endmodule
         "second": {"kind": "div_n", "source": "osc", "regs": {"div": "ctrl.div[3:0]", "rst": "ctrl.rst_b"}},
     }
     common = {"shared_out": {"ratio": 2}, "first": {"ratio": 2}, "second": {"ratio": 2}}
+    shared = {"nodes": {"osc": topology["osc"]} | shared_nodes,
+              "settings": {"class_regmodel": "regmodel_t"},
+              "configurations": {"": {"osc": default["osc"]} | common}}
+    run = render(executable, work, "ordered-dividers", shared)
+    if run.returncode:
+        raise ValueError((run.stdout + run.stderr).decode(errors="replace"))
+    tree = read_output(work / "ordered-dividers")["node/base/tree.sv"]
+    if "(first._resolved_ratio - 1) == (second._resolved_ratio - 1);" not in tree:
+        raise ValueError("Independent ordered dividers lost their shared encoding constraint")
     conflicts = (
         ({"shared_out": {"ratio": 2, "output_config": {"hclken": {"ratio": 4}}}}, "SHARED_DIV_TARGET"),
         ({"second": {"ratio": 4}}, "SHARED_REG_TARGET"),
@@ -1107,8 +1186,9 @@ def main() -> None:
             rejected = check_output_contract(executable, work, basic_uvm=uvm)
             rejected += check_extended_kinds(executable, work, uvm)
             rejected += check_configuration_profiles(executable, work, uvm)
+            check_register_policy_coverage(executable, work)
         print(json.dumps({"passed": True, "profile": "basic", "sv_elaborated": True,
-                          "fixtures": 4, "rejected_controls": rejected}))
+                          "fixtures": 5, "rejected_controls": rejected}))
         return
     results = {}
     with tempfile.TemporaryDirectory(prefix="clock-tree-generation-", dir=workspace) as directory:
@@ -1157,6 +1237,7 @@ def main() -> None:
         uvm = os.environ.get("CLOCK_TREE_UVM_SRC")
         rejected_kinds = check_extended_kinds(executable, work, Path(uvm).resolve() if uvm else None)
         rejected_profiles = check_configuration_profiles(executable, work, Path(uvm).resolve() if uvm else None)
+        check_register_policy_coverage(executable, work)
         probe_output = os.environ.get("CLOCK_TREE_PROBE_OUTPUT")
         if probe_output:
             destination = Path(probe_output)

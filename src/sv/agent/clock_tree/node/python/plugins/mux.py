@@ -30,7 +30,7 @@ class MuxConfig(NodePluginConfig):
 
     def register_role(self, role: str, access: str) -> RegisterRole | None:
         if role == "reg":
-            return RegisterRole("steady", f"{access}._resolved_sel", f"!{access}.sampled_scan")
+            return RegisterRole("steady", "owner", f"{access}._resolved_sel", f"!{access}.sampled_scan")
         return super().register_role(role, access)
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:

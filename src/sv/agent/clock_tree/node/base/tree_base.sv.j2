@@ -20,6 +20,9 @@ class {{ settings.class_prefix }}tree_base extends {{ settings.class_prefix }}ba
     extern function void require_built(string ctx);
     // Applies each node's low-power preference.
     extern function void low_power();
+    // Emits active register claims before the configuration plan is built.
+    virtual function void declare_configuration_fields(
+            {{ settings.class_prefix }}config_context context_h); endfunction
     // Applies requested state through the concrete tree implementation.
     virtual task configure();
         `uvm_fatal("CLK_TREE", "tree_base.configure: concrete tree implementation is required")

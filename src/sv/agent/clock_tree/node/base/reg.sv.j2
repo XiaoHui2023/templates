@@ -29,6 +29,18 @@ class {{ settings.class_prefix }}reg extends {{ settings.class_prefix }}base_obj
         if (width == 0) return offset == 0 ? full_width : 0;
         return width <= full_width - offset ? width : 0;
     endfunction
+
+    // Use the parent register and an absolute bit offset across RAL field aliases.
+    function int physical_register_id();
+        uvm_reg parent_h;
+        if (!is_bound()) return -1;
+        parent_h = field.get_parent();
+        return parent_h == null ? field.get_inst_id() : parent_h.get_inst_id();
+    endfunction
+
+    function int unsigned physical_offset();
+        return field.get_lsb_pos() + offset;
+    endfunction
 endclass
 
 `endif

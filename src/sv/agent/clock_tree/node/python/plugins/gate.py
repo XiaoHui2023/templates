@@ -13,7 +13,7 @@ class GateConfig(NodePluginConfig):
 
     def register_role(self, role: str, access: str) -> RegisterRole | None:
         if role == "reg":
-            return RegisterRole("steady", f"({access}._resolved_open ^ !{access}.REG_HIGH_MEANS_OPEN)")
+            return RegisterRole("steady", "merge", f"({access}._resolved_open ^ !{access}.REG_HIGH_MEANS_OPEN)")
         return super().register_role(role, access)
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
