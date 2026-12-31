@@ -49,13 +49,16 @@ class PllScNode(SynthesizedNode):
     kind: Literal["pll_sc"] = "pll_sc"
     pll_kind: Literal["sc"] = Field(default="sc", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance):
+    def search(self, ref, targets, settings, tolerance, maxima):
         lo, hi, den = tolerance
         return search_pll_sc(
             ref,
             targets[""],
             fbdiv_min=settings.pll_sc_fbdiv_min,
-            fbdiv_max=settings.pll_sc_fbdiv_max,
+            fbdiv_max=min(settings.pll_sc_fbdiv_max, maxima["fbdiv"]),
+            refdiv_max=min(63, maxima["refdiv"]),
+            postdiv1_max=min(7, maxima["postdiv1"]),
+            postdiv2_max=min(7, maxima["postdiv2"]),
             tol_lo=lo,
             tol_hi=hi,
             tol_den=den,
@@ -144,34 +147,16 @@ def search_pll_sc(
     tol_lo: int,
     tol_hi: int,
     tol_den: int,
-) -> dict[str, int] | None:
-    return _search_pll_sc_uncached(
-        ref_hz,
-        out_hz,
-        fbdiv_min=fbdiv_min,
-        fbdiv_max=fbdiv_max,
-        tol_lo=tol_lo,
-        tol_hi=tol_hi,
-        tol_den=tol_den,
-    )
-
-
-def _search_pll_sc_uncached(
-    ref_hz: int,
-    out_hz: int,
-    *,
-    fbdiv_min: int,
-    fbdiv_max: int,
-    tol_lo: int,
-    tol_hi: int,
-    tol_den: int,
+    refdiv_max: int = 63,
+    postdiv1_max: int = 7,
+    postdiv2_max: int = 7,
 ) -> dict[str, int] | None:
     if ref_hz <= 0 or out_hz <= 0:
         return None
     best: tuple[int, dict[str, int]] | None = None
-    for refdiv in range(1, 64):
-        for postdiv1 in range(1, 8):
-            for postdiv2 in range(1, 8):
+    for refdiv in range(1, refdiv_max + 1):
+        for postdiv1 in range(1, postdiv1_max + 1):
+            for postdiv2 in range(1, postdiv2_max + 1):
                 for fbdiv in range(fbdiv_min, fbdiv_max + 1):
                     actual = pll_sc_actual_hz(ref_hz, fbdiv, refdiv, postdiv1, postdiv2)
                     if freq_within_tolerance(

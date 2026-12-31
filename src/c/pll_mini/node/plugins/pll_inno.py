@@ -56,14 +56,14 @@ class PllInnoNode(SynthesizedNode):
     kind: Literal["pll_inno"] = "pll_inno"
     pll_kind: Literal["inno"] = Field(default="inno", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance):
+    def search(self, ref, targets, settings, tolerance, maxima):
         lo, hi, den = tolerance
-        return search_pll_inno(ref, targets, tol_lo=lo, tol_hi=hi, tol_den=den)
+        return search_pll_inno(ref, targets, tol_lo=lo, tol_hi=hi, tol_den=den, maxima=maxima)
 
-    def diagnose(self, ref, targets, settings, tolerance):
+    def diagnose(self, ref, targets, settings, tolerance, maxima):
         lo, hi, den = tolerance
         return _diagnose_pll_inno(
-            ref, targets, tol_lo=lo, tol_hi=hi, tol_den=den
+            ref, targets, tol_lo=lo, tol_hi=hi, tol_den=den, maxima=maxima
         ).format()
 
     def configuration(self, vars_map):
@@ -202,6 +202,7 @@ def search_pll_inno(
     tol_lo: int,
     tol_hi: int,
     tol_den: int,
+    maxima: dict[str, int],
 ) -> dict[str, int] | None:
     if ref_hz <= 0:
         return None
@@ -217,6 +218,7 @@ def search_pll_inno(
             tol_lo=tol_lo,
             tol_hi=tol_hi,
             tol_den=tol_den,
+            maxima=maxima,
         )
         for group_id, target_hz in active_groups.items()
     }
@@ -256,6 +258,7 @@ def _diagnose_pll_inno(
     tol_lo: int,
     tol_hi: int,
     tol_den: int,
+    maxima: dict[str, int],
 ) -> PllSearchDiagnosis:
     active_groups = {group: hz for group, hz in group_out_hz.items() if hz > 0}
     if ref_hz <= 0:
@@ -285,6 +288,7 @@ def _diagnose_pll_inno(
             tol_lo=tol_lo,
             tol_hi=tol_hi,
             tol_den=tol_den,
+            maxima=maxima,
         )
 
     missing = tuple(
@@ -300,6 +304,7 @@ def _diagnose_pll_inno(
         tol_lo=tol_lo,
         tol_hi=tol_hi,
         tol_den=tol_den,
+        maxima=maxima,
     )
     if missing:
         reason = "至少一个输出端口即使单独搜索也没有合法 INNO 候选"
@@ -326,16 +331,18 @@ def _inno_group_candidates(
     tol_lo: int,
     tol_hi: int,
     tol_den: int,
+    maxima: dict[str, int],
 ) -> dict[tuple[int, int], PllCandidateError]:
     candidates: dict[tuple[int, int], PllCandidateError] = {}
     hw_min = max(1, (target_hz * tol_lo + tol_den - 1) // tol_den)
     hw_max = (target_hz * tol_hi) // tol_den
-    for refdiv in range(1, 64):
-        for postdiv1, postdiv2 in POSTDIV_PAIRS:
+    pairs = tuple(_writable_postdiv_pairs(group_id, maxima))
+    for refdiv in range(1, min(63, maxima["refdiv"]) + 1):
+        for postdiv1, postdiv2 in pairs:
             denom = refdiv * postdiv1 * postdiv2
             fbdiv_min = (hw_min * denom + ref_hz - 1) // ref_hz
             fbdiv_max = ((hw_max + 1) * denom - 1) // ref_hz
-            for fbdiv in range(max(1, fbdiv_min), min(4095, fbdiv_max) + 1):
+            for fbdiv in range(max(1, fbdiv_min), min(4095, maxima["fbdiv"], fbdiv_max) + 1):
                 if not inno_fbdiv_legal(fbdiv):
                     continue
                 actual = pll_inno_actual_hz(ref_hz, fbdiv, refdiv, postdiv1, postdiv2)
@@ -371,6 +378,7 @@ def _inno_best_shared_candidate(
     tol_lo: int,
     tol_hi: int,
     tol_den: int,
+    maxima: dict[str, int],
 ) -> tuple[PllCandidateError, ...]:
     best_items: tuple[PllCandidateError, ...] = ()
     best_score: tuple[int, int] | None = None
@@ -380,7 +388,7 @@ def _inno_best_shared_candidate(
         error_sum = 0
         for group_id, target_hz in active_groups.items():
             item = _inno_best_group_for_shared(
-                ref_hz, group_id, target_hz, refdiv, fbdiv
+                ref_hz, group_id, target_hz, refdiv, fbdiv, maxima
             )
             if not freq_within_tolerance(
                 target_hz,
@@ -405,9 +413,10 @@ def _inno_best_group_for_shared(
     target_hz: int,
     refdiv: int,
     fbdiv: int,
+    maxima: dict[str, int],
 ) -> PllCandidateError:
     best: PllCandidateError | None = None
-    for postdiv1, postdiv2 in POSTDIV_PAIRS:
+    for postdiv1, postdiv2 in _writable_postdiv_pairs(group_id, maxima):
         actual = pll_inno_actual_hz(ref_hz, fbdiv, refdiv, postdiv1, postdiv2)
         item = PllCandidateError(
             group=group_id,
@@ -452,7 +461,11 @@ def inno_postdiv_to_reg(postdiv: int) -> int:
     return postdiv - 1
 
 
-POSTDIV_PAIRS = tuple((p1, p2) for p1 in range(1, 8) for p2 in range(1, 8))
+def _writable_postdiv_pairs(group_id: str, maxima: dict[str, int]):
+    p1_key, p2_key = inno_postdiv_reg_keys(group_id)
+    for p1 in range(1, min(7, maxima[p1_key] + 1) + 1):
+        for p2 in range(1, min(7, maxima[p2_key] + 1) + 1):
+            yield p1, p2
 
 
 def inno_postdiv_reg_keys(group_id: str) -> tuple[str, str]:

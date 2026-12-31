@@ -53,23 +53,14 @@ class PllDwNode(SynthesizedNode):
     kind: Literal["pll_dw"] = "pll_dw"
     pll_kind: Literal["dw"] = Field(default="dw", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance):
-        lo, hi, den = tolerance
-        return search_pll_dw(ref, targets[""], tol_lo=lo, tol_hi=hi, tol_den=den)
-
-    def search_bound(self, ref, targets, settings, tolerance, index):
+    def search(self, ref, targets, settings, tolerance, maxima):
+        fb_max = min(maxima["fbdiv"], DW_FBDIV_MAX)
+        p_max = min(maxima["p"], 7)
         if not self.output_names:
-            return self.search(ref, targets, settings, tolerance)
-        fields = {}
-        used = {}
-        for role, path in self.regs.items():
-            binding = index.resolve(path, ctx=f"nodes[{self.name!r}].regs.{role}")
-            addr, mask = binding.reg.address, binding.effective_mask
-            if used.get(addr, 0) & mask:
-                raise ValueError(f"DW pll2 register role {role!r} overlaps another role")
-            used[addr] = used.get(addr, 0) | mask
-            fields[role] = (1 << binding.effective_width) - 1
-        bounds = (min(fields["fbdiv"], DW_FBDIV_MAX), min(fields["p"], 7), min(fields["r"], 7))
+            lo, hi, den = tolerance
+            return search_pll_dw(ref, targets[""], tol_lo=lo, tol_hi=hi, tol_den=den,
+                                 fb_max=fb_max, p_max=p_max)
+        bounds = (fb_max, p_max, min(maxima["r"], 7))
         return search_dw_pair(ref, targets["0"], targets["1"], bounds, tolerance)
 
     def configuration(self, vars_map):
@@ -134,29 +125,14 @@ def search_pll_dw(
     tol_lo: int,
     tol_hi: int,
     tol_den: int,
-) -> dict[str, int] | None:
-    return _search_pll_dw_uncached(
-        ref_hz,
-        out_hz,
-        tol_lo=tol_lo,
-        tol_hi=tol_hi,
-        tol_den=tol_den,
-    )
-
-
-def _search_pll_dw_uncached(
-    ref_hz: int,
-    out_hz: int,
-    *,
-    tol_lo: int,
-    tol_hi: int,
-    tol_den: int,
+    fb_max: int = 1023,
+    p_max: int = 7,
 ) -> dict[str, int] | None:
     if ref_hz <= 0 or out_hz <= 0:
         return None
     best: tuple[int, dict[str, int]] | None = None
-    for p in range(0, 8):
-        for fbdiv in range(DW_FBDIV_MIN, DW_FBDIV_MAX + 1):
+    for p in range(p_max + 1):
+        for fbdiv in range(DW_FBDIV_MIN, fb_max + 1):
             actual = pll_dw_actual_hz(ref_hz, fbdiv, p)
             if freq_within_tolerance(
                 out_hz,

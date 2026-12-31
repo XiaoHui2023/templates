@@ -43,12 +43,8 @@ class PllTciNode(SynthesizedNode):
     kind: Literal["pll_tci"] = "pll_tci"
     pll_kind: Literal["tci"] = Field(default="tci", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance):
-        lo, hi, den = tolerance
-        return search_pll_tci(
-            ref,
-            targets[""],
-        )
+    def search(self, ref, targets, settings, tolerance, maxima):
+        return search_pll_tci(ref, targets[""], min(maxima["clkf"], maxima["bwadj"]))
 
     def configuration(self, vars_map):
         clkf = vars_map["clkf"]
@@ -80,11 +76,12 @@ class PllTciNode(SynthesizedNode):
 def search_pll_tci(
     ref_hz: int,
     out_hz: int,
+    clkf_max: int,
 ) -> dict[str, int] | None:
     if ref_hz <= 0 or out_hz <= 0 or out_hz % ref_hz != 0:
         return None
     clkf = out_hz // ref_hz
-    if clkf < 1:
+    if not 1 <= clkf <= clkf_max:
         return None
     if pll_tci_actual_hz(ref_hz, clkf) != out_hz:
         return None

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+from load.regmodel import reg_bound_max, validate_field_value
 from pydantic import (
     Field,
     ValidationInfo,
@@ -118,24 +119,36 @@ class SynthesizedNode(NodeBase):
             for group in self.output_groups or [""]
         }
         tolerance = freq_tolerance_bounds(settings.period_tolerance)
-        coefficients = self.search_bound(ref, targets, settings, tolerance, index)
+        bindings = {}
+        used = {}
+        for role, path in self.regs.items():
+            ctx = f"nodes[{self.name!r}].regs.{role}"
+            binding = index.resolve(path, ctx=ctx)
+            address, mask = binding.reg.address, binding.effective_mask
+            if used.get(address, 0) & mask:
+                raise ValueError(f"{ctx} ({path!r}) overlaps another register role")
+            used[address] = used.get(address, 0) | mask
+            bindings[role] = binding
+        maxima = {role: reg_bound_max(binding) for role, binding in bindings.items()}
+        coefficients = self.search(ref, targets, settings, tolerance, maxima)
         if coefficients is None:
+            ranges = ", ".join(f"{role}=0..{maxima[role]}" for role in sorted(maxima))
             raise RuntimeError(
-                f"nodes[{self.name!r}] {self.kind}: "
-                + self.diagnose(ref, targets, settings, tolerance)
+                f"{self.diagnose(ref, targets, settings, tolerance, maxima)}; "
+                f"ref_hz={ref}, targets_hz={targets}, tolerance={settings.period_tolerance:g}, "
+                f"field_ranges: {ranges}"
             )
+        config = self.configuration(coefficients)
+        for role, value in config.items():
+            validate_field_value(bindings[role], value, ctx=f"nodes[{self.name!r}].regs.{role}")
         values["coefficients"] = coefficients
+        values[self.configuration_key] = config
 
-    def search(self, ref, targets, settings, tolerance):
+    def search(self, ref, targets, settings, tolerance, maxima):
         raise NotImplementedError
 
-    def search_bound(self, ref, targets, settings, tolerance, index):
-        return self.search(ref, targets, settings, tolerance)
-
-    def diagnose(self, ref, targets, settings, tolerance):
-        return (
-            f"no legal coefficients within tolerance; ref_hz={ref}, targets={targets}"
-        )
+    def diagnose(self, ref, targets, settings, tolerance, maxima):
+        return "no writable coefficients within tolerance"
 
     def configuration(self, coefficients):
         raise NotImplementedError
@@ -153,12 +166,8 @@ class SynthesizedNode(NodeBase):
         raise NotImplementedError
 
     def resolved_values(self, model):
-        coefficients = model.values(self.name).get("coefficients", {})
-        return (
-            {self.configuration_key: self.configuration(coefficients)}
-            if self.regs and coefficients
-            else {}
-        )
+        config = model.values(self.name).get(self.configuration_key)
+        return {self.configuration_key: config} if config is not None else {}
 
     def verification_target(self, model, port):
         return model.port_hz(port) or self.fixed_hz(port.group) or 0

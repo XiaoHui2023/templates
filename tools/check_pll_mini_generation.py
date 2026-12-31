@@ -478,6 +478,101 @@ block startup {
     return 4, bool(cc)
 
 
+def check_pll_field_bounds(executable: str, family: Path, work: Path, data: dict) -> tuple[int, bool]:
+    import yaml
+    from models import Models
+
+    defaults = yaml.safe_load((family / "example/normal.yaml").read_text(encoding="utf-8"))["nodes"]
+
+    def node(kind, target, slices):
+        source = defaults[f"pll_{kind}"]
+        regs = {role: path + slices.get(role, "") for role, path in source["regs"].items()}
+        public_kind = "pll2" if kind == "inno" else "pll"
+        return source | {"kind": public_kind, "freq": target, "regs": regs}
+
+    dw = node("dw", 1_300_000_000, {"fbdiv": "[8:2]"})
+    sc = node("sc", 201_600_000, {"fbdiv": "[4:0]"})
+    inno = node("inno", {"0": 72_000_000, "1": 48_000_000},
+                {"refdiv": "[0]", "fbdiv": "[3:0]", "postdiv2[0]": "[0]", "postdiv2[1]": "[0]"})
+    tci = node("tci", 72_000_000, {"clkf": "[1:0]", "bwadj": "[1:0]"})
+    fixtures = {"dw": dw, "sc": sc, "inno": inno, "tci": tci}
+    nodes = {"xtal": defaults["xtal"], **fixtures,
+             "div": {"kind": "div_div", "source": "dw", "init_ratio": 2,
+                     "regs": {"div": "blk_div0.ctrl.div", "rst": "blk_div0.ctrl.rst"}},
+             "out": {"kind": "clk", "source": "div", "freq": 650_000_000}}
+    config = work / "pll-field-bounds.json"
+    config.write_text(json.dumps(data | {"nodes": nodes}), encoding="utf-8")
+    output = work / "pll-field-bounds"
+    status, log = render(executable, family, config, output)
+    if status:
+        raise ValueError(log)
+    code = (output / "pll_mini.c").read_text(encoding="utf-8")
+
+    def words(kind, target):
+        fn = code.index(f"static void pll_mini_config_pll_{kind}(")
+        branch = code.index(f"case {target}:", fn)
+        return {key: int(value) for key, value in
+                re.findall(r"\b(\w+) = (\d+);", code[branch:code.index("break;", branch)])}
+
+    dw_values = words("dw", dw["freq"])
+    sc_values = words("sc", sc["freq"])
+    inno_values = words("inno", inno["freq"]["0"])
+    tci_values = words("tci", tci["freq"])
+    ref = defaults["xtal"]["freq"]
+    dw_actual = ref * dw_values["fbdiv"] // (dw_values["p"] + 1)
+    sc_actual = ref * sc_values["fbdiv"] // (sc_values["refdiv"] * sc_values["postdiv1"] * sc_values["postdiv2"])
+    inno_actuals = {
+        group: ref * inno_values["fbdiv"] // (
+            inno_values["refdiv"] * (inno_values[f"postdiv1_{group}"] + 1) * (inno_values[f"postdiv2_{group}"] + 1)
+        ) for group in ("0", "1")
+    }
+    if not (dw_actual == 1_296_000_000 and dw_values["fbdiv"] <= 127
+            and "(fbdiv << 2)" in code and "ratio=2" in code and dw_actual // 2 == 648_000_000
+            and sc_actual == 200_000_000 and sc_values["fbdiv"] <= 31
+            and inno_actuals == inno["freq"] and inno_values["refdiv"] == 1 and inno_values["fbdiv"] <= 15
+            and all(inno_values[f"postdiv2_{g}"] <= 1 for g in ("0", "1"))
+            and ref * tci_values["clkf"] == tci["freq"] and tci_values["bwadj"] == tci_values["clkf"] <= 3):
+        raise ValueError("generated PLL coefficients do not replay the expected legal clocks")
+    cc = os.environ.get("CC") or shutil.which("cc")
+    if cc:
+        probe = work / "pll_field_probe.exe"
+        subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-I", str(output),
+                        str(output / "pll_mini.c"), str(ROOT / "tools/pll_mini_field_probe.c"),
+                        "-o", str(probe)], check=True, timeout=20)
+        subprocess.run([str(probe)], check=True, timeout=5)
+
+    def model(candidate, source="pll", tolerance=0):
+        hz = candidate["freq"]
+        if isinstance(hz, dict):
+            hz = hz["0"]
+        return Models.model_validate(data | {
+            "nodes": {"xtal": defaults["xtal"], "pll": candidate,
+                      "out": {"kind": "clk", "source": source, "freq": hz}},
+            "settings": {"period_tolerance": tolerance},
+        })
+
+    wide = model(node("dw", dw["freq"], {}))
+    if wide.tree_resolve.by_name["pll"].pll_cfg["fbdiv"] != 325:
+        raise ValueError("wide DW field lost its legacy exact coefficient")
+    bad = (
+        (dw, "pll", "fbdiv=0..127"),
+        (sc, "pll", "fbdiv=0..31"),
+        (node("inno", inno["freq"], {"fbdiv": "[2:0]"}), "pll[0]", "fbdiv=0..7"),
+        (node("tci", 120_000_000, {"bwadj": "[1:0]"}), "pll", "bwadj=0..3"),
+        (node("dw", 96_000_000, {"r": "[1:0]"}), "pll", ".regs.r"),
+        (sc | {"regs": sc["regs"] | {"postdiv2": sc["regs"]["postdiv1"]}}, "pll", "overlaps"),
+    )
+    for candidate, source, reason in bad:
+        try:
+            model(candidate, source).config_plan
+        except RuntimeError as err:
+            if "[fit]" in str(err) and "nodes['pll']" in str(err) and reason in str(err):
+                continue
+            raise ValueError(f"expected a node-specific fit error: {reason}: {err}") from err
+        raise ValueError(f"accepted unwritable PLL configuration: {reason}")
+    return len(fixtures) + 1 + len(bad), bool(cc)
+
+
 def check_dw_pairs(executable: str, family: Path, work: Path, data: dict) -> tuple[int, bool]:
     roles = {
         "lock": 1, "fbdiv": 10, "prediv": 5, "reset": 1, "pwron": 1, "shift": 8,
@@ -674,6 +769,7 @@ def main() -> None:
             extended = executor.submit(check_extended_kinds, *args)
             array = executor.submit(check_startup_array, *args)
             dw_pairs = executor.submit(check_dw_pairs, *args)
+            pll_bounds = executor.submit(check_pll_field_bounds, *args)
             imports = executor.submit(check_import, *args)
             metadata = executor.submit(check_node_input, *args)
             load = executor.submit(check_divider_load, *args)
@@ -684,6 +780,7 @@ def main() -> None:
             extended_kind_cases = extended.result()
             startup_array_cases, startup_array_runtime = array.result()
             dw_pair_cases, dw_pair_runtime = dw_pairs.result()
+            pll_field_cases, pll_field_runtime = pll_bounds.result()
             rejected += imports.result() + metadata.result()
             load.result()
             unsat.result()
@@ -693,7 +790,8 @@ def main() -> None:
                       "clock_plugin_cases": clock_plugin_cases, "extended_kind_cases": extended_kind_cases,
                       "source_endpoint_cases": source_endpoint_cases,
                       "startup_array_cases": startup_array_cases, "startup_array_runtime": startup_array_runtime,
-                      "dw_pair_cases": dw_pair_cases, "dw_pair_runtime": dw_pair_runtime}))
+                      "dw_pair_cases": dw_pair_cases, "dw_pair_runtime": dw_pair_runtime,
+                      "pll_field_cases": pll_field_cases, "pll_field_runtime": pll_field_runtime}))
 
 
 if __name__ == "__main__":
