@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import Field
 
-from ..config import ExternalKey, NodePluginConfig, OutputSettings, require_registers
+from ..config import ExternalKey, NodePluginConfig, OutputSettings, RegisterRole, require_registers
 
 if TYPE_CHECKING:
     from ..base import Node
@@ -48,8 +48,10 @@ class ClkMux3To3Config(NodePluginConfig):
             raise ValueError("'sel' and 'scan_sel' describe different scenarios")
         return [("_hardwired", "1'b0" if registers else "1'b1")]
 
-    def register_encoding(self, role: str, access: str) -> str | None:
-        return f"{access}._resolved_sel" if role == "reg" else None
+    def register_role(self, role: str, access: str) -> RegisterRole | None:
+        if role == "reg":
+            return RegisterRole("steady", f"{access}._resolved_sel", f"!{access}.sampled_scan")
+        return super().register_role(role, access)
 
     def owns_register_bindings(self, output: str) -> bool:
         return output == OUTPUTS[0]

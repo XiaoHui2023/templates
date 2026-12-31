@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, ClassVar
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
@@ -8,6 +9,26 @@ if TYPE_CHECKING:
     from .base import Node
 
 ExternalKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+
+RegisterRoleMode = Literal["steady", "status", "trigger", "sequence"]
+
+
+@dataclass(frozen=True)
+class RegisterRole:
+    """Plugin-owned field semantics and optional solve-time write condition."""
+
+    mode: RegisterRoleMode
+    encoding: str | None = None
+    when: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.mode not in {"steady", "status", "trigger", "sequence"}:
+            raise ValueError(f"unknown register role mode: {self.mode!r}")
+        if self.mode == "steady":
+            if not self.encoding or not self.encoding.strip() or self.when is not None and not self.when.strip():
+                raise ValueError("steady register role requires an encoding and a nonempty condition if supplied")
+        elif self.encoding is not None or self.when is not None:
+            raise ValueError("only steady register roles can supply a solve-time encoding or condition")
 
 
 def require_registers(registers: dict[str, str], required: tuple[str, ...], optional: tuple[str, ...] = ()) -> None:
@@ -60,6 +81,7 @@ class NodePluginConfig(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
     exclusive_control_roles: ClassVar[tuple[str, ...]] = ()
+    register_role_modes: ClassVar[dict[str, RegisterRoleMode]] = {}
     output_ports: ClassVar[tuple[str, ...]] = ()
     output_settings_scope: ClassVar[str | None] = None
     sv_type_parameters: ClassVar[tuple[str, ...]] = ()
@@ -117,17 +139,10 @@ class NodePluginConfig(BaseModel):
                 return sv_literal(defaults[field])
         raise ValueError(f"{cls.__name__} must declare the reset value of {field!r}")
 
-    def register_encoding(self, role: str, access: str) -> str | None:
-        """返回一个稳态配置字段的 SV 编码表达式。
-
-        Args:
-            role: regs 中的字段名字
-            access: 节点实例的 SV 访问表达式
-
-        Returns:
-            str | None: 可参与约束的表达式；复位、触发等字段返回 None
-        """
-        return None
+    def register_role(self, role: str, access: str) -> RegisterRole | None:
+        """Classify a bound field. None means the plugin has not declared the role."""
+        mode = self.register_role_modes.get(role)
+        return RegisterRole(mode) if mode is not None else None
 
     def fixed_register_value(self, role: str) -> int | None:
         """Return a field encoding only when it is independent of SV solving."""

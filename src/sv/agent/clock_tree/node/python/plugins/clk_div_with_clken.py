@@ -6,7 +6,7 @@ from pydantic import Field
 
 from schema_error import ERR
 
-from ..config import OutputSettings
+from ..config import OutputSettings, RegisterRole
 from ._families import DividerConfig
 
 if TYPE_CHECKING:
@@ -23,6 +23,7 @@ class ClkDivWithClkenConfig(DividerConfig):
     output_ports = OUTPUTS
     register_roles = ("div",)
     optional_register_roles = ("rst", "load")
+    register_role_modes = {"rst": "sequence", "load": "trigger"}
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         targets = set()
@@ -42,12 +43,12 @@ class ClkDivWithClkenConfig(DividerConfig):
             roles["div"] = roles.pop("reg")
         return super().binding_assignments(roles)
 
-    def register_encoding(self, role: str, access: str) -> str | None:
+    def register_role(self, role: str, access: str) -> RegisterRole | None:
         """返回分频字段的规范编码，默认 reg 与 div 指向同一字段。"""
         if role not in {"reg", "div"}:
-            return None
+            return super().register_role(role, access)
         ratio = f"{access}._resolved_ratio"
-        return f"({ratio} == 2 ? 0 : {ratio} == 3 ? 2 : {ratio} == 4 ? 4 : 8)"
+        return RegisterRole("steady", f"({ratio} == 2 ? 0 : {ratio} == 3 ? 2 : {ratio} == 4 ? 4 : 8)")
 
     def port_paths_for_output(
             self, output: str, ports: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:

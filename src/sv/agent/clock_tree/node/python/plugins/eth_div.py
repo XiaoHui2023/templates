@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import Field
 
-from ..config import ExternalKey
+from ..config import ExternalKey, RegisterRole
 from ._families import DividerConfig
 
 if TYPE_CHECKING:
@@ -38,5 +38,7 @@ class EthDivConfig(DividerConfig):
             return [("ratio", "1"), ("_hardwired", "1'b1")]
         return super().binding_assignments(registers)
 
-    def register_encoding(self, role: str, access: str) -> str | None:
-        return f"({access}._programmed_ratio - 1)" if role == "div" else None
+    def register_role(self, role: str, access: str) -> RegisterRole | None:
+        if role == "div":
+            return RegisterRole("steady", f"({access}._resolved_ratio - 1)", f"!{access}.sampled_scan")
+        return super().register_role(role, access)

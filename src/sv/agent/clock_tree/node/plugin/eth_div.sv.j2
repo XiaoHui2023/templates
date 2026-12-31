@@ -9,7 +9,7 @@ class {{ settings.class_prefix }}eth_div extends {{ settings.class_prefix }}rati
     string external_scan;
     rand int _programmed_ratio;
     protected int sampled_ratio;
-    protected int sampled_scan;
+    int sampled_scan; // Sampled before the tree solves shared divider constraints.
 
     constraint cst_ratio {
         _programmed_ratio inside {[1:64]};

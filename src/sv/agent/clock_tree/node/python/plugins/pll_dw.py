@@ -9,7 +9,10 @@ class PllDwConfig(PllConfig):
     """DW PLL 配置。"""
 
     sv_type_parameters = ("pll_dw",)
-    register_roles = ("lock", "fbdiv", "prediv", "reset", "pwron", "shift", "bypass", "divvcor", "r", "p", "divvcop", "enr", "enp")
+    register_role_modes = {"lock": "status", **dict.fromkeys(
+        ("fbdiv", "prediv", "reset", "pwron", "shift", "bypass", "divvcor", "r", "p", "divvcop", "enr", "enp"),
+        "sequence")}
+    register_roles = tuple(register_role_modes)
     exclusive_control_roles = ("fbdiv", "lock", "pwron", "reset")
 
 

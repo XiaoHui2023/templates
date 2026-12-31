@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import combinations
 from typing import TYPE_CHECKING, List, Optional
+
+from node.python.config import RegisterRole
 
 if TYPE_CHECKING:
     from node.python.base import Node, Tree
@@ -28,9 +31,8 @@ class RegBindingRow:
     width: Optional[int]
     node_name: str
     role: str
+    contract: RegisterRole
     alias_count: int = 1
-    encoding: Optional[str] = None
-    """插件提供的稳态字段编码，复位和触发字段为空。"""
 
     @property
     def identity(self) -> tuple[str, Optional[int], Optional[int]]:
@@ -87,14 +89,14 @@ def validate_fixed_register_values(nodes: Iterable[Node]) -> None:
                     raise ValueError(f"SHARED_REG_TARGET: {other!r} and {access!r} disagree on {path!r}")
 
 
-def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[tuple[str, str]]]:
+def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[str]]:
     """整理寄存器绑定，并约束共享字段的编码一致。
 
     Args:
         tree: 已完成节点插件校验的时钟树
 
     Returns:
-        tuple: 带别名数量的绑定列表，以及共享编码的等式两端
+        tuple: 带别名数量的绑定列表，以及共享编码的 SV 约束
 
     Raises:
         ValueError: 路径无效、切片重叠或共享字段缺少编码定义
@@ -104,16 +106,23 @@ def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[tuple[st
     for node in tree.nodes_ordered:
         for output in node.output_groups or [""]:
             access = node.sv_access(output)
+            config = node.config_for_output(output)
             identity: dict[str, RegPathSpec] = {}
             roles = node.exclusive_control_roles
             for key, raw_path in sorted(node.emitted_regs_for_output(output).items()):
                 if not _SV_ID.match(key):
                     raise ValueError(f"节点 {node.name!r} 的 regs 键 {key!r} 须为合法 SystemVerilog 名字")
                 spec = parse_reg_path(raw_path, ctx=f"节点 {node.name!r} regs[{key!r}]")
+                try:
+                    contract = config.register_role(key, access)
+                except ValueError as exc:
+                    raise ValueError(f"INVALID_REG_ROLE: {access}.{key} ({node.kind}): {exc}") from exc
+                if contract is None:
+                    raise ValueError(f"UNDECLARED_REG_ROLE: {access}.{key} ({node.kind}) binds {raw_path!r}")
                 if key in roles:
                     identity[key] = spec
                 rows.append(RegBindingRow(access, f"f_{key}", spec.path, spec.offset, spec.width,
-                    node.name, key, encoding=node.register_encoding(output, key, access)))
+                    node.name, key, contract))
             if roles and len(identity) == len(roles):
                 signature = tuple((key, identity[key]) for key in sorted(identity))
                 other = owners.setdefault(signature, node.name)
@@ -138,13 +147,24 @@ def analyze_reg_bindings(tree: Tree) -> tuple[List[RegBindingRow], list[tuple[st
                 rhs_hi = rhs.offset + rhs.width - 1
                 if lhs.offset <= rhs_hi and rhs.offset <= lhs_hi:
                     raise ValueError(f"寄存器字段 {lhs.path} 存在重叠切片: {lhs.node_name}.{lhs.member} 与 {rhs.node_name}.{rhs.member}")
-    constraints: list[tuple[str, str]] = []
+    constraints: list[str] = []
     for group in groups.values():
-        encoded = [row.encoding for row in group if row.encoding is not None]
-        if encoded and len(encoded) != len(group):
-            raise ValueError(f"共享字段 {group[0].path!r} 的部分节点没有提供寄存器编码")
-        if len(encoded) > 1:
-            anchor = encoded[0]
-            constraints.extend((anchor, value) for value in encoded[1:] if value != anchor)
-    return [RegBindingRow(row.sv_access, row.member, row.path, row.offset, row.width,
-        row.node_name, row.role, len(groups[row.identity]), row.encoding) for row in rows], constraints
+        modes = {row.contract.mode for row in group}
+        if len(modes) > 1:
+            names = ", ".join(f"{row.sv_access}.{row.role} ({row.contract.mode})" for row in group)
+            raise ValueError(f"REG_ROLE_CONFLICT: {group[0].identity!r}: {names}")
+        if modes != {"steady"}:
+            continue
+        contracts = list(dict.fromkeys(row.contract for row in group))
+        anchor = next((contract for contract in contracts if contract.when is None), None)
+        # A bypassable writer cannot stand in for other active writers.
+        pairs = combinations(contracts, 2) if anchor is None else (
+            (anchor, contract) for contract in contracts if contract != anchor
+        )
+        for lhs, rhs in pairs:
+            if lhs.encoding == rhs.encoding:
+                continue
+            guards = " && ".join(f"({guard})" for guard in (lhs.when, rhs.when) if guard)
+            equality = f"{lhs.encoding} == {rhs.encoding}"
+            constraints.append(f"({guards}) -> {equality}" if guards else equality)
+    return [replace(row, alias_count=len(groups[row.identity])) for row in rows], constraints

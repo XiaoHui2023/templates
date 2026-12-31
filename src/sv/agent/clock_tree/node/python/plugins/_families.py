@@ -4,7 +4,7 @@ from typing import ClassVar
 
 from pydantic import Field
 
-from ..config import NodePluginConfig, NodePluginSettings, OutputSettings, require_registers
+from ..config import NodePluginConfig, NodePluginSettings, OutputSettings, RegisterRole, require_registers
 
 
 class SourceConfig(NodePluginConfig):
@@ -71,6 +71,11 @@ class InverterConfig(NodePluginConfig):
 
     inverted: bool | None = Field(default=None, description="是否输出反相信号")
     profile_defaults = {"_configured_inverted": -1, "_fixed_inverted": False}
+
+    def register_role(self, role: str, access: str) -> RegisterRole | None:
+        if role == "reg":
+            return RegisterRole("steady", f"({access}.inverted ^ !{access}.REG_HIGH_MEANS_INVERTED)")
+        return super().register_role(role, access)
 
     def sv_assignments(self) -> list[tuple[str, str]]:
         # Fixed and programmable polarities use different generated members.

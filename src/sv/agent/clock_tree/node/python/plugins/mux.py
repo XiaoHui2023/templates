@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from pydantic import Field
 
-from ..config import ExternalKey, NodePluginConfig, NodePluginSettings, require_registers
+from ..config import ExternalKey, NodePluginConfig, NodePluginSettings, RegisterRole, require_registers
 
 if TYPE_CHECKING:
     from ..base import Node
@@ -27,6 +27,11 @@ class MuxConfig(NodePluginConfig):
     scan_sel: int | None = Field(default=None, ge=0)
     profile_defaults = {"sel": -1, "unfix_sel": True, "scan_sel": -1,
                         "external_sel": "", "external_scan": ""}
+
+    def register_role(self, role: str, access: str) -> RegisterRole | None:
+        if role == "reg":
+            return RegisterRole("steady", f"{access}._resolved_sel", f"!{access}.sampled_scan")
+        return super().register_role(role, access)
 
     def validate_node(self, node: Node, input_keys: set[str]) -> None:
         if any(key and not re.fullmatch(r"[0-9]+", key) for key in input_keys):

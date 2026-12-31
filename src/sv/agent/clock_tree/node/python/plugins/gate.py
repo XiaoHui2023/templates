@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from ..config import NodePluginConfig, NodePluginSettings, require_registers
+from ..config import NodePluginConfig, NodePluginSettings, RegisterRole, require_registers
 
 
 class GateConfig(NodePluginConfig):
@@ -10,6 +10,11 @@ class GateConfig(NodePluginConfig):
 
     open: int | None = Field(default=None, description="正数打开，零关闭，负数由约束决定")
     profile_defaults = {"open": -1, "unfix_open": True}
+
+    def register_role(self, role: str, access: str) -> RegisterRole | None:
+        if role == "reg":
+            return RegisterRole("steady", f"({access}._resolved_open ^ !{access}.REG_HIGH_MEANS_OPEN)")
+        return super().register_role(role, access)
 
     def binding_assignments(self, registers: dict[str, str]) -> list[tuple[str, str]]:
         """检查门控寄存器或固定电平。"""

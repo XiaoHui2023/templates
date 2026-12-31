@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from ..config import NodePluginSettings
+from ..config import NodePluginSettings, RegisterRole
 from ._families import DividerConfig
 
 
@@ -11,10 +11,12 @@ class DivDivConfig(DividerConfig):
 
     register_roles = ("rst", "div")
     optional_register_roles = ("load",)
+    register_role_modes = {"rst": "sequence", "load": "trigger"}
 
-    def register_encoding(self, role: str, access: str) -> str | None:
-        """返回分频字段的 N-1 编码。"""
-        return f"({access}._resolved_ratio - 1)" if role == "div" else None
+    def register_role(self, role: str, access: str) -> RegisterRole | None:
+        if role == "div":
+            return RegisterRole("steady", f"({access}._resolved_ratio - 1)")
+        return super().register_role(role, access)
 
     def fixed_register_value(self, role: str) -> int | None:
         if role == "div" and self.ratio is not None and self.ratio > 0:

@@ -14,14 +14,26 @@
 | `validate_node(node, input_keys)` | 只校验当前节点和实际保留的输入键，不修改拓扑 |
 | `port_paths_for_output(output, ports)` | 为当前输出组分配输入、输出和测量端口 |
 | `owns_register_bindings(output)` | 默认每组各自绑定；接收插件内部通道键，单一物理控制者只为自己的通道生成绑定 |
-| `register_encoding(role, access)` | 返回稳态控制编码表达式；reset、load等触发字段返回None |
+| `register_role(role, access)` | 返回字段的 `RegisterRole`；每个实际生成绑定的角色都必须声明 |
 
 新增节点时把同名 Python 插件登记到 `PLUGIN_CONFIGS`，并把同名 SV 文件加入两个文件清单。新增全局设置时继承 NodePluginSettings，向 `PLUGIN_SETTINGS` 登记作用域。模板通过 `plugin_value` 读取回退值；十进制容差用 `plugin_fraction` 转成整数分子、分母。
 
 框架校验节点的引用和环路，再绑定寄存器。
 
-共享寄存器比较的是最终写入编码，不是节点的分频比。表达式直接使用随机成员和整数运算，不能调用寄存器读回或有副作用的函数。
-共享控制只绑定一次时，插件负责将其他输出关联到物理控制者，并为路径保护暴露相同的控制字段。
+### 寄存器角色
+
+| 角色类型 | 插件声明 |
+| --- | --- |
+| `steady` | 最终写入字段的 SV 编码表达式。只有部分场景写入时，再声明非随机的写入条件 `when` |
+| `status` | 只读状态，例如 PLL 的 `lock` |
+| `trigger` | 单独触发动作，例如分频器的 `load` |
+| `sequence` | 由多步编程处理的字段，例如分频器复位和 PLL 编程字段 |
+
+后面三类可在插件的 `register_role_modes` 中声明，不生成稳态等式。未声明的角色返回 `None`，即使只绑定一次，生成也报 `UNDECLARED_REG_ROLE`。共享同一切片的声明类型不一致时报 `REG_ROLE_CONFLICT`。
+
+稳态编码应直接使用随机成员与整数运算。写入条件只能引用随机化前已采样的非随机成员，不使用函数。例如 MUX 用 `!sampled_scan` 表示当前模式使用选择寄存器。框架只比较同时写入的节点，不判断 `kind`。
+
+同一物理器件的多个输出仍由插件关联配置 owner；它们不因绑定路径一致就变成多个独立写入者。生成的等式不合并写动作，也不替代 PLL 或其他多步编程的所有权校验。
 
 ## 连接与初始化
 
@@ -53,7 +65,7 @@
 | `acquire_requirement(context, lease)` | 建立临时状态，默认无操作 |
 | `release_requirement(context, lease)` | 恢复临时状态，默认无操作 |
 | `execute_configuration(context, token)` | 默认 token 0 执行写入，不等待就绪 |
-| `apply_configuration(cfg, configured)` | 只做寄存器访问，默认不写；调用者负责准备输入时钟 |
+| `apply_configuration(cfg, configured)` | 只做寄存器访问，默认不写；上层代码负责准备输入时钟 |
 | `await_configuration(cfg)` | 可供直接调用的独立就绪等待；配置计划不调用 |
 | `poll_configuration(context, token, complete, retry_ns)` | 分次检查完成；未实现时拒绝调用 |
 | `clock_rate_hz()` | 根据实际编码计算频率，默认沿source读取 |

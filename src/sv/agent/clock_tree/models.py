@@ -163,5 +163,5 @@ class Models(BaseModel):
 
     @computed_field
     @property
-    def shared_reg_constraints(self) -> list[tuple[str, str]]:
+    def shared_reg_constraints(self) -> list[str]:
         return self._cache["reg_analysis"][1]

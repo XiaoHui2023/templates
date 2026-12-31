@@ -29,8 +29,8 @@ class {{ settings.class_prefix }}tree extends {{ settings.class_prefix }}tree_ba
 
 {%- if shared_reg_constraints %}
     constraint cst_shared_registers {
-{%- for lhs, rhs in shared_reg_constraints %}
-        {{ lhs }} == {{ rhs }};
+{%- for condition in shared_reg_constraints %}
+        {{ condition }};
 {%- endfor %}
     }
 

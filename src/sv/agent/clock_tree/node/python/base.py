@@ -365,19 +365,6 @@ class Node(BaseModel):
     def exclusive_control_roles(self) -> tuple[str, ...]:
         return self._plugin_config.exclusive_control_roles
 
-    def register_encoding(self, output: str, role: str, access: str) -> str | None:
-        """由对应输出组的插件提供共享配置位编码。
-
-        Args:
-            output: 输出组名字，单输出为空字符串
-            role: 寄存器字段名字
-            access: 节点实例的 SV 访问表达式
-
-        Returns:
-            str | None: 插件提供的编码表达式
-        """
-        return self.config_for_output(output).register_encoding(role, access)
-
     def config_for_output(self, output: str) -> NodePluginConfig:
         return self._output_plugin_configs.get(output, self._plugin_config)
 

@@ -22,7 +22,7 @@ class {{ settings.class_prefix }}mux extends {{ settings.class_prefix }}node_bas
     string external_scan;
     int scan_sel = -1;
     protected int sampled_sel = -1;
-    protected int sampled_scan;
+    int sampled_scan; // Sampled before the tree solves shared selector constraints.
 
     constraint cst_mux {
         _resolved_sel >= 0;

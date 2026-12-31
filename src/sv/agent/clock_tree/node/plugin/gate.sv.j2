@@ -18,6 +18,7 @@ class {{ settings.class_prefix }}gate extends {{ settings.class_prefix }}node_ba
     bit _hardwired;
     protected bit applied_open;
     {{ settings.class_prefix }}reg f_reg;
+    localparam bit REG_HIGH_MEANS_OPEN = {{ "1'b1" if plugin_value("gate", "reg_high_means_open", false) else "1'b0" }};
 
     constraint cst_open {
         !(unfix_open || open < 0) -> open == _resolved_open;
@@ -82,7 +83,11 @@ class {{ settings.class_prefix }}gate extends {{ settings.class_prefix }}node_ba
 
     // Compares the physical target bit across register aliases.
     virtual function string configuration_signature();
-        return $sformatf("%0b", {{ '_resolved_open' if plugin_value("gate", "reg_high_means_open", false) else '!_resolved_open' }});
+        return $sformatf("%0b", encode_open(_resolved_open));
+    endfunction
+
+    local function bit encode_open(bit is_open);
+        return is_open ^ !REG_HIGH_MEANS_OPEN;
     endfunction
 
     // Rejects unavailable controls before any actions are executed.
@@ -125,8 +130,8 @@ class {{ settings.class_prefix }}gate extends {{ settings.class_prefix }}node_ba
         snapshot = new();
         snapshot.push_back(current_value);
         lease_h.state = snapshot;
-        if (current_value != {{ 1 if plugin_value("gate", "reg_high_means_open", false) else 0 }})
-            context_h.io.write_reg(f_reg, {{ 1 if plugin_value("gate", "reg_high_means_open", false) else 0 }});
+        if (current_value != REG_HIGH_MEANS_OPEN)
+            context_h.io.write_reg(f_reg, REG_HIGH_MEANS_OPEN);
     endtask
 
     // Restores a borrowed control only when no final target supersedes it.
@@ -151,11 +156,7 @@ class {{ settings.class_prefix }}gate extends {{ settings.class_prefix }}node_ba
             return;
         `uvm_info("CLK_TREE", $sformatf(
             "config_reg: gate %s open %0b", get_name(), _resolved_open), UVM_LOW)
-{%- if plugin_value("gate", "reg_high_means_open", false) %}
-        cfg.write_reg(f_reg, _resolved_open);
-{%- else %}
-        cfg.write_reg(f_reg, !_resolved_open);
-{%- endif %}
+        cfg.write_reg(f_reg, encode_open(_resolved_open));
         applied_open = _resolved_open;
     endtask
 `ifdef {{ (settings.class_prefix ~ "interface") | upper }}
@@ -196,20 +197,12 @@ class {{ settings.class_prefix }}gate extends {{ settings.class_prefix }}node_ba
             failures++;
             return;
         end
-{%- if plugin_value("gate", "reg_high_means_open", false) %}
-        api.cfg.write_reg(f_reg, 1'b1);
-{%- else %}
-        api.cfg.write_reg(f_reg, 1'b0);
-{%- endif %}
+        api.cfg.write_reg(f_reg, encode_open(1'b1));
         check_output(api, out_vif, {get_name(), ".out open"},
             input_hz, passed);
         if (!passed)
             failures++;
-{%- if plugin_value("gate", "reg_high_means_open", false) %}
-        api.cfg.write_reg(f_reg, 1'b0);
-{%- else %}
-        api.cfg.write_reg(f_reg, 1'b1);
-{%- endif %}
+        api.cfg.write_reg(f_reg, encode_open(1'b0));
         {{ settings.class_prefix }}time_domain::delay_ns(1.0e9 / input_hz > 20.0 ? 1.0e9 / input_hz : 20.0);
         api.check_port_inactive(out_vif, {get_name(), ".out close"},
             input_hz, passed);

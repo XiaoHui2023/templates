@@ -805,7 +805,12 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "sink": {"kind": "clk", "source": "cut"},
         "protected_sink": {"kind": "clk", "source": "pick"},
         "gate0": {"kind": "gate", "source": "osc", "reg": "ctrl.div[0:0]"},
+        "gate_peer": {"kind": "gate", "source": "osc", "reg": "ctrl.div[0]"},
         "inv0": {"kind": "inv", "source": "osc", "reg": "ctrl.select[0:0]"},
+        "shared_inv": {"kind": "inv", "source": "osc", "reg": "ctrl.div[0]"},
+        "shared_mux_a": {"kind": "mux", "source": {"0": "osc", "1": "pll[1]"}, "reg": "ctrl.select[3:2]"},
+        "shared_mux_b": {"kind": "mux2", "source": {"0": "pll[1]", "1": "osc"}, "reg": "ctrl.select[3:2]"},
+        "shared_mux_c": {"kind": "clockmux", "source": {"0": "osc", "1": "pll[1]"}, "reg": "ctrl.select[3:2]"},
         "point": {"kind": "cell", "source": "osc"},
         "dto_probe": {"kind": "div_dto", "source": "osc"},
         "enable_probe": {"kind": "clk_div_with_clken", "source": "osc", "output_aliases": {"pulse": "hclken"}},
@@ -820,6 +825,8 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "sink": {"freq": 12_000_000},
         "protected_sink": {"stable": True},
         "gate0": {"open": 0}, "inv0": {"inverted": False},
+        "shared_mux_a": {"external_scan": "scan", "scan_sel": 1},
+        "shared_mux_b": {"sel": 0}, "shared_mux_c": {"sel": 0},
         "dto_probe": {"ratio": 3}, "enable_probe": {"ratio": 2}, "duty_mux": {"sel": 5},
     }
     fast = {
@@ -839,6 +846,32 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
     products = read_output(output)
     if "clk_tree_apply_config(" in products["node/base/tree.sv"] or ".freq =" in products["node/base/tree.sv"]:
         raise ValueError("The topology constructor must not implicitly apply a profile")
+    constraints = products["node/base/tree.sv"].partition("constraint cst_shared_registers {")[2].partition("}")[0]
+    for condition in (
+        "(gate0._resolved_open ^ !gate0.REG_HIGH_MEANS_OPEN) == "
+        "(gate_peer._resolved_open ^ !gate_peer.REG_HIGH_MEANS_OPEN)",
+        "(gate0._resolved_open ^ !gate0.REG_HIGH_MEANS_OPEN) == "
+        "(shared_inv.inverted ^ !shared_inv.REG_HIGH_MEANS_INVERTED)",
+        "((!shared_mux_a.sampled_scan) && (!shared_mux_b.sampled_scan)) -> "
+        "shared_mux_a._resolved_sel == shared_mux_b._resolved_sel",
+        "((!shared_mux_b.sampled_scan) && (!shared_mux_c.sampled_scan)) -> "
+        "shared_mux_b._resolved_sel == shared_mux_c._resolved_sel",
+    ):
+        if f"{condition};" not in constraints:
+            raise ValueError(f"Missing shared register constraint: {condition}")
+
+    role_conflicts = (
+        (topology | {"point": topology["point"] | {"reg": "ctrl.unused"}}, "UNDECLARED_REG_ROLE"),
+        (topology | {"gate_peer": topology["gate_peer"] | {"reg": "ctrl.div[1:0]"}}, "重叠切片"),
+        (topology | {"conflict_div": {"kind": "div", "source": "osc",
+                                     "regs": {"rst": "ctrl.div[0]", "div": "ctrl.other"}}},
+         "REG_ROLE_CONFLICT"),
+    )
+    for index, (nodes, diagnostic) in enumerate(role_conflicts):
+        rejected = render(executable, work, f"bad-register-role-{index}", data | {"nodes": nodes})
+        message = (rejected.stdout + rejected.stderr).decode(errors="replace")
+        if not rejected.returncode or diagnostic not in message:
+            raise ValueError(f"Register role case did not fail with {diagnostic}: {message}")
     functions = products["configurations.sv"]
     if ".low_power =" in functions:
         raise ValueError("Profiles must not assign the internal low_power preference")
@@ -1028,7 +1061,8 @@ endmodule
         run = render(executable, work, name, candidate)
         if not run.returncode or diagnostic.encode() not in run.stdout + run.stderr:
             raise ValueError(f"Conflicting named profile was not rejected with {diagnostic}")
-    return len(invalid) + len(conflicts) + len(retired) + sum(not valid for _, _, valid in binding_cases)
+    return (len(role_conflicts) + len(invalid) + len(conflicts) + len(retired)
+            + sum(not valid for _, _, valid in binding_cases))
 
 
 def staged_clock_tree() -> bool:
