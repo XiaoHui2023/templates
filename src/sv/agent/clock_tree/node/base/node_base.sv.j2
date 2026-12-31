@@ -143,6 +143,14 @@ class {{ settings.class_prefix }}node_base extends {{ settings.class_prefix }}ba
     virtual function string availability_key(); return $sformatf("node:%0d", get_inst_id()); endfunction
     // Describes the final encoding when several nodes share one control key.
     virtual function string configuration_signature(); return ""; endfunction
+    // Opts into one idempotent final field write, with completion kept per node.
+    virtual function {{ settings.class_prefix }}reg shared_configuration_write(output int value);
+        value = 0;
+        return null;
+    endfunction
+    // A direct peer switched by this field need not already be running before the write.
+    virtual function bit shared_write_supplies_input(); return 1'b0; endfunction
+    virtual function void shared_configuration_completed(); endfunction
     // Reports whether the final target can precede temporary use.
     virtual function bit configuration_preserves_availability(); return 1'b1; endfunction
     // Reports whether configuration requires an observed descendant.
@@ -168,10 +176,20 @@ class {{ settings.class_prefix }}node_base extends {{ settings.class_prefix }}ba
             {{ settings.class_prefix }}config_context context_h,
             {{ settings.class_prefix }}config_action completion);
         {{ settings.class_prefix }}config_lease upstream;
-        if (source != null) begin
-            upstream = context_h.require_available(source, completion);
+        {{ settings.class_prefix }}config_action before_h;
+        {{ settings.class_prefix }}config_action write_h;
+        {{ settings.class_prefix }}node_base provider;
+        before_h = completion;
+        provider = source;
+        write_h = context_h.shared_write(this);
+        if (write_h != null && completion == context_h.target(this)) begin
+            before_h = write_h;
+            provider = context_h.independent_input(this, 1'b0);
+        end
+        if (provider != null) begin
+            upstream = context_h.require_available(provider, completion);
             if (context_h.has_failed()) return;
-            context_h.after_action(completion, upstream.ready);
+            context_h.after_action(before_h, upstream.ready);
         end
     endfunction
     // Keeps a transparent node's upstream resource available for the full lease.
@@ -179,8 +197,10 @@ class {{ settings.class_prefix }}node_base extends {{ settings.class_prefix }}ba
             {{ settings.class_prefix }}config_context context_h,
             {{ settings.class_prefix }}config_lease lease_h);
         {{ settings.class_prefix }}config_lease upstream;
-        if (source != null) begin
-            upstream = context_h.require_available(source, lease_h.release_action);
+        {{ settings.class_prefix }}node_base provider;
+        provider = context_h.independent_input(this, 1'b1);
+        if (provider != null) begin
+            upstream = context_h.require_available(provider, lease_h.release_action);
             if (context_h.has_failed()) return;
             context_h.after_action(lease_h.ready, upstream.ready);
         end
@@ -213,7 +233,10 @@ class {{ settings.class_prefix }}node_base extends {{ settings.class_prefix }}ba
             context_h.fail($sformatf("%s unknown configuration action %0d", get_name(), token));
             return;
         end
-        apply_configuration(context_h.io, configured);
+        if (context_h.shared_write(this) != null)
+            shared_configuration_completed();
+        else
+            apply_configuration(context_h.io, configured);
     endtask
     // Finalizes plugin state after register binding.
     virtual function void post_register_bind(); endfunction

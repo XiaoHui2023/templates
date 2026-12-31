@@ -90,6 +90,19 @@ class {{ settings.class_prefix }}gate extends {{ settings.class_prefix }}node_ba
         return is_open ^ !REG_HIGH_MEANS_OPEN;
     endfunction
 
+    virtual function {{ settings.class_prefix }}reg shared_configuration_write(output int value);
+        value = int'(encode_open(_resolved_open));
+        return has_configuration() ? f_reg : null;
+    endfunction
+
+    virtual function bit shared_write_supplies_input(); return 1'b1; endfunction
+
+    virtual function void shared_configuration_completed();
+        applied_open = _resolved_open;
+        `uvm_info("CLK_TREE", $sformatf(
+            "config_reg: gate %s open %0b", get_name(), applied_open), UVM_LOW)
+    endfunction
+
     // Rejects unavailable controls before any actions are executed.
     virtual function void plan_requirement(
             {{ settings.class_prefix }}config_context context_h,
@@ -154,10 +167,8 @@ class {{ settings.class_prefix }}gate extends {{ settings.class_prefix }}node_ba
         configured = f_reg.is_bound();
         if (!configured)
             return;
-        `uvm_info("CLK_TREE", $sformatf(
-            "config_reg: gate %s open %0b", get_name(), _resolved_open), UVM_LOW)
         cfg.write_reg(f_reg, encode_open(_resolved_open));
-        applied_open = _resolved_open;
+        shared_configuration_completed();
     endtask
 `ifdef {{ (settings.class_prefix ~ "interface") | upper }}
     // Declares an isolated gate transition check.

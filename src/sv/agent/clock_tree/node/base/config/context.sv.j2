@@ -5,6 +5,8 @@ class {{ settings.class_prefix }}config_context;
     {{ settings.class_prefix }}node_config_api io;
     local {{ settings.class_prefix }}config_action actions[$];
     local {{ settings.class_prefix }}config_action targets[int];
+    local {{ settings.class_prefix }}config_action field_writes[string];
+    local {{ settings.class_prefix }}config_action node_writes[int];
     local {{ settings.class_prefix }}config_lease leases[string];
     local bit planned_providers[string];
     local uvm_object observations[int];
@@ -115,10 +117,94 @@ class {{ settings.class_prefix }}config_context;
     // Registers the final target before any plugin contributes dependencies.
     function void enlist({{ settings.class_prefix }}node_base node_h);
         int key;
+        int value;
+        string field_key;
+        {{ settings.class_prefix }}reg field_h;
+        {{ settings.class_prefix }}config_action write_h;
         if (!require_open()) return;
         key = node_h.get_inst_id();
-        if (!targets.exists(key))
-            targets[key] = add_action(node_h, 0, {node_h.get_name(), ".target"});
+        if (targets.exists(key)) return;
+        targets[key] = add_action(node_h, 0, {node_h.get_name(), ".target"});
+        field_h = node_h.shared_configuration_write(value);
+        if (field_h == null) return;
+        field_key = write_key(field_h);
+        if (field_key == "") begin
+            fail({node_h.get_name(), ": invalid shared configuration field"});
+            return;
+        end
+        if (field_writes.exists(field_key)) begin
+            write_h = field_writes[field_key];
+            if (write_h.write_value != value) begin
+                fail($sformatf("shared configuration target conflict: %s and %s",
+                    write_h.owner.get_name(), node_h.get_name()));
+                return;
+            end
+        end else begin
+            write_h = add_action(node_h, 0, {node_h.get_name(), ".write"});
+            write_h.action_kind = {{ settings.class_prefix }}config_action::WRITE_FIELD;
+            write_h.write_field = field_h;
+            write_h.write_value = value;
+            field_writes[field_key] = write_h;
+        end
+        node_writes[key] = write_h;
+        after_action(targets[key], write_h);
+    endfunction
+
+    local function string write_key({{ settings.class_prefix }}reg field_h);
+        if (field_h == null || field_h.effective_width() == 0) return "";
+        return $sformatf("%0d:%0d:%0d", field_h.field.get_inst_id(), field_h.offset, field_h.effective_width());
+    endfunction
+
+    function bit shared_field_enlisted({{ settings.class_prefix }}node_base node_h);
+        int unused;
+        return field_writes.exists(write_key(node_h.shared_configuration_write(unused)));
+    endfunction
+
+    function {{ settings.class_prefix }}config_action shared_write({{ settings.class_prefix }}node_base node_h);
+        if (node_writes.exists(node_h.get_inst_id()))
+            return node_writes[node_h.get_inst_id()];
+        return null;
+    endfunction
+
+    // A directly cascaded peer may supply its output as part of the same write or lease.
+    function {{ settings.class_prefix }}node_base independent_input(
+            {{ settings.class_prefix }}node_base node_h, bit temporary);
+        {{ settings.class_prefix }}node_base upstream;
+        bit visited[int];
+        int unused;
+        int write_id;
+        int upstream_id;
+        string field_key;
+        if (node_h.source == null || !node_h.shared_write_supplies_input())
+            return node_h.source;
+        field_key = write_key(node_h.shared_configuration_write(unused));
+        if (field_key == "") return node_h.source;
+        if (!temporary) begin
+            if (!node_writes.exists(node_h.get_inst_id())) return node_h.source;
+            write_id = node_writes[node_h.get_inst_id()].id;
+        end
+        while (node_h.source != null) begin
+            upstream = node_h.source;
+            if (!node_h.shared_write_supplies_input() || !upstream.shared_write_supplies_input())
+                return upstream;
+            if (temporary) begin
+                if (write_key(upstream.shared_configuration_write(unused)) != field_key
+                        || node_h.configuration_owner().availability_key()
+                            != upstream.configuration_owner().availability_key())
+                    return upstream;
+            end else begin
+                upstream_id = upstream.get_inst_id();
+                if (!node_writes.exists(upstream_id) || node_writes[upstream_id].id != write_id)
+                    return upstream;
+            end
+            if (visited.exists(node_h.get_inst_id())) begin
+                fail("configuration dependency cycle; no actions executed");
+                return null;
+            end
+            visited[node_h.get_inst_id()] = 1'b1;
+            node_h = upstream;
+        end
+        return null;
     endfunction
 
     // Returns the final target action, if this node participates.
@@ -225,6 +311,8 @@ class {{ settings.class_prefix }}config_context;
                 leases[key].has_target = 1'b1;
                 if (targets[node_id].owner.configuration_preserves_availability())
                     after_action(leases[key].ready, targets[node_id]);
+                else if (node_writes.exists(node_id))
+                    after_action(node_writes[node_id], leases[key].release_action);
                 else
                     after_action(targets[node_id], leases[key].release_action);
             end
@@ -315,6 +403,7 @@ class {{ settings.class_prefix }}config_context;
                     {{ settings.class_prefix }}config_action::EXECUTE: action_h.owner.execute_configuration(this, action_h.token);
                     {{ settings.class_prefix }}config_action::ACQUIRE: action_h.owner.acquire_requirement(this, leases[action_h.lease_key]);
                     {{ settings.class_prefix }}config_action::RELEASE: action_h.owner.release_requirement(this, leases[action_h.lease_key]);
+                    {{ settings.class_prefix }}config_action::WRITE_FIELD: io.write_reg(action_h.write_field, action_h.write_value);
                     default: fail("invalid configuration action kind");
                 endcase
                 if (has_failed()) return;

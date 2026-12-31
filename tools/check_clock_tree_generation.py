@@ -805,7 +805,7 @@ def check_configuration_profiles(executable: str, work: Path, uvm: Path | None) 
         "sink": {"kind": "clk", "source": "cut"},
         "protected_sink": {"kind": "clk", "source": "pick"},
         "gate0": {"kind": "gate", "source": "osc", "reg": "ctrl.div[0:0]"},
-        "gate_peer": {"kind": "gate", "source": "osc", "reg": "ctrl.div[0]"},
+        "gate_peer": {"kind": "gate", "source": "gate0", "reg": "ctrl.div[0]"},
         "inv0": {"kind": "inv", "source": "osc", "reg": "ctrl.select[0:0]"},
         "shared_inv": {"kind": "inv", "source": "osc", "reg": "ctrl.div[0]"},
         "shared_mux_a": {"kind": "mux", "source": {"0": "osc", "1": "pll[1]"}, "reg": "ctrl.select[3:2]"},

@@ -14,6 +14,7 @@ endclass
 task {{ settings.class_prefix }}config_reg_core::configure_tree(input {{ settings.class_prefix }}tree_base tree);
     {{ settings.class_prefix }}config_context context_h;
     {{ settings.class_prefix }}node_base node_h;
+    {{ settings.class_prefix }}node_base unobserved[$];
 
     if (tree == null)
         `uvm_fatal("CLK_TREE", "config_reg: tree is null")
@@ -24,11 +25,21 @@ task {{ settings.class_prefix }}config_reg_core::configure_tree(input {{ setting
             continue;
         if (node_h.requires_observed_descendant()
                 && !{{ settings.class_prefix }}node_has_observed_descendant(tree, node_h)) begin
-            `uvm_info("CLK_TREE", $sformatf(
-                "config_reg: %s invalid, no observed descendant", node_h.get_name()), UVM_LOW)
+            unobserved.push_back(node_h);
             continue;
         end
         context_h.enlist(node_h);
+    end
+    // An alias of a selected physical write must still validate and complete.
+    foreach (unobserved[i]) begin
+        if (context_h.has_failed()) return;
+        node_h = unobserved[i];
+        if (context_h.shared_field_enlisted(node_h))
+            context_h.enlist(node_h);
+        else begin
+            `uvm_info("CLK_TREE", $sformatf(
+                "config_reg: %s invalid, no observed descendant", node_h.get_name()), UVM_LOW)
+        end
     end
     foreach (tree.nodes[i]) begin
         if (context_h.has_failed()) return;

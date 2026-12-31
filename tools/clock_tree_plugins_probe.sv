@@ -104,6 +104,64 @@ class clock_tree_plan_rejection extends uvm_report_catcher;
     endfunction
 endclass
 
+class clock_tree_shared_gate_io extends clk_tree_config_reg_core;
+    clk_tree_reg control;
+    int open_code;
+    int code;
+    int codes[$];
+    int consumers;
+    bit input_ready;
+
+    function new(clk_tree_core_tools tools_h);
+        super.new(tools_h);
+    endfunction
+
+    virtual task read_reg(input clk_tree_reg field_h, output int value);
+        if (field_h.field != control.field) $fatal(1, "unexpected shared field read");
+        value = code;
+    endtask
+
+    virtual task write_reg(input clk_tree_reg field_h, input int value);
+        if (field_h.field != control.field || !input_ready)
+            $fatal(1, "shared write lacked the independent input");
+        if (value != open_code && consumers != 2)
+            $fatal(1, "shared field closed before both consumers completed");
+        code = value;
+        codes.push_back(value);
+    endtask
+endclass
+
+class clock_tree_shared_gate_source extends clk_tree_node_base;
+    virtual task acquire_requirement(input clk_tree_config_context context_h, input clk_tree_config_lease lease_h);
+        clock_tree_shared_gate_io io;
+        if (!$cast(io, context_h.io)) $fatal(1, "incorrect shared gate IO");
+        io.input_ready = 1;
+    endtask
+
+    virtual task release_requirement(input clk_tree_config_context context_h, input clk_tree_config_lease lease_h);
+        clock_tree_shared_gate_io io;
+        if (!$cast(io, context_h.io)) $fatal(1, "incorrect shared gate IO");
+        io.input_ready = 0;
+    endtask
+endclass
+
+class clock_tree_shared_gate_user extends clk_tree_node_base;
+    virtual function bit has_configuration(); return 1; endfunction
+    virtual function bit is_observable(); return 1; endfunction
+
+    virtual function void plan_configuration(clk_tree_config_context context_h, clk_tree_config_action target);
+        require_source(context_h, target);
+    endfunction
+
+    virtual task execute_configuration(input clk_tree_config_context context_h, input int token);
+        clock_tree_shared_gate_io io;
+        if (!$cast(io, context_h.io)) $fatal(1, "incorrect shared gate IO");
+        if (!io.input_ready || io.code != io.open_code)
+            $fatal(1, "consumer ran without its shared clock");
+        io.consumers++;
+    endtask
+endclass
+
 module clock_tree_plugins_probe;
     clk_tree_tree tree;
     fixture_ral regmodel;
@@ -156,6 +214,69 @@ module clock_tree_register_probe;
     clk_tree_core_tools tools_h;
     clock_tree_probe_io probe_io;
     clk_tree_node_base expected[4];
+
+    task automatic check_shared_gates(int mode);
+        clk_tree_tree_base graph;
+        clk_tree_gate a, b, peer;
+        clock_tree_shared_gate_source root;
+        clock_tree_shared_gate_user use_a, use_b;
+        clock_tree_shared_gate_io io;
+        clock_tree_plan_rejection rejection;
+        clk_tree_node_base applied_source;
+        fixture_ral regs;
+
+        graph = new();
+        regs = new();
+        a = new("gate_a"); b = new("gate_b"); peer = new("pruned_peer");
+        root = new(); use_a = new(); use_b = new();
+        io = new(tools_h);
+        a.f_reg.field = regs.ctrl.select;
+        a.f_reg.width = 1;
+        b.f_reg.field = a.f_reg.field;
+        b.f_reg.width = 1;
+        peer.f_reg.field = a.f_reg.field;
+        peer.f_reg.width = 1;
+        a.bind_control_reg(a.f_reg);
+        b.bind_control_reg(b.f_reg);
+        peer.bind_control_reg(peer.f_reg);
+        io.control = a.f_reg;
+        io.open_code = int'(a.REG_HIGH_MEANS_OPEN);
+        io.code = !io.open_code;
+        a._resolved_open = mode != 1;
+        b._resolved_open = a._resolved_open;
+        peer._resolved_open = mode == 2 ? 1'b0 : a._resolved_open;
+        a.set_source("", root);
+        b.set_source("", a);
+        use_a.set_source("", a);
+        use_b.set_source("", b);
+        peer.set_source("", mode == 3 ? use_b : root);
+        graph.nodes = '{use_b, peer, b, root, use_a, a};
+
+        if (mode >= 2) begin
+            rejection = new(mode == 2 ? "shared configuration target conflict: gate_b and pruned_peer"
+                                       : "configuration dependency cycle; no actions executed");
+            uvm_report_cb::add(null, rejection);
+        end
+        io.configure_tree(graph);
+        if (mode >= 2) begin
+            uvm_report_cb::delete(null, rejection);
+            if (rejection.caught != 1 || io.codes.size() != 0 || io.consumers != 0)
+                $fatal(1, "shared plan rejection did not stop all execution");
+            return;
+        end
+        if (io.codes.size() != (mode == 0 ? 1 : 2) || io.codes[0] != io.open_code
+                || io.code != (mode == 0 ? io.open_code : !io.open_code) || io.consumers != 2)
+            $fatal(1, "shared gates mode %0d: writes=%0d final=%0d consumers=%0d",
+                mode, io.codes.size(), io.code, io.consumers);
+        if (mode == 0) begin
+            void'(a.default_output_activity(applied_source));
+            if (applied_source != root) $fatal(1, "upstream alias did not complete");
+            void'(b.default_output_activity(applied_source));
+            if (applied_source != a) $fatal(1, "downstream alias did not complete");
+            void'(peer.default_output_activity(applied_source));
+            if (applied_source != root) $fatal(1, "unobserved alias did not complete");
+        end
+    endtask
 
     task automatic expect_route(clk_tree_clk_mux_3to3 lane, clk_tree_node_base want);
         clk_tree_node_base actual;
@@ -444,6 +565,7 @@ module clock_tree_register_probe;
         expect_program(57, 1, 2, 2);
         expect_program(57, 64, 2, 3);
         check_dw();
+        for (int mode = 0; mode < 4; mode++) check_shared_gates(mode);
         check_configure_chain();
         check_dw_pair();
         check_inno_pair();

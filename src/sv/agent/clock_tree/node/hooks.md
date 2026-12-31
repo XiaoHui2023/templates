@@ -58,6 +58,9 @@
 | `configuration_owner()` | 默认自身；多输出可返回共同控制者 |
 | `availability_key()` | 默认节点实例ID；等价控制可共用key |
 | `configuration_signature()` | 最终编码签名，默认空 |
+| `shared_configuration_write(value)` | 默认返回 null；能合并的最终单字段写入返回绑定切片和编码 |
+| `shared_write_supplies_input()` | 默认 false；声明直接上游可由同一次写入开启，不必在写前已开启 |
+| `shared_configuration_completed()` | 共享写入成功后提交本节点状态；默认无操作 |
 | `configuration_preserves_availability()` | 默认true，最终状态仍可供使用 |
 | `observe_configuration(context)` | 读取规划所需状态，默认无操作 |
 | `plan_configuration(context, target)` | 增加最终动作依赖，默认无操作 |
@@ -74,6 +77,8 @@
 | `apply_low_power_preference()` | 默认不改变状态 |
 
 共享key的多个最终目标要有相同且非空的编码签名。临时供钟放在lease，不修改 `_resolved_*`。完整机制见 [配置计划](base/config/README.md)。
+
+只为无额外编程步骤、可以重复写同一编码的最终字段实现共享写入钩子。共享路径不再执行本节点的 `apply_configuration()`；节点状态由完成钩子更新。需要复位、触发或自定义写入顺序的实现仍用自己的配置动作，不使用此钩子。
 
 配置顺序由动作依赖决定，不由 `kind` 或输入文件顺序决定。消费者在 `plan_configuration()` 请求上游可用；提供者在 `plan_requirement()` 声明怎样满足请求。用 `after_action(后做的动作, 先做的动作)` 登记先后关系。例如分频器的 `require_source()` 会把其写入动作放在上游可用之后；若上游是可编程 PLL，PLL 写入后还需由 `poll_configuration()` 读到锁定，才能放行该下游。没有依赖的动作无需等待；动作依赖有环时不会执行配置动作。
 
