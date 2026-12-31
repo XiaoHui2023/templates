@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Mapping, Protocol
+from typing import Any, Mapping, Protocol
 
 from reg_paths import node_output_groups
 
@@ -14,7 +14,8 @@ _GROUP_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 class _PeerNode(Protocol):
     kind: str
 
-    is_target: bool
+    @property
+    def output_groups(self) -> list[str]: ...
 
 
 def normalize_source_endpoint_input(raw: Any, *, ctx: str) -> str:
@@ -39,71 +40,38 @@ def parse_source_endpoint(raw: Any, *, ctx: str) -> tuple[str, str]:
     return device, out_group
 
 
-def _peer_kind_label(peer: _PeerNode) -> str:
-    return peer.kind
-
-
-def _format_allowed_outputs(groups: list[str]) -> str:
-    return "、".join(groups)
-
-
-def _output_name_confusion_hint(
-    out_group: str,
-    *,
-    device: str,
-    nodes: Mapping[str, _PeerNode],
-) -> str:
-    if out_group not in nodes or out_group == device:
-        return ""
-    other = nodes[out_group]
-    if other.is_target:
-        return (
-            f"；nodes 中有 clk 节点 {out_group!r}，不能当作 {device!r} 的输出名或前级"
-        )
-    return f"；nodes 中有节点 {out_group!r}（{other.kind}），这不是 {device!r} 的输出名"
-
-
 def validate_source_ref(
     raw: str,
-    nodes: Dict[str, _PeerNode],
+    nodes: Mapping[str, _PeerNode],
     *,
     ctx: str,
 ) -> None:
-    """校验前级引用的器件存在、可作前级，且输出名与器件多路输出规则一致。"""
+    """校验前级存在，引用与插件声明的命名输出一致。"""
     device, out_group = parse_source_endpoint(raw, ctx=ctx)
     if device not in nodes:
         raise ValueError(f"{ctx} 引用器件 {device!r} 不在 nodes 中")
     peer = nodes[device]
-    label = _peer_kind_label(peer)
-
-    if peer.is_target:
-        raise ValueError(
-            f"{ctx} 引用 {raw!r}：节点 {device!r} 为 clk，"
-            f"只做频率终点、无输出，不可作为其它节点的前级"
-        )
-
     groups = node_output_groups(peer)
     if not groups:
         if out_group:
             raise ValueError(
-                f"{ctx} 引用 {raw!r}：{device!r} 为 {label}，"
-                f"仅单路输出、无命名输出端口，应写 {device!r} "
+                f"{ctx} 引用 {raw!r}：{device!r} 为 {peer.kind}，"
+                f"无命名输出端口，应写 {device!r} "
                 f"而非 {device}[{out_group}]"
             )
         return
 
-    allowed = _format_allowed_outputs(groups)
+    allowed = "、".join(groups)
     if not out_group:
         example = f"{device}[{groups[0]}]"
         raise ValueError(
-            f"{ctx} 引用 {raw!r}：{device!r} 为 {label}，"
-            f"有多路输出，应写 {example} 等形式；允许的名字为 {allowed}"
+            f"{ctx} 引用 {raw!r}：{device!r} 为 {peer.kind}，"
+            f"有命名输出，应写 {example} 等形式；允许的名字为 {allowed}"
         )
     if out_group not in groups:
-        hint = _output_name_confusion_hint(out_group, device=device, nodes=nodes)
         raise ValueError(
             f"{ctx} 引用 {raw!r}：输出名 {out_group!r} 不是 {device!r} "
-            f"的有效输出；允许的名字为 {allowed}{hint}"
+            f"的有效输出；允许的名字为 {allowed}"
         )
 
 
@@ -111,12 +79,11 @@ def validate_nodes_source_refs(
     nodes: Mapping[str, Any],
 ) -> None:
     """遍历各节点 source / mux.source，校验全部前级引用。"""
-    node_map = dict(nodes)
     for key, node in nodes.items():
         name = getattr(node, "name", key)
         if name != key:
             raise ValueError(f"nodes[{key!r}] 的 name 字段 {name!r} 应与字典键一致")
         for input_key, peer in node.input_refs().items():
             validate_source_ref(
-                peer, node_map, ctx=f"nodes[{name!r}].source[{input_key!r}]"
+                peer, nodes, ctx=f"nodes[{name!r}].source[{input_key!r}]"
             )

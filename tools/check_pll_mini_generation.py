@@ -77,7 +77,7 @@ def check_import(executable: str, family: Path, work: Path, data: dict) -> int:
 
     bindings.unlink()
     status, log = render(executable, family, config, work / "missing")
-    if not status or "bindings.json" not in log:
+    if not status or "FileNotFoundError" not in log or bindings.name not in re.sub(r"[\s\u2502]+", "", log):
         raise ValueError(f"expected a missing input diagnostic: {log}")
     return 2
 
@@ -108,7 +108,73 @@ def check_divider_load(executable: str, family: Path, work: Path, data: dict) ->
         raise ValueError("incorrect DTO load control")
 
 
-def check_divider_width(executable: str, family: Path, work: Path) -> int:
+def check_source_endpoints(executable: str, family: Path, work: Path, data: dict) -> int:
+    from pydantic import ValidationError
+    from models import Models
+
+    nodes = {
+        "xtal": data["nodes"]["xtal"],
+        "divider": {
+            "kind": "div_div", "source": "xtal", "init_ratio": 2,
+            "regs": {role: f"blk_div0.ctrl.{role}" for role in ("rst", "div")},
+        },
+        "out": {"kind": "clock", "source": "divider", "freq": 12000000},
+    }
+
+    def generate(label, graph, expected=()):
+        output = work / f"endpoint-{label}"
+        config = output.with_suffix(".json")
+        config.write_text(json.dumps(data | {"nodes": graph}), encoding="utf-8")
+        status, log = render(executable, family, config, output)
+        files = tuple(output / name for name in ("pll_mini.c", "pll_mini.h"))
+        if expected:
+            if not status or not all(text in log for text in expected) or any(p.exists() for p in files):
+                raise ValueError(f"{label}: expected rejection {expected}: {log}")
+            return None
+        if status:
+            raise ValueError(f"{label}: {log}")
+        return tuple(path.read_bytes() for path in files)
+
+    def reject(label, graph, expected):
+        try:
+            Models.model_validate(data | {"nodes": graph})
+        except ValidationError as error:
+            if all(text in str(error) for text in expected):
+                return
+            raise ValueError(f"{label}: expected {expected}: {error}") from error
+        raise ValueError(f"{label}: invalid source accepted")
+
+    baseline = generate("direct", nodes)
+    if b"ratio=2" not in baseline[0]:
+        raise ValueError("direct path did not emit the divider setting")
+    linked = nodes | {"divider": nodes["divider"] | {"source": "mid"}}
+    cases = (
+        ("implicit", {"source": "xtal"}, ()),
+        ("target", {"source": "xtal", "freq": 24000000}, ()),
+        ("conflict", {"source": "xtal", "freq": 23000000}, ("[solve/unsat]", "mid")),
+        ("excluded", {"source": "xtal", "exclude": True}, ("divider", "引用器件 'mid'")),
+    )
+    for label, properties, expected in cases:
+        generated = generate(label, linked | {"mid": {"kind": "clock"} | properties}, expected)
+        if not expected and generated != baseline:
+            raise ValueError(f"{label}: an unnamed intermediate endpoint changed generated C/H")
+    reject("cycle", linked | {"mid": {"kind": "clock", "source": "out"}},
+           ("循环引用", "mid", "divider", "out"))
+    reject("missing", linked, ("divider", "引用器件 'mid'"))
+    reject("unexpected-name", nodes | {
+        "mid": {"kind": "clock", "source": "xtal"},
+        "divider": nodes["divider"] | {"source": "mid[0]"},
+    }, ("divider", "mid[0]", "无命名输出"))
+    named = nodes | {"pair": {"kind": "pll2", "pll_kind": "DW", "freq": 24000000}}
+    generate("named", named | {"divider": nodes["divider"] | {"source": "pair[0]"}})
+    reject("missing-name", named | {"divider": nodes["divider"] | {"source": "pair"}},
+           ("divider", "pair[0]"))
+    reject("unknown-name", named | {"divider": nodes["divider"] | {"source": "pair[9]"}},
+           ("divider", "pair[9]", "输出名 '9'"))
+    return 1 + len(cases) + 6
+
+
+def check_divider_width(executable: str, family: Path, work: Path, lane: int) -> int:
     cases = (
         ("wide_initial", 14, "", 128, "init", True),
         ("wide_solved", 14, "", 16384, "search", True),
@@ -122,7 +188,7 @@ def check_divider_width(executable: str, family: Path, work: Path) -> int:
         ("div_n16_8bit", 8, "", 256, "configured", True),
         ("div_n16_17bit", 20, "[18:2]", 131072, "configured", True),
         ("div_n16_17bit_overflow", 20, "[18:2]", 131073, "configured", False),
-    )
+    )[lane::2]
     for label, width, suffix, ratio, mode, expected in cases:
         ralf = work / f"{label}.ralf"
         ralf.write_text(
@@ -601,9 +667,10 @@ def main() -> None:
         # The suites use distinct inputs and output directories. Node metadata
         # compares against the default profile above, which is already complete.
         args = executable, family, work, data
-        with ThreadPoolExecutor(max_workers=3) as executor:
-            widths = executor.submit(check_divider_width, *args[:3])
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            widths = [executor.submit(check_divider_width, *args[:3], lane) for lane in range(2)]
             clocks = executor.submit(check_clock_plugins, *args)
+            endpoints = executor.submit(check_source_endpoints, *args)
             extended = executor.submit(check_extended_kinds, *args)
             array = executor.submit(check_startup_array, *args)
             dw_pairs = executor.submit(check_dw_pairs, *args)
@@ -611,8 +678,9 @@ def main() -> None:
             metadata = executor.submit(check_node_input, *args)
             load = executor.submit(check_divider_load, *args)
             unsat = executor.submit(check_unsat, *args)
-            divider_width_cases = widths.result()
+            divider_width_cases = sum(batch.result() for batch in widths)
             clock_plugin_cases = clocks.result()
+            source_endpoint_cases = endpoints.result()
             extended_kind_cases = extended.result()
             startup_array_cases, startup_array_runtime = array.result()
             dw_pair_cases, dw_pair_runtime = dw_pairs.result()
@@ -623,6 +691,7 @@ def main() -> None:
     print(json.dumps({"passed": True, "family": FAMILY, "profiles": profiles,
                       "rejected_controls": rejected, "divider_width_cases": divider_width_cases,
                       "clock_plugin_cases": clock_plugin_cases, "extended_kind_cases": extended_kind_cases,
+                      "source_endpoint_cases": source_endpoint_cases,
                       "startup_array_cases": startup_array_cases, "startup_array_runtime": startup_array_runtime,
                       "dw_pair_cases": dw_pair_cases, "dw_pair_runtime": dw_pair_runtime}))
 
