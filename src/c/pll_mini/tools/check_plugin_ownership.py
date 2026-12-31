@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 
-def ownership_errors(source: str, path: str, private_fields=()) -> list[str]:
+def ownership_errors(source: str, path: str, private_fields=(), registered_kinds=()) -> list[str]:
     """Reject static leaf imports and private-field use, including in registry."""
     relative = Path(path)
     leaf = relative.parent.as_posix() == "node/plugins"
@@ -26,6 +26,20 @@ def ownership_errors(source: str, path: str, private_fields=()) -> list[str]:
             errors.append(f"{path}:{item.lineno}: concrete plugin import")
         if not leaf and isinstance(item, ast.Attribute) and item.attr in private_fields:
             errors.append(f"{path}:{item.lineno}: plugin-private attribute {item.attr}")
+        if path in {"model/coefficient_search.py", "node/synthesis.py"}:
+            selector = (item.keys if isinstance(item, ast.Dict) else
+                        [item.left, *item.comparators] if isinstance(item, ast.Compare) else
+                        [item.value] if isinstance(item, ast.MatchValue) else [])
+            if any(isinstance(value, ast.Constant) and isinstance(value.value, str)
+                   and value.value in registered_kinds
+                   for key in selector if key is not None for value in ast.walk(key)):
+                errors.append(f"{path}:{item.lineno}: concrete kind selector in synthesis")
+        if leaf and isinstance(item, ast.ClassDef):
+            methods = {method.name for method in item.body if isinstance(method, ast.FunctionDef)}
+            bases = {base.id if isinstance(base, ast.Name) else getattr(base, "attr", None)
+                     for base in item.bases}
+            if "fit" in methods and ("SynthesizedNode" in bases or "coefficient_problem" in methods):
+                errors.append(f"{path}:{item.lineno}: plugin overrides the coefficient fitting pipeline")
         if not leaf and isinstance(item, ast.Compare):
             if any(
                 isinstance(n, ast.Attribute) and n.attr == "kind"
@@ -50,6 +64,7 @@ def check(root: Path) -> list[str]:
     }
     errors = []
     private = set()
+    registered = set()
     trees = {path: ast.parse(source) for path, source in sources.items()}
     references = {
         item.id
@@ -81,9 +96,10 @@ def check(root: Path) -> list[str]:
             errors.append(
                 f"{path.relative_to(root)}: exactly one owned kind must match filename"
             )
+        registered.update(kinds)
     for path, source in sources.items():
         errors.extend(
-            ownership_errors(source, path.relative_to(root).as_posix(), private)
+            ownership_errors(source, path.relative_to(root).as_posix(), private, registered)
         )
         for item in trees[path].body:
             if (
@@ -115,6 +131,11 @@ def self_test() -> None:
     )
     assert ownership_errors("node.device_kind", "registers/plan.py", ("device_kind",))
     assert ownership_errors('if node.kind == "probe": pass', "model/graph.py")
+    assert ownership_errors('rules = {"probe": None}', "model/coefficient_search.py",
+                            registered_kinds={"probe"})
+    assert ownership_errors("class Probe(SynthesizedNode):\n def fit(self): pass", "node/plugins/probe.py")
+    assert not ownership_errors("class Probe(SynthesizedNode):\n def coefficient_problem(self): pass",
+                                "node/plugins/probe.py")
 
 
 if __name__ == "__main__":

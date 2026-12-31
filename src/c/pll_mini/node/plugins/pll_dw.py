@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-from fractions import Fraction
-from functools import lru_cache
-
-from model.arithmetic import freq_within_tolerance
+from model.coefficient_search import Coefficient, CoefficientProblem, ScaledRate
 from reg_paths import reg_key_to_c_ident
 from registers.program import (
     WriteTemplate,
@@ -47,43 +44,21 @@ class PllDwNode(SynthesizedNode):
             "shift",
         )
     )
-    formula = "f_out = f_ref * fbdiv / (postdiv_code + 1)"
-    """Concrete pll_dw node plugin."""
 
     kind: Literal["pll_dw"] = "pll_dw"
     pll_kind: Literal["dw"] = Field(default="dw", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance, maxima):
-        fb_max = min(maxima["fbdiv"], DW_FBDIV_MAX)
-        p_max = min(maxima["p"], 7)
-        if not self.output_names:
-            lo, hi, den = tolerance
-            return search_pll_dw(ref, targets[""], tol_lo=lo, tol_hi=hi, tol_den=den,
-                                 fb_max=fb_max, p_max=p_max)
-        bounds = (fb_max, p_max, min(maxima["r"], 7))
-        return search_dw_pair(ref, targets["0"], targets["1"], bounds, tolerance)
-
-    def configuration(self, vars_map):
-        return {
-            "fbdiv": vars_map["fbdiv"],
-            "prediv": 0,
-            "reset": 0,
-            "pwron": 1,
-            "shift": 0,
-            "bypass": 0,
-            "divvcor": 0,
-            "r": vars_map.get("r", 4),
-            "p": vars_map["p"],
-            "divvcop": 0,
-            "enr": 1,
-            "enp": 1,
-        }
-
-    def actual_frequency(self, ref, values, group):
+    def coefficient_problem(self, settings):
+        coefficients = {"fbdiv": Coefficient(1, 1023, (("fbdiv", 0),)),
+                        "p": Coefficient(0, 7, (("p", 0),))}
+        fixed = dict(prediv=0, reset=0, pwron=1, shift=0, bypass=0, divvcor=0, divvcop=0, enr=1, enp=1)
         if self.output_names:
-            code = values["r" if group == "1" else "p"]
-            return Fraction(ref * values["fbdiv"], code + 1)
-        return pll_dw_actual_hz(ref, values.get("fbdiv", 0), values.get("p", 0))
+            coefficients["r"] = Coefficient(0, 7, (("r", 0),))
+            return CoefficientProblem(coefficients, {
+                "0": ScaledRate("fbdiv", (("p", 1),), integer=False),
+                "1": ScaledRate("fbdiv", (("r", 1),), integer=False),
+            }, fixed, shared=("fbdiv",), relative_error=True)
+        return CoefficientProblem(coefficients, {"": ScaledRate("fbdiv", (("p", 1),))}, fixed | {"r": 4})
 
     def slot_specs(self, index):
         reg_paths_order: list[str] = []
@@ -116,75 +91,6 @@ class PllDwNode(SynthesizedNode):
     def _normalize_variant(cls, value):
         return normalized_choice(value, ("dw",), "pll_kind")
 
-
-@lru_cache(maxsize=4096)
-def search_pll_dw(
-    ref_hz: int,
-    out_hz: int,
-    *,
-    tol_lo: int,
-    tol_hi: int,
-    tol_den: int,
-    fb_max: int = 1023,
-    p_max: int = 7,
-) -> dict[str, int] | None:
-    if ref_hz <= 0 or out_hz <= 0:
-        return None
-    best: tuple[int, dict[str, int]] | None = None
-    for p in range(p_max + 1):
-        for fbdiv in range(DW_FBDIV_MIN, fb_max + 1):
-            actual = pll_dw_actual_hz(ref_hz, fbdiv, p)
-            if freq_within_tolerance(
-                out_hz,
-                actual,
-                tol_lo=tol_lo,
-                tol_hi=tol_hi,
-                tol_den=tol_den,
-            ):
-                coeffs = {"fbdiv": fbdiv, "p": p}
-                error = abs(actual - out_hz)
-                if error == 0:
-                    return coeffs
-                if best is None or error < best[0]:
-                    best = (error, coeffs)
-    return best[1] if best is not None else None
-
-
-def pll_dw_actual_hz(ref_hz: int, fbdiv: int, p: int) -> int:
-    postdiv = p + 1
-    if ref_hz <= 0 or fbdiv < 1 or postdiv < 1:
-        return 0
-    return (ref_hz * fbdiv) // postdiv
-
-
-def search_dw_pair(ref, p_hz, r_hz, bounds, tolerance):
-    """Fit both outputs to one feedback value, without truncating output Hz."""
-    maximum, p_max, r_max = bounds
-    lo, hi, den = tolerance
-    best = None
-    for fbdiv in range(1, maximum + 1):
-        vco = ref * fbdiv
-        codes = []
-        for target, limit in ((p_hz, p_max), (r_hz, r_max)):
-            options = (
-                (Fraction(abs(vco - target * divisor), target * divisor), divisor - 1)
-                for divisor in range(1, limit + 2)
-                if lo * target * divisor <= den * vco <= hi * target * divisor
-            )
-            if (choice := min(options, default=None)) is None:
-                break
-            codes.append(choice)
-        if len(codes) == 2:
-            rank = max(codes[0][0], codes[1][0])
-            if best is None or rank < best[0]:
-                best = (rank, fbdiv, codes[0][1], codes[1][1])
-            if not rank:
-                break
-    return {"fbdiv": best[1], "p": best[2], "r": best[3]} if best is not None else None
-
-
-DW_FBDIV_MIN = 1
-DW_FBDIV_MAX = 1023
 
 PLL_DW_ORDER = (
     "fbdiv",

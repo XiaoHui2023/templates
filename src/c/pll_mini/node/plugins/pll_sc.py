@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from functools import lru_cache
-
-from model.arithmetic import freq_within_tolerance
+from model.coefficient_search import Coefficient, CoefficientProblem, ScaledRate
 from reg_paths import reg_key_to_c_ident
 from registers.program import (
     WriteTemplate,
@@ -43,48 +41,19 @@ class PllScNode(SynthesizedNode):
             "vocpd",
         )
     )
-    formula = "f_out = f_ref * fbdiv // (refdiv * postdiv1 * postdiv2)"
-    """Concrete pll_sc node plugin."""
 
     kind: Literal["pll_sc"] = "pll_sc"
     pll_kind: Literal["sc"] = Field(default="sc", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance, maxima):
-        lo, hi, den = tolerance
-        return search_pll_sc(
-            ref,
-            targets[""],
-            fbdiv_min=settings.pll_sc_fbdiv_min,
-            fbdiv_max=min(settings.pll_sc_fbdiv_max, maxima["fbdiv"]),
-            refdiv_max=min(63, maxima["refdiv"]),
-            postdiv1_max=min(7, maxima["postdiv1"]),
-            postdiv2_max=min(7, maxima["postdiv2"]),
-            tol_lo=lo,
-            tol_hi=hi,
-            tol_den=den,
-        )
-
-    def configuration(self, vars_map):
-        return {
-            "vocpd": 0,
-            "postdivpd": 0,
-            "dsmpd": 0,
-            "pd": 0,
-            "bypass": 0,
-            "refdiv": vars_map["refdiv"],
-            "postdiv2": vars_map["postdiv2"],
-            "postdiv1": vars_map["postdiv1"],
-            "fbdiv": vars_map["fbdiv"],
+    def coefficient_problem(self, settings):
+        coefficients = {
+            "refdiv": Coefficient(1, 63, (("refdiv", 0),)),
+            "postdiv1": Coefficient(1, 7, (("postdiv1", 0),)),
+            "postdiv2": Coefficient(1, 7, (("postdiv2", 0),)),
+            "fbdiv": Coefficient(settings.pll_sc_fbdiv_min, settings.pll_sc_fbdiv_max, (("fbdiv", 0),)),
         }
-
-    def actual_frequency(self, ref, values, group):
-        return pll_sc_actual_hz(
-            ref,
-            values.get("fbdiv", 0),
-            values.get("refdiv", 0),
-            values.get("postdiv1", 0),
-            values.get("postdiv2", 0),
-        )
+        rate = ScaledRate("fbdiv", (("refdiv", 0), ("postdiv1", 0), ("postdiv2", 0)))
+        return CoefficientProblem(coefficients, {"": rate}, dict.fromkeys(PLL_SC_PD_KEYS, 0))
 
     def slot_specs(self, index):
         return (
@@ -135,62 +104,6 @@ class PllScSettings(BaseModel):
 
 
 SETTINGS = (PllScSettings,)
-
-
-@lru_cache(maxsize=4096)
-def search_pll_sc(
-    ref_hz: int,
-    out_hz: int,
-    *,
-    fbdiv_min: int,
-    fbdiv_max: int,
-    tol_lo: int,
-    tol_hi: int,
-    tol_den: int,
-    refdiv_max: int = 63,
-    postdiv1_max: int = 7,
-    postdiv2_max: int = 7,
-) -> dict[str, int] | None:
-    if ref_hz <= 0 or out_hz <= 0:
-        return None
-    best: tuple[int, dict[str, int]] | None = None
-    for refdiv in range(1, refdiv_max + 1):
-        for postdiv1 in range(1, postdiv1_max + 1):
-            for postdiv2 in range(1, postdiv2_max + 1):
-                for fbdiv in range(fbdiv_min, fbdiv_max + 1):
-                    actual = pll_sc_actual_hz(ref_hz, fbdiv, refdiv, postdiv1, postdiv2)
-                    if freq_within_tolerance(
-                        out_hz,
-                        actual,
-                        tol_lo=tol_lo,
-                        tol_hi=tol_hi,
-                        tol_den=tol_den,
-                    ):
-                        coeffs = {
-                            "fbdiv": fbdiv,
-                            "refdiv": refdiv,
-                            "postdiv1": postdiv1,
-                            "postdiv2": postdiv2,
-                        }
-                        error = abs(actual - out_hz)
-                        if error == 0:
-                            return coeffs
-                        if best is None or error < best[0]:
-                            best = (error, coeffs)
-    return best[1] if best is not None else None
-
-
-def pll_sc_actual_hz(
-    ref_hz: int,
-    fbdiv: int,
-    refdiv: int,
-    postdiv1: int,
-    postdiv2: int,
-) -> int:
-    product = refdiv * postdiv1 * postdiv2
-    if ref_hz <= 0 or product < 1 or fbdiv < 1:
-        return 0
-    return (ref_hz * fbdiv) // product
 
 
 PLL_SC_PD_KEYS = ("vocpd", "postdivpd", "dsmpd", "pd", "bypass")

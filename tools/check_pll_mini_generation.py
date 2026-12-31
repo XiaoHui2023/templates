@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
+from itertools import product
 from pathlib import Path
 import re
 import shutil
@@ -670,6 +672,121 @@ def check_unsat(executable: str, family: Path, work: Path, data: dict) -> None:
         raise ValueError("expected a nonempty fallback conflict set")
 
 
+def check_coefficient_oracle() -> int:
+    from model.coefficient_search import Coefficient, CoefficientProblem, ScaledRate
+
+    cases = 0
+    for wide, exact, integer, relative, pair in product((False, True), repeat=5):
+        domains = {
+            "factor": Coefficient(1, 8, (("first", 0), ("alias", -1)), frozenset({3})),
+            "a": Coefficient(1, 4, (("a", -1),)),
+        }
+        rates = {"a": ScaledRate("factor", (("a", 0),), integer)}
+        if pair:
+            domains["b"] = Coefficient(0, 3, (("b", 0),))
+            rates["b"] = ScaledRate("factor", (("b", 1),), integer)
+        limit = {"first": 6, "alias": 7 if wide else 2, "a": 2, "b": 2}
+        problem = CoefficientProblem(domains, rates, shared=("factor",) if pair else (),
+                                     relative_error=relative, exact=exact)
+        for base, target in product((1, 5, 11), (1, 3, 7, 13, 17, 29)):
+            targets = {"a": target, **({"b": target + 2} if pair else {})}
+            options = []
+            for n, a, b in product(range(1, 9), range(1, 5), range(4) if pair else (0,)):
+                if n == 3 or n > limit["first"] or n - 1 > limit["alias"] or a - 1 > limit["a"] or b > limit["b"]:
+                    continue
+                actual = [Fraction(base * n, divisor) for divisor in ((a, b + 1) if pair else (a,))]
+                if integer:
+                    actual = [int(value) for value in actual]
+                errors = [abs(hz - wanted) for hz, wanted in zip(actual, targets.values())]
+                if any(not hz or error * 5 > wanted * (0 if exact else 1)
+                       for hz, error, wanted in zip(actual, errors, targets.values())):
+                    continue
+                rank = ((max(Fraction(error, wanted) for error, wanted in zip(errors, targets.values())),)
+                        if relative else (sum(errors), max(errors)))
+                # Shared coefficients rank first on a joint tie, then each port keeps its lowest-error option.
+                tie = (n, *errors, a, b) if pair else (a, n)
+                options.append((rank, tie, {"factor": n, "a": a} | ({"b": b} if pair else {})))
+            expected = min(options, key=lambda item: item[:2])[2] if options else None
+            try:
+                actual = problem.select(base, targets, limit, (4, 6, 5))
+            except ValueError as error:
+                if options or not str(error).startswith("no "):
+                    raise
+                actual = None
+            if actual != expected:
+                raise ValueError(f"coefficient oracle: expected {expected}, got {actual}; {base=}, {targets=}")
+            cases += 1
+
+    coupled = CoefficientProblem({"n": Coefficient(1, 2, (("n", 0),)),
+                                 "d": Coefficient(1, 2, (("d", 0),))},
+                                 {"a": ScaledRate("n", (("d", 0),)),
+                                  "b": ScaledRate("n", (("d", 0),)),
+                                  "c": ScaledRate("n")},
+                                 shared=("n",))
+    if coupled.select(12, {"a": 6, "b": 6, "c": 12}, {"n": 2, "d": 2}, (1, 1, 1)) != {"n": 1, "d": 2}:
+        raise ValueError("partial sharing did not fall back to complete enumeration")
+    alias = CoefficientProblem({"n": Coefficient(1, 2, (("n", 0), ("alias", -1)))},
+                               {"": ScaledRate("n")}, {"enable": 1})
+    encoded = alias.encode({"n": 2})
+    alias.check_encoding(encoded, 12, {"": 24}, (1, 1, 1))
+    for invalid in (encoded | {"alias": 0}, encoded | {"enable": 0},
+                    {"n": 1, "alias": 0, "enable": 1}):
+        try:
+            alias.check_encoding(invalid, 12, {"": 24}, (1, 1, 1))
+        except ValueError:
+            continue
+        raise ValueError("encoding replay accepted a changed write")
+
+    def stopped(_ref, _values):
+        raise TimeoutError("candidate evaluation interrupted")
+
+    incomplete = CoefficientProblem({"factor": Coefficient(1, 1, (("factor", 0),))}, {"": stopped})
+    try:
+        incomplete.select(1, {"": 1}, {"factor": 1}, (1, 1, 1))
+    except TimeoutError:
+        return cases + 6
+    raise ValueError("an interrupted candidate evaluation did not propagate")
+
+
+def check_unknown_pll(executable: str, family: Path, work: Path) -> int:
+    shadow = work / "pll-plugin-fixture"
+    shutil.copytree(family, shadow, ignore=shutil.ignore_patterns("__pycache__", ".cursor"))
+    shutil.copyfile(ROOT / "tools/pll_mini_search_probe_plugin.py", shadow / "node/plugins/probe_synth.py")
+    ralf = work / "probe.ralf"
+    ralf.write_text(
+        "block synth { bytes 4; "
+        "register cfg @'h00 { bytes 4; field gain @0 { bits 2; access rw; } "
+        "field left @4 { bits 3; access rw; } field right @8 { bits 3; access rw; } } "
+        "register stat @'h04 { bytes 4; field status @0 { bits 1; access ro; } } }\n",
+        encoding="ascii",
+    )
+    config = work / "probe.json"
+    graph = {
+        "xin": {"kind": "source", "freq": 10},
+        "new_pll": {"kind": "probe_synth", "source": "xin", "freq": {"a": 22, "b": 24},
+                    "regs": {"status": "synth.stat.status", **{
+                        role: f"synth.cfg.{role}" for role in ("gain", "left", "right")}}},
+        "out": {"kind": "clk", "source": "new_pll[a]", "freq": 22},
+    }
+    for label, tol in (("fit", 0.10), ("no-fit", 0)):
+        output = work / f"probe-{label}"
+        config.write_text(json.dumps({"ralf": str(ralf), "nodes": graph,
+                                      "settings": {"period_tolerance": tol}}), encoding="utf-8")
+        status, log = render(executable, shadow, config, output)
+        generated = output / "pll_mini.c"
+        if tol == 0:
+            if not status or generated.exists() or "[fit]" not in log or "new_pll" not in log:
+                raise ValueError(f"expected the joint condition to reject exact targets: {log}")
+            continue
+        if status:
+            raise ValueError(log)
+        code = generated.read_text(encoding="utf-8")
+        if not all(text in code for text in ("gain = 2;", "left = 1;", "right = 4;",
+                                              "pll_mini_config_probe(REG_SYNTH_CFG_ADDR, 22)")):
+            raise ValueError("unknown PLL did not use the shared fit and register pipeline")
+    return 2
+
+
 def check_diagnostic_branches() -> None:
     from model.consolver import NamedConstraint
     from report import constraints
@@ -718,6 +835,7 @@ def main() -> None:
     sys.path.insert(0, str(family))
     check_render_context(family)
     check_diagnostic_branches()
+    coefficient_oracle_cases = check_coefficient_oracle()
     workspace = ROOT / ".agent-tmp"
     workspace.mkdir(exist_ok=True)
     data = {
@@ -770,6 +888,7 @@ def main() -> None:
             array = executor.submit(check_startup_array, *args)
             dw_pairs = executor.submit(check_dw_pairs, *args)
             pll_bounds = executor.submit(check_pll_field_bounds, *args)
+            unknown_pll = executor.submit(check_unknown_pll, *args[:3])
             imports = executor.submit(check_import, *args)
             metadata = executor.submit(check_node_input, *args)
             load = executor.submit(check_divider_load, *args)
@@ -781,6 +900,7 @@ def main() -> None:
             startup_array_cases, startup_array_runtime = array.result()
             dw_pair_cases, dw_pair_runtime = dw_pairs.result()
             pll_field_cases, pll_field_runtime = pll_bounds.result()
+            unknown_pll_cases = unknown_pll.result()
             rejected += imports.result() + metadata.result()
             load.result()
             unsat.result()
@@ -791,6 +911,8 @@ def main() -> None:
                       "source_endpoint_cases": source_endpoint_cases,
                       "startup_array_cases": startup_array_cases, "startup_array_runtime": startup_array_runtime,
                       "dw_pair_cases": dw_pair_cases, "dw_pair_runtime": dw_pair_runtime,
+                      "coefficient_oracle_cases": coefficient_oracle_cases,
+                      "unknown_pll_cases": unknown_pll_cases,
                       "pll_field_cases": pll_field_cases, "pll_field_runtime": pll_field_runtime}))
 
 

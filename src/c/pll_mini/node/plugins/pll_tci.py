@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from functools import lru_cache
-
+from model.coefficient_search import Coefficient, CoefficientProblem, ScaledRate
 from reg_paths import reg_key_to_c_ident
 from registers.program import (
     WriteTemplate,
@@ -24,9 +23,6 @@ from node.synthesis import SynthesizedNode
 
 
 class PllTciNode(SynthesizedNode):
-    def frequency_matches(self, target, actual, tolerance):
-        return target == actual
-
     plan_group = "pll"
     program_variant = "tci"
     function_prefix = "pll_mini_config_pll_"
@@ -37,21 +33,17 @@ class PllTciNode(SynthesizedNode):
     reg_keys = frozenset(
         ("bwadj", "bypass", "clkf", "clkod", "clkr", "lock", "pwrdn", "reset")
     )
-    formula = "f_out = f_ref * clkf"
-    """Concrete pll_tci node plugin."""
 
     kind: Literal["pll_tci"] = "pll_tci"
     pll_kind: Literal["tci"] = Field(default="tci", description="Device variant")
 
-    def search(self, ref, targets, settings, tolerance, maxima):
-        return search_pll_tci(ref, targets[""], min(maxima["clkf"], maxima["bwadj"]))
-
-    def configuration(self, vars_map):
-        clkf = vars_map["clkf"]
-        return tci_pll_cfg_from_clkf(clkf)
-
-    def actual_frequency(self, ref, values, group):
-        return pll_tci_actual_hz(ref, values.get("clkf", 0))
+    def coefficient_problem(self, settings):
+        return CoefficientProblem(
+            {"clkf": Coefficient(1, 0xFFFFFFFF, (("clkf", 0), ("bwadj", 0)))},
+            {"": ScaledRate("clkf")},
+            dict(clkr=1, clkod=1, bypass=0, pwrdn=0, reset=0),
+            exact=True,
+        )
 
     def slot_specs(self, index):
         return (
@@ -70,40 +62,6 @@ class PllTciNode(SynthesizedNode):
     @classmethod
     def _normalize_variant(cls, value):
         return normalized_choice(value, ("tci",), "pll_kind")
-
-
-@lru_cache(maxsize=4096)
-def search_pll_tci(
-    ref_hz: int,
-    out_hz: int,
-    clkf_max: int,
-) -> dict[str, int] | None:
-    if ref_hz <= 0 or out_hz <= 0 or out_hz % ref_hz != 0:
-        return None
-    clkf = out_hz // ref_hz
-    if not 1 <= clkf <= clkf_max:
-        return None
-    if pll_tci_actual_hz(ref_hz, clkf) != out_hz:
-        return None
-    return {"clkf": clkf}
-
-
-def pll_tci_actual_hz(ref_hz: int, clkf: int) -> int:
-    if ref_hz <= 0 or clkf < 1:
-        return 0
-    return ref_hz * clkf
-
-
-def tci_pll_cfg_from_clkf(clkf: int) -> dict[str, int]:
-    return {
-        "clkr": 1,
-        "clkf": clkf,
-        "clkod": 1,
-        "bwadj": clkf,
-        "bypass": 0,
-        "pwrdn": 0,
-        "reset": 0,
-    }
 
 
 PLL_TCI_CTRL_KEYS = ("bypass", "pwrdn", "reset")
